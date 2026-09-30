@@ -1,0 +1,54 @@
+run_server_tests.sh — 2026-09-29, sadms-php82 (aarch64) with /dev/fd REMOVED to match the host; rclone v1.75.1 linux-arm64 (zip sha256 03f25041…)
+PASS: S0 like the host: no /dev/fd; server scripts use no process substitution
+fixtures: 51 daily sets 2026-09-26..2026-11-15, 120 upload files
+PASS: S1 first run succeeds
+PASS: S1 first run verifies 40 daily sets (MAX_SETS_PER_RUN)
+PASS: S1 second run succeeds and completes the backfill (51 verified)
+PASS: S1 uploads mirror verified
+PASS: S1 remote holds 120 upload files
+PASS: S1 nothing readable on the 'Drive': no plaintext names or content
+PASS: S1 monitor got start + success pings, no failure
+PASS: S1 no e-mail on success
+PASS: S1b content manifest on the remote lists all 120 photos
+PASS: S1b every recorded hash equals the live file's SHA-256
+PASS: S2 health passes when everything ran
+PASS: S2 health reports no restore test yet + pruning disabled
+PASS: S2 weekly digest e-mailed (subject + recipient)
+PASS: S3 rerun re-sends no daily set (only the uploads line is added)
+PASS: S4 health fails the next day
+PASS: S4 detects the database job that never ran
+PASS: S4 detects the off-site job that never ran
+PASS: S4 failure e-mailed and monitor told 'fail'
+PASS: S5 off-site run fails on a corrupted set
+PASS: S5 corrupted set not recorded as verified
+PASS: S5 uploads still mirrored in the same run
+PASS: S5 failure e-mailed
+PASS: S6 run stops when >UPLOADS_MAX_DELETE files would go
+PASS: S6 remote mirror still has all 120 files
+PASS: S6b previous version of the changed file kept under uploads/versions/<date> — and ONLY that file (incremental)
+PASS: S6c verified mirror now 'not found' -> run stops, nothing re-uploaded
+PASS: S7 refuses to upload when the Drive is too full
+PASS: S8 pruning disabled without PRUNE_ENABLED: exit 0, nothing deleted
+PASS: S9 dry run deletes nothing
+PASS: S9 test setup: remote copy of 2026-10-05 tampered
+PASS: S9 apply exits non-zero because one remote copy no longer verifies (and alerts)
+PASS: S9 local: set with a bad remote copy is kept
+PASS: S9 local: verified sets older than 14 days deleted
+PASS: S9 local: newest 14+ days kept (2026-11-01..11-15)
+PASS: S9 local: never-verified old set kept
+PASS: S9 local: symlink skipped and its target untouched
+PASS: S9 release/deployment backups untouched
+PASS: S9 remote: last 35 days kept (2026-10-11..11-15)
+PASS: S9 remote: first set of each month kept (2026-09-26, 2026-10-01)
+PASS: S9 remote: other sets older than 35 days removed (2026-09-27, 2026-10-10)
+PASS: S9 remote: upload versions older than 365 days removed, recent kept
+PASS: S9 remote: uploads/current untouched (120 files)
+PASS: S11 self-test passes on the remote (current = v2, older point has v1 and deleted B)
+PASS: S11 live uploads untouched by the self-test
+PASS: S11 self-test does not count as the daily uploads verification
+PASS: S11 local synthetic files removed, expected hashes published
+PASS: S12 no ping body contains log lines, free space or file names
+PASS: S10 hung job stopped (exit 124) and e-mailed as timed out
+49 passed, 0 failed
+
+Original scripts: 39 passed, 8 failed. Fix 1 (e3a7585d): 48 passed, 1 failed (S6c).

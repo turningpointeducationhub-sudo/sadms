@@ -1,0 +1,26 @@
+run_connect_tests.sh — 2026-09-29 (owner-created passwords, never shown)
+rclone: rclone v1.75.1
+PASS: C1 flow ends CONNECTED (write+read-back, encrypted names, deletion disabled)
+PASS: C1 server config written with mode 600
+PASS: C1 passwords stored only obscured, and they decode to exactly the owner's passwords
+PASS: C1 client secret and token never printed in the terminal
+PASS: C1 owner's passwords NEVER appear on screen (not echoed, not displayed; incl. a paste at the Enter pause)
+PASS: C1 nothing generated or displayed: no password display lines, a leading-space paste is refused
+PASS: C1 passwords are asked before the browser step
+PASS: C1 a second machine configured from the SAVED passwords reads the data (key recovery)
+PASS: C2 re-run stops before any prompt when a connection exists; config unchanged
+PASS: C3 three mismatched confirmations stop the setup before the browser; nothing written
+PASS: C3 short passwords refused (min 20); nothing written
+PASS: C3 password 2 identical to password 1 refused; nothing written
+PASS: C4 stops if deletion is enabled on the server
+PASS: C5 Drive section: type drive, scope drive.file, own client id + secret, full token
+PASS: C5 without Google the test reports a problem instead of claiming success
+PASS: C6 stops with rclone's exit status and its (redacted) error line
+PASS: C6 nothing written on the server
+PASS: C6 no client id/secret, code, token or URL query on screen
+PASS: C7 surrounding whitespace removed and reported; saved values exact
+PASS: C8 unreadable approval output stops safely; nothing written
+
+20 passed, 0 failed
+
+Mutation checks: echoing pause -> 3 FAIL; password printed -> 2 FAIL (leak detection proven)

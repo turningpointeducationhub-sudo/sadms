@@ -1,0 +1,616 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/release-packages/P3_backend_convergence/files/src/Http/Controllers/VehiclePlanSummaryController.php	2026-09-22 14:39:50
++++ files/src/Http/Controllers/VehiclePlanSummaryController.php	2026-09-23 21:59:22
+@@ -60,6 +60,28 @@
+ 
+     private const HEADER_FILL = 'D9E2F3';
+ 
++    /** One worksheet per plan, so a long range is refused rather than producing hundreds of sheets. */
++    private const MAX_CLIENT_REPORT_PLANS = 100;
++
++    /**
++     * A Client Report sheet with at most this many product columns prints one
++     * page wide; with more, Excel paginates horizontally at 100% scale and
++     * repeats SR. NO.–SHOP NAME (columns A:D) on every page instead of
++     * shrinking the text.
++     */
++    private const CLIENT_XLSX_FIT_PRODUCTS = 6;
++
++    /** Short report notes, shared by the JSON (on-screen/print) and XLSX outputs so the wording never drifts. */
++    private const CLIENT_REPORT_NOTES = [
++        'Each product column is this trip\'s planned quantity of that product, in the unit shown; different products and units are never added together.',
++        'BILL AMT. is the full order value (order total), not an invoice total, and is not prorated for orders split across trips.',
++        'INVOICE NO. is the GST invoice (INV/...) issued for the order at dispatch; — means no invoice has been issued yet.',
++        'CASH, ONLINE, BALANCE, TOTAL and REMARK are left blank for entry at collection.',
++    ];
++
++    /** Added to a plan's notes only when it carries an order that is also on another trip. */
++    private const CLIENT_REPORT_SPLIT_NOTE = '† Order split across trips: its BILL AMT. is the full order value and also appears on its other trip(s), so the BILL AMT. total is not this trip\'s billed value or collection target.';
++
+     public function summary(Request $request): never
+     {
+         Auth::requireRole('SUPER_ADMIN');
+@@ -79,6 +101,37 @@
+ 
+         // Streamed straight to the response — no temp file, nothing to clean
+         // up on either the success or the error path.
++        $writer = new Xlsx($spreadsheet);
++        $writer->save('php://output');
++        exit;
++    }
++
++    /**
++     * Order Details, on screen: the Client Report (one row per order per
++     * plan) plus the unchanged Detailed Items rows. Same filters, same
++     * read-only guarantees as summary().
++     */
++    public function orderDetails(Request $request): never
++    {
++        Auth::requireRole('SUPER_ADMIN');
++
++        Response::json($this->buildOrderDetails($request));
++    }
++
++    /**
++     * Client Report as its own workbook — deliberately NOT a third sheet on
++     * export(), whose two-sheet workbook is an established contract.
++     */
++    public function clientReportExport(Request $request): never
++    {
++        Auth::requireRole('SUPER_ADMIN');
++
++        ['spreadsheet' => $spreadsheet, 'filename' => $filename] = $this->buildClientReportWorkbook($request);
++
++        header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
++        header('Content-Disposition: attachment; filename="' . $filename . '"');
++        header('Cache-Control: max-age=0');
++
+         $writer = new Xlsx($spreadsheet);
+         $writer->save('php://output');
+         exit;
+@@ -361,7 +414,7 @@
+                     vpo.retailer_name, vpo.retailer_code, r.phone AS retailer_phone,
+                     vpo.area_name, vpo.delivery_address,
+                     o.order_number, o.status AS order_status, o.total_amount,
+-                    oi.product_name, oi.sku, oi.unit_code, oi.quantity, oi.weight_kg,
++                    oi.product_id, oi.product_name, oi.sku, oi.unit_code, oi.quantity, oi.weight_kg,
+                     vpoi.planned_qty AS vpoi_planned_qty, vpoi.planned_weight_kg AS vpoi_planned_weight_kg
+                FROM vehicle_plan_orders vpo
+                JOIN vehicle_plans vp ON vp.id = vpo.vehicle_plan_id
+@@ -416,6 +469,374 @@
+     }
+ 
+     // -----------------------------------------------------------------
++    // Order Details -> Client Report
++    // -----------------------------------------------------------------
++
++    private function buildOrderDetails(Request $request): array
++    {
++        $filter = $this->resolveFilters($request);
++        $plans = $this->planRows($filter);
++        $this->guardPlanCount(count($plans));
++
++        ['columns' => $columns, 'plans' => $report, 'items' => $items] = $this->clientReport($filter, $plans);
++
++        return [
++            'from' => $filter['from'],
++            'to' => $filter['to'],
++            'productColumns' => $columns,
++            'notes' => self::CLIENT_REPORT_NOTES,
++            'plans' => $report,
++            'items' => array_map(self::presentDetailItem(...), $items),
++        ];
++    }
++
++    /** @return array{spreadsheet: Spreadsheet, filename: string, planCount: int} */
++    private function buildClientReportWorkbook(Request $request): array
++    {
++        $filter = $this->resolveFilters($request);
++        $plans = $this->planRows($filter);
++
++        if (count($plans) > self::MAX_CLIENT_REPORT_PLANS) {
++            throw HttpException::businessRule(
++                'to',
++                sprintf(
++                    'This range has %s vehicle plans; the Client Report export holds at most %s (one sheet per plan). Narrow the date range and try again.',
++                    number_format(count($plans)),
++                    number_format(self::MAX_CLIENT_REPORT_PLANS)
++                )
++            );
++        }
++
++        ['columns' => $columns, 'plans' => $report] = $this->clientReport($filter, $plans);
++
++        $spreadsheet = new Spreadsheet();
++        self::buildClientReportSheets($spreadsheet, $columns, $report);
++        $spreadsheet->setActiveSheetIndex(0);
++
++        $filename = $filter['from'] === $filter['to']
++            ? sprintf('vehicle-plan-client-report_%s.xlsx', $filter['from'])
++            : sprintf('vehicle-plan-client-report_%s_to_%s.xlsx', $filter['from'], $filter['to']);
++
++        return ['spreadsheet' => $spreadsheet, 'filename' => $filename, 'planCount' => count($plans)];
++    }
++
++    /**
++     * The whole Client Report read path shared by the JSON and XLSX outputs,
++     * so screen, print and Excel always get the same columns in the same order.
++     *
++     * @return array{columns: list<array<string,string>>, plans: list<array<string,mixed>>, items: list<array<string,mixed>>}
++     */
++    private function clientReport(array $filter, array $plans): array
++    {
++        $tenantId = Auth::tenantId();
++        $items = $this->withPlannedItemValues($this->itemDetailRows($filter), $tenantId);
++        $memberships = $this->clientMembershipRows($filter);
++        $columns = self::clientProductColumns($items, $tenantId);
++        $invoices = self::clientInvoiceNumbers(array_column($memberships, 'order_id'), $tenantId);
++
++        return [
++            'columns' => $columns,
++            'plans' => self::buildClientReport($plans, $memberships, $items, $columns, $invoices),
++            'items' => $items,
++        ];
++    }
++
++    /**
++     * One row per ACTIVE membership (= one order on one plan), carrying only
++     * order-level facts. Every join here is to-one (order -> sales executive
++     * -> user), never to items, invoices or payments, so orders.total_amount
++     * can never be multiplied by the join.
++     *
++     * Rows come back in the report's own print sequence — order_number
++     * ascending (SO/<FY>/<5-digit zero-padded>, so text order is document
++     * order), then order_date and id as stable tie-breakers. This is a
++     * read-time ORDER BY only; vehicle_plan_orders.sequence_no and the saved
++     * stop sequence are never read or written here.
++     *
++     * `trip_count` counts the order's non-removed memberships across ALL
++     * plans (not just the filtered range) — a scalar subquery, so it cannot
++     * multiply rows — and marks an order split across trips.
++     *
++     * Every table is pinned to the plan's tenant as well as by its foreign
++     * key (defence in depth; the filter already scopes vp.tenant_id).
++     *
++     * @return list<array<string,mixed>>
++     */
++    private function clientMembershipRows(array $filter): array
++    {
++        return Database::select(
++            'SELECT vpo.id AS vehicle_plan_order_id, vpo.vehicle_plan_id,
++                    vpo.retailer_name, vpo.route_name,
++                    o.id AS order_id, o.order_number, o.total_amount,
++                    su.name AS salesman_name,
++                    (SELECT COUNT(*) FROM vehicle_plan_orders other
++                      WHERE other.order_id = o.id AND other.tenant_id = vp.tenant_id AND other.removed_at IS NULL) AS trip_count
++               FROM vehicle_plan_orders vpo
++               JOIN vehicle_plans vp ON vp.id = vpo.vehicle_plan_id AND vp.tenant_id = vpo.tenant_id
++               JOIN orders o ON o.id = vpo.order_id AND o.tenant_id = vp.tenant_id
++               LEFT JOIN sales_executives se ON se.id = o.sales_executive_id AND se.tenant_id = vp.tenant_id
++               LEFT JOIN users su ON su.id = se.user_id AND su.tenant_id = vp.tenant_id
++              WHERE ' . implode(' AND ', $filter['where']) . ' AND vpo.removed_at IS NULL
++              ORDER BY vp.plan_date ASC, vp.plan_number ASC, o.order_number ASC, o.order_date ASC, o.id ASC',
++            $filter['params']
++        );
++    }
++
++    /**
++     * The report's product columns: one per distinct (product_id, unit_code)
++     * that actually rides on the included trips — a line whose resolved
++     * planned trip quantity is zero is not on the trip and adds no column.
++     * Discovered from the report's own order lines, never from the catalog.
++     *
++     * Identity is the product id within this company, so two products with
++     * similar names stay separate, and one product's differently-named order
++     * lines (the name is snapshotted per order) share one column. A product
++     * ordered in two units gets one column per unit — nothing is converted.
++     *
++     * Heading name: the product's current name in THIS company's catalog
++     * (read-only lookup); an order-line name only if the catalog row is gone.
++     * Order: the catalog's default display order (ProductController lists by
++     * name), resolved in SQL so the collation matches the catalog screen,
++     * then product id, then unit; products missing from the catalog follow.
++     *
++     * @param list<array<string,mixed>> $items withPlannedItemValues() rows
++     * @return list<array{key:string,productId:string,name:string,unit:string}>
++     */
++    private static function clientProductColumns(array $items, string $tenantId): array
++    {
++        $units = [];
++        $lineNames = [];
++        foreach ($items as $item) {
++            if (Money::isZero((string) $item['planned_qty'])) {
++                continue;
++            }
++            $units[$item['product_id']][$item['unit_code']] = true;
++            $lineNames[$item['product_id']] = (string) $item['product_name'];
++        }
++        if ($units === []) {
++            return [];
++        }
++
++        $ids = array_keys($units);
++        $placeholders = implode(',', array_fill(0, count($ids), '?'));
++        $names = [];
++        foreach (Database::select(
++            "SELECT id, name FROM products WHERE tenant_id = ? AND id IN ($placeholders) ORDER BY name ASC, id ASC",
++            array_merge([$tenantId], $ids)
++        ) as $product) {
++            $names[$product['id']] = (string) $product['name'];
++        }
++
++        $missing = array_diff_key($lineNames, $names);
++        uksort($missing, static fn (string $a, string $b): int => strcmp($lineNames[$a], $lineNames[$b]) ?: strcmp($a, $b));
++        $names += $missing;
++
++        $columns = [];
++        foreach ($names as $productId => $name) {
++            $productUnits = array_keys($units[$productId]);
++            sort($productUnits, SORT_STRING);
++            foreach ($productUnits as $unit) {
++                $columns[] = ['key' => $productId . '|' . $unit, 'productId' => $productId, 'name' => $name, 'unit' => $unit];
++            }
++        }
++
++        return $columns;
++    }
++
++    /**
++     * order_id => its issued invoice numbers, from the existing invoices
++     * table, company-scoped. Invoices are raised once per order at dispatch
++     * (OrderService::raiseInvoice(), UNIQUE(order_id)) and are never voided,
++     * cancelled or superseded anywhere in this codebase, so every row is an
++     * issued invoice. Queried separately and grouped here — never joined into
++     * the row query — so even if an order ever had several invoices, rows,
++     * quantities and amounts could not multiply; each distinct number is kept.
++     *
++     * @param list<string> $orderIds
++     * @return array<string,list<string>>
++     */
++    private static function clientInvoiceNumbers(array $orderIds, string $tenantId): array
++    {
++        $orderIds = array_values(array_unique($orderIds));
++        if ($orderIds === []) {
++            return [];
++        }
++
++        $placeholders = implode(',', array_fill(0, count($orderIds), '?'));
++        $out = [];
++        foreach (Database::select(
++            "SELECT order_id, invoice_number FROM invoices
++              WHERE tenant_id = ? AND order_id IN ($placeholders)
++              ORDER BY invoice_number ASC",
++            array_merge([$tenantId], $orderIds)
++        ) as $invoice) {
++            $out[$invoice['order_id']][$invoice['invoice_number']] = true;
++        }
++
++        return array_map('array_keys', $out);
++    }
++
++    /**
++     * Pure assembly, no I/O. Trip quantities are the `planned_qty` values
++     * withPlannedItemValues() already resolved (the shared membership-level
++     * snapshot/legacy rule), so a split order shows only this trip's
++     * allocation. Every on-trip line lands in its own product/unit column —
++     * a line with no column is a programming error, never a silent drop.
++     *
++     * @param list<array<string,mixed>> $plans          planRows()
++     * @param list<array<string,mixed>> $memberships    clientMembershipRows()
++     * @param list<array<string,mixed>> $items          itemDetailRows() after withPlannedItemValues()
++     * @param list<array{key:string,productId:string,name:string,unit:string}> $columns clientProductColumns()
++     * @param array<string,list<string>> $invoices      clientInvoiceNumbers()
++     * @return list<array<string,mixed>>
++     */
++    private static function buildClientReport(array $plans, array $memberships, array $items, array $columns, array $invoices): array
++    {
++        $keys = array_column($columns, 'key');
++        $zero = array_fill_keys($keys, '0');
++
++        $itemsByMembership = [];
++        foreach ($items as $item) {
++            $itemsByMembership[$item['vehicle_plan_order_id']][] = $item;
++        }
++        $membershipsByPlan = [];
++        foreach ($memberships as $membership) {
++            $membershipsByPlan[$membership['vehicle_plan_id']][] = $membership;
++        }
++
++        $out = [];
++        foreach ($plans as $plan) {
++            $rows = [];
++            $totals = $zero;
++            $planPresent = [];
++            $billTotal = '0';
++            $routeNames = [];
++
++            foreach ($membershipsByPlan[$plan['id']] ?? [] as $membership) {
++                $quantities = $zero;
++                $present = [];
++                $differsFromOrder = false;
++
++                foreach ($itemsByMembership[$membership['vehicle_plan_order_id']] ?? [] as $item) {
++                    $planned = (string) $item['planned_qty'];
++                    if (Money::compare($planned, (string) $item['quantity']) !== 0) {
++                        $differsFromOrder = true;
++                    }
++                    if (Money::isZero($planned)) {
++                        continue;
++                    }
++
++                    $key = $item['product_id'] . '|' . $item['unit_code'];
++                    if (!isset($quantities[$key])) {
++                        throw new \LogicException("No Client Report column for product/unit $key.");
++                    }
++                    $quantities[$key] = Money::add($quantities[$key], $planned);
++                    $present[$key] = $planPresent[$key] = true;
++                }
++
++                foreach ($quantities as $key => $qty) {
++                    $totals[$key] = Money::add($totals[$key], $qty);
++                }
++                $billTotal = Money::add($billTotal, (string) $membership['total_amount']);
++
++                $routeName = trim((string) ($membership['route_name'] ?? ''));
++                if ($routeName !== '') {
++                    $routeNames[$routeName] = true;
++                }
++
++                $rows[] = [
++                    'srNo' => count($rows) + 1,
++                    'orderId' => $membership['order_id'],
++                    // Kept for identification (and Detailed Items cross-reference); never shown as INVOICE NO.
++                    'orderNumber' => $membership['order_number'],
++                    'invoiceNumbers' => $invoices[$membership['order_id']] ?? [],
++                    'salesman' => $membership['salesman_name'],
++                    'shopName' => $membership['retailer_name'],
++                    // null = no quantity of this product/unit for this order on this trip (blank cell), never 0.
++                    'quantities' => self::presentQuantities($quantities, $present),
++                    'billAmount' => Money::toFloat(Money::money((string) $membership['total_amount'])),
++                    // Reserved for handwritten entry at collection — never populated.
++                    'cash' => null,
++                    'online' => null,
++                    'balance' => null,
++                    'total' => null,
++                    'remark' => null,
++                    'tripQuantityDiffersFromOrder' => $differsFromOrder,
++                    'splitAcrossTrips' => (int) $membership['trip_count'] > 1,
++                ];
++            }
++
++            $routeNames = array_keys($routeNames);
++            sort($routeNames, SORT_STRING | SORT_FLAG_CASE);
++
++            $out[] = [
++                'planId' => $plan['id'],
++                'planNumber' => $plan['plan_number'],
++                'planDate' => $plan['plan_date'],
++                'status' => $plan['status'],
++                'vehicleRegistrationNumber' => $plan['vehicle_registration_number'],
++                'driverName' => $plan['driver_name'],
++                'routeNames' => $routeNames,
++                'rows' => $rows,
++                'totals' => [
++                    // Per product/unit column only; null where this trip carries none of it.
++                    'quantities' => self::presentQuantities($totals, $planPresent),
++                    'billAmount' => Money::toFloat(Money::money($billTotal)),
++                ],
++                'planNotes' => array_filter($rows, static fn (array $r): bool => $r['splitAcrossTrips']) !== []
++                    ? [self::CLIENT_REPORT_SPLIT_NOTE]
++                    : [],
++            ];
++        }
++
++        return $out;
++    }
++
++    /**
++     * @param array<string,string> $quantities
++     * @param array<string,bool> $present
++     * @return array<string,?float>
++     */
++    private static function presentQuantities(array $quantities, array $present): array
++    {
++        $out = [];
++        foreach ($quantities as $key => $qty) {
++            $out[$key] = isset($present[$key]) ? Money::toFloat(Money::weight($qty)) : null;
++        }
++
++        return $out;
++    }
++
++    /** Detailed Items on screen — the Order Details sheet's own columns, same values. */
++    private static function presentDetailItem(array $item): array
++    {
++        $address = trim((string) ($item['delivery_address'] ?? ''));
++
++        return [
++            'planNumber' => $item['plan_number'],
++            'planDate' => $item['plan_date'],
++            'planStatus' => $item['plan_status'],
++            'vehicleRegistrationNumber' => $item['vehicle_registration_number'],
++            'driverName' => $item['driver_name'],
++            'stopSequence' => $item['stop_sequence'] !== null ? (int) $item['stop_sequence'] : null,
++            'retailerName' => $item['retailer_name'],
++            'retailerCode' => $item['retailer_code'],
++            'retailerPhone' => $item['retailer_phone'],
++            'areaAddress' => $address !== '' ? $address : (string) ($item['area_name'] ?? ''),
++            'orderNumber' => $item['order_number'],
++            'orderStatus' => $item['order_status'],
++            'productName' => $item['product_name'],
++            'sku' => $item['sku'],
++            'unit' => $item['unit_code'],
++            'orderedQuantity' => Money::toFloat((string) $item['quantity']),
++            'itemWeightKg' => Money::toFloat((string) $item['weight_kg']),
++            'orderTotalAmount' => Money::toFloat((string) $item['total_amount']),
++            'plannedTripQuantity' => Money::toFloat((string) $item['planned_qty']),
++            'plannedTripWeightKg' => Money::toFloat((string) $item['planned_weight_kg']),
++        ];
++    }
++
++    // -----------------------------------------------------------------
+     // Workbook assembly
+     // -----------------------------------------------------------------
+ 
+@@ -601,6 +1022,162 @@
+     }
+ 
+     /**
++     * Client Report workbook: one sheet per plan, each a bordered dispatch/
++     * collection sheet (date + route above, two-row heading with RECEIVED
++     * grouped over CASH/ONLINE, one column per product/unit in the report's
++     * shared order, bold totals row, notes). Prints A4 landscape with the
++     * heading rows repeated; up to CLIENT_XLSX_FIT_PRODUCTS product columns
++     * fit one page wide, beyond that pages split horizontally at 100% with
++     * SR. NO.–SHOP NAME repeated on each.
++     *
++     * @param list<array{key:string,productId:string,name:string,unit:string}> $columns clientProductColumns()
++     * @param list<array<string,mixed>> $report buildClientReport()
++     */
++    private static function buildClientReportSheets(Spreadsheet $spreadsheet, array $columns, array $report): void
++    {
++        $firstProductCol = 5;                                       // E
++        $billCol = $firstProductCol + count($columns);
++        $cashCol = $billCol + 1;
++        $onlineCol = $billCol + 2;
++        $lastCol = $billCol + 5;                                    // BALANCE, TOTAL, REMARK after ONLINE
++        $last = Coordinate::stringFromColumnIndex($lastCol);
++        $billLetter = Coordinate::stringFromColumnIndex($billCol);
++        $firstProductLetter = Coordinate::stringFromColumnIndex($firstProductCol);
++
++        if ($report === []) {
++            $sheet = $spreadsheet->getActiveSheet();
++            $sheet->setTitle('Client Report');
++            $sheet->setCellValue('A1', 'No vehicle plans found for the selected date range.');
++
++            return;
++        }
++
++        $qtyFormat = static fn (float $q): string => floor($q) == $q ? '#,##0' : '#,##0.000';
++
++        $usedTitles = [];
++        foreach ($report as $index => $plan) {
++            $sheet = $index === 0 ? $spreadsheet->getActiveSheet() : $spreadsheet->createSheet();
++
++            // Sheet titles forbid / \ ? * [ ] : and are capped at 31 characters.
++            $title = substr((string) preg_replace('~[\\\\/?*\[\]:]~', '-', (string) $plan['planNumber']), 0, 28);
++            $unique = $title;
++            for ($n = 2; isset($usedTitles[$unique]); $n++) {
++                $unique = $title . '~' . $n;
++            }
++            $usedTitles[$unique] = true;
++            $sheet->setTitle($unique);
++
++            $routes = $plan['routeNames'] === [] ? '—' : implode(', ', $plan['routeNames']);
++            $sheet->setCellValue('A1', self::safeText('DATE: ' . date('d/m/Y', strtotime((string) $plan['planDate'])) . '      ROUTE / BEAT: ' . $routes));
++            $sheet->mergeCells("A1:{$last}1");
++            $sheet->getStyle('A1')->getFont()->setBold(true)->setSize(12);
++            $sheet->setCellValue('A2', self::safeText(sprintf(
++                'Vehicle Plan: %s   |   Vehicle: %s   |   Driver: %s',
++                $plan['planNumber'], $plan['vehicleRegistrationNumber'], $plan['driverName']
++            )));
++            $sheet->mergeCells("A2:{$last}2");
++
++            // Two-row heading: every column spans rows 4-5 except CASH/ONLINE,
++            // which sit under a RECEIVED group heading.
++            $headings = ['SR. NO.', 'SALESMAN', 'INVOICE NO.', 'SHOP NAME'];
++            foreach ($columns as $column) {
++                $headings[] = $column['name'] . "\n(" . $column['unit'] . ')';
++            }
++            $headings[] = 'BILL AMT.';
++            foreach ($headings as $i => $heading) {
++                $sheet->setCellValue([$i + 1, 4], self::safeText($heading));
++                $sheet->mergeCells([$i + 1, 4, $i + 1, 5]);
++            }
++            $sheet->setCellValue([$cashCol, 4], 'RECEIVED');
++            $sheet->mergeCells([$cashCol, 4, $onlineCol, 4]);
++            $sheet->setCellValue([$cashCol, 5], 'CASH');
++            $sheet->setCellValue([$onlineCol, 5], 'ONLINE');
++            foreach (['BALANCE', 'TOTAL', 'REMARK'] as $i => $heading) {
++                $sheet->setCellValue([$onlineCol + 1 + $i, 4], $heading);
++                $sheet->mergeCells([$onlineCol + 1 + $i, 4, $onlineCol + 1 + $i, 5]);
++            }
++            $headRange = "A4:{$last}5";
++            $sheet->getStyle($headRange)->getFont()->setBold(true);
++            $sheet->getStyle($headRange)->getAlignment()->setHorizontal('center')->setVertical('center')->setWrapText(true);
++            $sheet->getStyle($headRange)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB(self::HEADER_FILL);
++            $sheet->getRowDimension(4)->setRowHeight(34);
++            $sheet->getRowDimension(5)->setRowHeight(22);
++
++            $r = 6;
++            foreach ($plan['rows'] as $row) {
++                $invoiceText = $row['invoiceNumbers'] === [] ? '—' : implode(', ', $row['invoiceNumbers']);
++                $sheet->setCellValue([1, $r], $row['srNo']);
++                $sheet->setCellValue([2, $r], self::safeText((string) ($row['salesman'] ?? '')));
++                $sheet->setCellValue([3, $r], self::safeText($invoiceText . ($row['splitAcrossTrips'] ? ' †' : '')));
++                $sheet->setCellValue([4, $r], self::safeText((string) $row['shopName']));
++                foreach ($columns as $i => $column) {
++                    $qty = $row['quantities'][$column['key']];
++                    if ($qty !== null) {
++                        $sheet->setCellValue([$firstProductCol + $i, $r], $qty);
++                        $sheet->getStyle([$firstProductCol + $i, $r])->getNumberFormat()->setFormatCode($qtyFormat($qty));
++                    }
++                }
++                $sheet->setCellValue([$billCol, $r], $row['billAmount']);
++                $r++;
++            }
++
++            // Totals: each product/unit column in its own unit, and BILL AMT.
++            // The collection columns are never totalled.
++            $sheet->setCellValue([1, $r], 'TOTAL');
++            $sheet->mergeCells([1, $r, 4, $r]);
++            foreach ($columns as $i => $column) {
++                $qty = $plan['totals']['quantities'][$column['key']];
++                if ($qty !== null) {
++                    $sheet->setCellValue([$firstProductCol + $i, $r], $qty);
++                    $sheet->getStyle([$firstProductCol + $i, $r])->getNumberFormat()->setFormatCode($qtyFormat($qty));
++                }
++            }
++            $sheet->setCellValue([$billCol, $r], $plan['totals']['billAmount']);
++            $sheet->getStyle("A{$r}:{$last}{$r}")->getFont()->setBold(true);
++            $sheet->getStyle("A{$r}")->getAlignment()->setHorizontal('right');
++            $totalRow = $r;
++
++            $sheet->getStyle("A4:{$last}{$totalRow}")->getBorders()->getAllBorders()->setBorderStyle('thin');
++            $sheet->getStyle("A4:{$last}{$totalRow}")->getAlignment()->setVertical('center');
++            $sheet->getStyle('A6:A' . $totalRow)->getAlignment()->setHorizontal('center');
++            $sheet->getStyle('D6:D' . $totalRow)->getAlignment()->setWrapText(true);
++            $sheet->getStyle("{$firstProductLetter}6:{$last}{$totalRow}")->getAlignment()->setHorizontal('right');
++            $sheet->getStyle("{$last}6:{$last}{$totalRow}")->getAlignment()->setHorizontal('left');
++            $sheet->getStyle("{$billLetter}6:{$billLetter}{$totalRow}")->getNumberFormat()->setFormatCode('#,##0.00');
++
++            $r = $totalRow + 2;
++            foreach ([...self::CLIENT_REPORT_NOTES, ...$plan['planNotes']] as $note) {
++                $sheet->setCellValue("A{$r}", 'Note: ' . $note);
++                $sheet->mergeCells("A{$r}:{$last}{$r}");
++                $sheet->getStyle("A{$r}")->getFont()->setItalic(true)->setSize(9);
++                $r++;
++            }
++
++            foreach ([6, 16, 20, 38] as $i => $w) {
++                $sheet->getColumnDimensionByColumn($i + 1)->setWidth($w);
++            }
++            foreach (array_keys($columns) as $i) {
++                $sheet->getColumnDimensionByColumn($firstProductCol + $i)->setWidth(14);
++            }
++            foreach ([13, 11, 11, 11, 11, 18] as $i => $w) {
++                $sheet->getColumnDimensionByColumn($billCol + $i)->setWidth($w);
++            }
++
++            $setup = $sheet->getPageSetup();
++            $setup->setOrientation('landscape')->setPaperSize(9); // 9 = A4
++            $setup->setRowsToRepeatAtTopByStartAndEnd(4, 5);
++            if (count($columns) <= self::CLIENT_XLSX_FIT_PRODUCTS) {
++                $setup->setFitToWidth(1)->setFitToHeight(0);
++            } else {
++                $setup->setFitToPage(false)->setScale(100);
++                $setup->setColumnsToRepeatAtLeftByStartAndEnd('A', 'D');
++            }
++            $sheet->getPageMargins()->setLeft(0.3)->setRight(0.3)->setTop(0.4)->setBottom(0.4);
++            $sheet->freezePane('E6');
++        }
++    }
++
++    /**
+      * Neutralise spreadsheet formula injection on free-text fields — a
+      * retailer/product/driver name beginning =, +, - or @ would otherwise
+      * execute when the workbook is opened. Same rule as

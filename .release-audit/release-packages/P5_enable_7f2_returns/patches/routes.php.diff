@@ -1,0 +1,25 @@
+--- production/src/routes.php
++++ package/src/routes.php
+@@ -20,6 +20,7 @@
+ use App\Http\Controllers\CreditNoteController;
+ use App\Http\Controllers\DashboardController;
+ use App\Http\Controllers\DeliveryReconciliationController;
++use App\Http\Controllers\DeliveryReturnController;
+ use App\Http\Controllers\DocumentController;
+ use App\Http\Controllers\DriverController;
+ use App\Http\Controllers\GodownController;
+@@ -207,7 +208,13 @@
+ // stock/invoice/payment/vehicle-plan mutation.
+ $router->post('/orders/{id}/delivery-reconciliation/close-remaining', [new DeliveryReconciliationController(), 'closeRemaining'], ['SUPER_ADMIN']);
+ \App\Support\Capabilities::enable(\App\Support\Capabilities::CLOSE_REMAINING);
+-
++// Vehicle Planning Phase 7F2 — physical rejected-return / write-off
++// confirmation. SUPER_ADMIN only. Writes delivery_rejection_returns,
++// products.stock_qty (RESTOCK only), stock_movements, delivery_event_items.return_status
++// (display cache), and audit_logs — no invoice/payment/vehicle-plan
++// mutation, no order status change.
++$router->post('/orders/{id}/delivery-reconciliation/returns', [new DeliveryReturnController(), 'receiveReturn'], ['SUPER_ADMIN']);
++\App\Support\Capabilities::enable(\App\Support\Capabilities::RECEIVE_RETURN);
+ // Vehicle Planning Phase 7G1 — read-only credit-note eligibility/history.
+ // SUPER_ADMIN only. Zero write: no credit_notes/credit_note_items mutation,
+ // no DocumentNumber consumption, no audit row.

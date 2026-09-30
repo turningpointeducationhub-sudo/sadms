@@ -1,0 +1,32 @@
+--- production/src/Http/Controllers/CompanyController.php (original P1, sha256 398cda1ce602…)
++++ package/src/Http/Controllers/CompanyController.php (write-guard candidate, sha256 180c9d554f32…)
+@@ -85,6 +85,29 @@
+     {
+         Auth::requireRole('SUPER_ADMIN');
+ 
++        // TEMPORARY, P1-deployment-window-only guard (2026-09-24) — candidate for review, not yet part of
++        // the deployed package. Removed automatically when P9's own CompanyController.php (with its real,
++        // per-document DocumentSellerSnapshot::gapCounts() gate) replaces this file; do not remove it any
++        // other way and do not deploy this file past that point.
++        //
++        // Why an unconditional refusal is correct here, not a heuristic: DocumentBuilder re-reads the
++        // tenants row live on every render, and invoices/credit notes store no seller snapshot of their own
++        // until P9 ships `document_seller_snapshots` + this real gate. Between P1 going live and P9 going
++        // live (spanning P7 and P3 in the approved sequence), EVERY currently-issued invoice/credit note has
++        // zero preserved snapshot, by construction — there is no partial-protection case to distinguish, so
++        // refusing every write in this window is not an approximation of the eventual gate, it is what the
++        // eventual gate would itself compute (gapCounts() > 0 for all of them, always, in this window).
++        // Verified: `CompanyController::update()` (this method) is the ONLY write path to the `tenants`
++        // table anywhere in the codebase (checked directly, not assumed) — no other controller, script or
++        // raw SQL statement updates it, so blocking here blocks every path, not just this screen's Save
++        // button. Fails BEFORE validation and before any database read/write, and never calls Audit::record()
++        // — this refusal itself leaves no trace in the data, exactly like a request that was never made.
++        throw HttpException::conflict(
++            'Company settings cannot be saved yet: the document-history safeguard that protects already-'
++            . 'issued invoices and credit notes on reprint is not deployed yet. Saving is disabled until '
++            . 'that safeguard (P9) is live.'
++        );
++
+         $input = $request->all();
+         $provided = array_intersect_key(self::RULES, $input);
+ 

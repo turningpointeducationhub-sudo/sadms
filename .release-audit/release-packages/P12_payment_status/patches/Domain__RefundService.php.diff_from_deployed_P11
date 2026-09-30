@@ -1,0 +1,23 @@
+--- src/Domain/RefundService.php	2026-09-26 20:18:34
++++ src/Domain/RefundService.php (P12)
+@@ -171,6 +171,10 @@
+                 throw $e;
+             }
+ 
++            // Money paid back changes the settlement status (e.g. REFUND_DUE → PAID); refresh the cached
++            // orders.payment_status under the order lock already held. orders.paid_amount is unchanged.
++            PaymentService::refreshPaymentState($tenantId, $order);
++
+             Audit::record('recorded', 'refund', $id, sprintf(
+                 'Recorded a completed %s refund of %s for order %s (reference %s)',
+                 $method, $amount, $order['order_number'], $reference
+@@ -261,6 +265,9 @@
+                 ['id' => $refundId, 't' => $tenantId]
+             );
+ 
++            // A voided record stops counting — the status can move back (e.g. PAID → REFUND_DUE).
++            PaymentService::refreshPaymentState($tenantId, $order);
++
+             Audit::record('corrected', 'refund', $refundId, sprintf(
+                 'Corrected refund of %s for order %s: %s',
+                 $refund['amount'], $order['order_number'], $correctionReason

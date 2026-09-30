@@ -1,0 +1,28 @@
+--- P3_backend_convergence/files/src/Domain/OrderService.php	2026-09-22 14:39:50
++++ P9_document_history/files/src/Domain/OrderService.php	2026-09-23 11:14:22
+@@ -641,9 +641,10 @@
+             : null;
+ 
+         $placeOfSupply = $address['state_code'] ?? $tenant['state_code'];
++        $invoiceId = Uuid::v4();
+ 
+         Database::insert('invoices', [
+-            'id' => Uuid::v4(),
++            'id' => $invoiceId,
+             'tenant_id' => $order['tenant_id'],
+             'order_id' => $order['id'],
+             'retailer_id' => $order['retailer_id'],
+@@ -660,6 +661,13 @@
+             'round_off' => $order['round_off'],
+             'total_amount' => $order['total_amount'],
+         ]);
++
++        // Document history (2026-09-22, owner-authorized, protected file) — freezes exactly the seller
++        // fields DocumentBuilder prints, at the moment this invoice is raised, inside this SAME transaction
++        // (raiseInvoice() is only ever called from inside transition()'s own Database::transaction()), so the
++        // invoice and its snapshot are persisted atomically: one commits, or neither does. See
++        // DocumentSellerSnapshot's own docblock for the concurrency/idempotency guarantees this relies on.
++        DocumentSellerSnapshot::captureAtIssue($order['tenant_id'], 'INVOICE', $invoiceId);
+     }
+ 
+     /**

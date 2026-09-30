@@ -1,0 +1,11 @@
+--- apps/web/src/components/orders/CreditNoteSection.tsx (live 7239f69e source)
++++ apps/web/src/components/orders/CreditNoteSection.tsx (P13)
+@@ -378,7 +378,7 @@
+       </div>
+ 
+       {isIssued && (
+-        <div className="mt-2 flex gap-2">
++        <div className="mt-2 flex flex-wrap gap-2">
+           <Button variant="outline" size="sm" onClick={() => void viewCreditNoteDocument(orderId, note.id)}>
+             <Eye className="size-3.5" /> View credit note PDF
+           </Button>

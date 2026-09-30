@@ -1,0 +1,15 @@
+--- src/routes.php (P11 live)
++++ src/routes.php (P11, refund mutations disabled)
+@@ -228,9 +228,9 @@
+ // and "Correct" only while RECORD_REFUND is enabled here AND a refund is due.
+ // RECOVERY KILL SWITCH: removing the three lines below disables refund
+ // mutations only — every balance, limit and history view stays refund-aware.
+-$router->post('/orders/{id}/refunds', [new RefundController(), 'record'], ['SUPER_ADMIN']);
+-$router->post('/orders/{id}/refunds/{refundId}/correct', [new RefundController(), 'correct'], ['SUPER_ADMIN']);
+-\App\Support\Capabilities::enable(\App\Support\Capabilities::RECORD_REFUND);
++// KILL SWITCH (refund mutations disabled): $router->post('/orders/{id}/refunds', [new RefundController(), 'record'], ['SUPER_ADMIN']);
++// KILL SWITCH (refund mutations disabled): $router->post('/orders/{id}/refunds/{refundId}/correct', [new RefundController(), 'correct'], ['SUPER_ADMIN']);
++// KILL SWITCH (refund mutations disabled): \App\Support\Capabilities::enable(\App\Support\Capabilities::RECORD_REFUND);
+ 
+ // ---- Retailers --------------------------------------------------------
+ $retailers = new RetailerController();

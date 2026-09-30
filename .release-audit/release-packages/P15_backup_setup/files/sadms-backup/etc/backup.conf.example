@@ -1,0 +1,31 @@
+# SADMS backup configuration — copy to ~/sadms-backup/etc/backup.conf on the server, then chmod 600.
+# Values marked <OWNER> are filled in ON THE SERVER by the owner (SSH or hPanel File Manager) — never sent in chat.
+
+# --- sources (existing; nothing here changes them) ---
+POD_ROOT="$HOME/backups/pod_automated"                      # written daily 21:30 UTC by scripts/backup_pod.sh
+UPLOADS_DIR="$HOME/domains/sadms.shop/public_html/uploads"  # product / retailer / attendance photos
+
+# --- off-server destination: the encrypted rclone remote (created with `rclone config`, see SETUP_CHECKLIST.md) ---
+REMOTE="sadms-crypt:"
+
+# --- alerts ---
+ALERT_TO="<OWNER: one or two addresses, comma-separated>"
+ALERT_FROM="<OWNER: an existing mailbox on sadms.shop, e.g. alerts@sadms.shop>"
+# Independent monitor ping URLs (Healthchecks.io "ping URL" of each check). Treat as secrets: server only.
+HC_OFFSITE_URL=""
+HC_HEALTH_URL=""
+HC_PRUNE_URL=""                  # optional third check; must NOT reuse the off-site URL (a prune ping would hide a missed off-site run)
+
+# --- retention (proposed; owner decision) ---
+KEEP_LOCAL_DAYS=14               # verified daily sets kept on the server
+KEEP_REMOTE_DAYS=35              # daily sets kept off-server
+KEEP_REMOTE_MONTHS=12            # plus the first set of each month for this many months
+KEEP_UPLOAD_VERSIONS_DAYS=365    # changed/deleted upload files kept off-server
+UPLOADS_MAX_DELETE=50            # a mirror run that would remove more files than this stops and alerts
+
+# --- safety limits ---
+MIN_REMOTE_FREE_MB=2048          # alert when the Drive has less free space than this
+RESTORE_MAX_AGE_DAYS=40          # alert when the last successful restore test is older than this
+MAX_SETS_PER_RUN=40
+JOB_TIMEOUT_SECONDS=5400
+RCLONE_EXTRA_FLAGS="--transfers 2 --checkers 4 --buffer-size 8M --retries 3 --low-level-retries 10"

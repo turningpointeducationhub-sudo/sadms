@@ -1,0 +1,331 @@
+--- production/src/Http/Controllers/VehiclePlanController.php
++++ package/src/Http/Controllers/VehiclePlanController.php
+@@ -10,7 +10,9 @@
+ use App\Core\Response;
+ use App\Core\Validator;
+ use App\Domain\DeliveryProgressClassifier;
++use App\Domain\RemainingQuantityService;
+ use App\Domain\VehiclePlanService;
++use App\Domain\VehiclePlanSnapshotReadService;
+ use App\Support\Money;
+ 
+ /**
+@@ -30,25 +32,54 @@
+  */
+ final class VehiclePlanController
+ {
+-    private const ELIGIBLE_STATUSES = ['APPROVED', 'PACKED'];
+-
++    /** FIRST_TIME eligibility only — an order that has never been dispatched. Deliberately never widened to include OUT_FOR_DELIVERY; see the REPLAN branch in eligibleOrders() below instead. */
++    private const FIRST_TIME_STATUSES = ['APPROVED', 'PACKED'];
++
++    /**
++     * Vehicle Planning Phase 7E3D — "released OUT_FOR_DELIVERY, remaining
++     * unresolved" eligibility, added as an explicit, separate branch
++     * alongside FIRST_TIME rather than by widening FIRST_TIME_STATUSES —
++     * the Phase 7E3D pre-implementation audit's own explicit recommendation
++     * (Option A over Option B), so a plain APPROVED/PACKED order and a
++     * released re-plan candidate can never be confused by a single shared
++     * status list. See eligibleOrders()'s own WHERE clause for exactly how
++     * this branch combines with active-ownership/release-history checks;
++     * this class never grants eligibility on order.status alone.
++     */
+     public function eligibleOrders(Request $request): never
+     {
+         Auth::requireRole('SUPER_ADMIN');
+ 
+         $query = new ListQuery($request, ['order_number', 'order_date', 'total_amount'], 'order_date', 'desc');
+         $tenantId = Auth::tenantId();
++
++        // Tenant-scoped even inside every correlated check below — an
++        // identical order id colliding across two tenants (constructible
++        // only in a test, never in real data) must not make one tenant's
++        // order look assigned/released because of the other's plan.
++        //
++        // ACTIVE OWNERSHIP (Vehicle Planning Phase 7E3D) is decided by
++        // active_order_id, never removed_at — a released-for-replan row
++        // deliberately keeps removed_at NULL (it stays visible on its own
++        // historical plan), so "removed_at IS NULL" alone would wrongly
++        // treat a released order as still assigned. active_order_id is
++        // NULL for both REMOVED_PRE_DISPATCH and RELEASED_POST_COMPLETION
++        // rows (the three-state CHECK, Phase 7E3A), and non-NULL only for
++        // the one true current owner — exactly the fact this NOT EXISTS
++        // needs.
++        $noActiveOwner = 'NOT EXISTS (SELECT 1 FROM vehicle_plan_orders vpo
++                          WHERE vpo.order_id = o.id AND vpo.tenant_id = o.tenant_id AND vpo.active_order_id = o.id)';
++        $releaseHistoryExists = 'EXISTS (SELECT 1 FROM vehicle_plan_orders vpo2
++                          WHERE vpo2.order_id = o.id AND vpo2.tenant_id = o.tenant_id AND vpo2.released_for_replan_at IS NOT NULL)';
+ 
+         $where = [
+             'o.tenant_id = :t',
+             'o.deleted_at IS NULL',
+-            "o.status IN ('" . implode("','", self::ELIGIBLE_STATUSES) . "')",
+-            // Tenant-scoped even inside the correlated check — an identical
+-            // order id colliding across two tenants (constructible only in a
+-            // test, never in real data) must not make one tenant's order
+-            // look assigned because of the other's plan.
+-            'NOT EXISTS (SELECT 1 FROM vehicle_plan_orders vpo
+-                          WHERE vpo.order_id = o.id AND vpo.tenant_id = o.tenant_id AND vpo.removed_at IS NULL)',
++            '(' .
++                "(o.status IN ('" . implode("','", self::FIRST_TIME_STATUSES) . "') AND $noActiveOwner)" .
++                ' OR ' .
++                "(o.status = 'OUT_FOR_DELIVERY' AND $noActiveOwner AND $releaseHistoryExists)" .
++            ')',
+         ];
+         $params = ['t' => $tenantId];
+ 
+@@ -106,7 +137,109 @@
+             $params
+         );
+ 
+-        Response::paginated(array_map([$this, 'presentEligibleRow'], $rows), $total, $query->page, $query->perPage);
++        // Vehicle Planning Phase 7E2B/7E3D — additive-only remaining
++        // quantity/weight/volume preview, batched once for the whole page
++        // (never one call per row). For a FIRST_TIME row this is still a
++        // proven no-op (never yet dispatched, so remaining == total). For a
++        // REPLAN row (status OUT_FOR_DELIVERY) this is the genuine current
++        // unresolved amount.
++        $remainingByOrder = RemainingQuantityService::forOrders(array_column($rows, 'order_id'));
++
++        // Vehicle Planning Phase 7E3D — a REPLAN candidate (status
++        // OUT_FOR_DELIVERY) admitted by the WHERE clause above can still
++        // resolve to zero remaining, or a data-inconsistent state, by the
++        // time this batched, closure-aware remaining computation actually
++        // runs (a Phase 7E1 admin closure could in principle land in the
++        // narrow window between the SQL SELECT above and this call).
++        // Filtered out here in PHP rather than duplicated as a correlated
++        // closure-aware SQL subquery — the Phase 7E3D pre-implementation
++        // audit's own explicit decision: RemainingQuantityService stays the
++        // single authority for this computation, never re-implemented a
++        // second time in raw SQL. This can, very rarely, make $total (fixed
++        // above from the SQL COUNT alone) exceed the number of rows
++        // actually returned on this one page — an accepted, documented
++        // trade-off, not a bug: a FIRST_TIME row can never reach this
++        // branch (its own remaining is always its own total, trivially
++        // positive), so the skew is possible only for this narrow REPLAN
++        // edge case.
++        $rows = array_values(array_filter($rows, static function (array $row) use ($remainingByOrder): bool {
++            if ($row['status'] !== 'OUT_FOR_DELIVERY') {
++                return true;
++            }
++
++            $remaining = $remainingByOrder[$row['order_id']] ?? null;
++
++            return $remaining !== null && !$remaining['dataInconsistent'] && $remaining['remainingQty'] > 0.0;
++        }));
++
++        // Vehicle Planning Phase 7E3D — previousPlanNumber, one batched
++        // query for the whole page (never one per row), run only when at
++        // least one REPLAN candidate survived the filter above — the
++        // common all-FIRST_TIME page never pays for it at all.
++        $replanOrderIds = array_values(array_unique(array_column(
++            array_filter($rows, static fn (array $row): bool => $row['status'] === 'OUT_FOR_DELIVERY'),
++            'order_id'
++        )));
++        $previousPlanNumberByOrder = $replanOrderIds === [] ? [] : $this->previousPlanNumbers($replanOrderIds, $tenantId);
++
++        Response::paginated(
++            array_map(
++                fn (array $row): array => $this->presentEligibleRow(
++                    $row,
++                    $remainingByOrder[$row['order_id']] ?? null,
++                    $previousPlanNumberByOrder[$row['order_id']] ?? null
++                ),
++                $rows
++            ),
++            $total, $query->page, $query->perPage
++        );
++    }
++
++    /**
++     * Vehicle Planning Phase 7E3D — the most recently released historical
++     * membership's own plan number, for every given REPLAN candidate order
++     * id, in one batched query (never one per row). Deterministic tie-break
++     * (released_for_replan_at DESC, created_at DESC) — display-only. Never
++     * trusted at add-time: VehiclePlanService::addOrderToPlan() re-derives
++     * release eligibility fresh from DB state under the order lock,
++     * independent of whatever this preview showed.
++     *
++     * Vehicle Planning Phase 7E3 cleanup — tiebreak changed from `id DESC`
++     * to `created_at DESC`: released_for_replan_at is stamped via
++     * Clock::utc() (SECOND precision only — see that class's own doc
++     * comment), so two releases of the same order within one second (a
++     * real scenario, reproduced by the Phase 7E3G repeated-chain tests)
++     * would tie on it alone; `id` is a random UUIDv4 with zero correlation
++     * to real chronology, but `created_at` is MySQL's own DEFAULT
++     * CURRENT_TIMESTAMP(3) — genuinely millisecond-precise, and a
++     * later-created membership is structurally always created after the
++     * one it replaced. Matches the tiebreak DeliveryReconciliationService::
++     * forOrder() and VehiclePlanService::previousPlanNumbersForOrders()
++     * (Phase 7E3G) already established.
++     *
++     * @param list<string> $orderIds
++     * @return array<string,string> order_id => most recently released plan_number
++     */
++    private function previousPlanNumbers(array $orderIds, string $tenantId): array
++    {
++        $placeholders = implode(',', array_fill(0, count($orderIds), '?'));
++
++        $rows = Database::select(
++            "SELECT vpo.order_id, vp.plan_number
++               FROM vehicle_plan_orders vpo
++               JOIN vehicle_plans vp ON vp.id = vpo.vehicle_plan_id
++              WHERE vpo.tenant_id = ? AND vpo.order_id IN ($placeholders) AND vpo.released_for_replan_at IS NOT NULL
++              ORDER BY vpo.order_id ASC, vpo.released_for_replan_at DESC, vpo.created_at DESC",
++            array_merge([$tenantId], $orderIds)
++        );
++
++        $out = [];
++        foreach ($rows as $row) {
++            // First row seen per order_id is the most recent, by the ORDER BY above.
++            $out[$row['order_id']] ??= $row['plan_number'];
++        }
++
++        return $out;
+     }
+ 
+     public function index(Request $request): never
+@@ -279,6 +412,35 @@
+         Response::noContent();
+     }
+ 
++    /**
++     * Vehicle Planning Phase 7E3B — "Release Remaining for Re-planning."
++     * Thin by design, matching cancel()'s own exact split immediately
++     * below: only shape-level validation happens here (reason trimmed
++     * before validation so a whitespace-only string correctly fails the
++     * `required` rule; max:500 uses Validator's own existing mb_strlen-based
++     * length check, Unicode-safe with no special handling needed here) —
++     * every precondition (role match is enforced above, tenant/plan/order/
++     * membership state, remaining-quantity computation, idempotency) is
++     * VehiclePlanService::releaseForReplan()'s own job.
++     */
++    public function releaseForReplan(Request $request, array $params): never
++    {
++        Auth::requireRole('SUPER_ADMIN');
++
++        $raw = $request->all();
++        if (isset($raw['reason']) && is_string($raw['reason'])) {
++            $raw['reason'] = trim($raw['reason']);
++        }
++        $data = Validator::validate($raw, [
++            'reason' => 'required|string|max:500',
++            'idempotencyKey' => 'required|string',
++        ]);
++
++        Response::json(VehiclePlanService::releaseForReplan(
++            $params['id'], $params['orderId'], (string) $data['reason'], (string) $data['idempotencyKey']
++        ));
++    }
++
+     public function resequence(Request $request, array $params): never
+     {
+         Auth::requireRole('SUPER_ADMIN');
+@@ -370,8 +532,40 @@
+ 
+     // -----------------------------------------------------------------
+ 
+-    private function presentEligibleRow(array $row): array
+-    {
++    /**
++     * @param array{orderId:string,orderedQty:float,remainingQty:float,orderedWeightKg:float,remainingWeightKg:float,remainingVolumeLtr:float,dataInconsistent:bool}|null $remaining
++     *        Vehicle Planning Phase 7E2B/7E3D — additive only. `totalQuantity`/
++     *        `totalWeightKg`/`totalVolumeLtr` below are preserved verbatim,
++     *        unchanged from every prior phase; `remainingQuantity`/
++     *        `remainingWeightKg`/`remainingVolumeLtr` are additive fields
++     *        alongside them, never a replacement. Falls back to the
++     *        existing totals when RemainingQuantityService found no rollup
++     *        for this order (defensive only — every eligible order has at
++     *        least one order_item, so this path is not expected to be
++     *        exercised in practice).
++     * @param string|null $previousPlanNumber Vehicle Planning Phase 7E3D — non-null only for a REPLAN row (status OUT_FOR_DELIVERY); always null for FIRST_TIME.
++     */
++    private function presentEligibleRow(array $row, ?array $remaining, ?string $previousPlanNumber): array
++    {
++        $totalQuantity = Money::toFloat((string) $row['total_quantity']);
++        $totalWeightKg = Money::toFloat((string) $row['total_weight_kg']);
++        $totalVolumeLtr = Money::toFloat((string) $row['total_volume_ltr']);
++
++        $remainingQuantity = $remaining['remainingQty'] ?? $totalQuantity;
++        $remainingWeightKg = $remaining['remainingWeightKg'] ?? $totalWeightKg;
++        $remainingVolumeLtr = $remaining['remainingVolumeLtr'] ?? $totalVolumeLtr;
++
++        // Vehicle Planning Phase 7E3D — planningQuantity/planningWeightKg/
++        // planningVolumeLtr are the single, unambiguous "what will actually
++        // be snapshotted onto the new plan" figure: equal to the original
++        // total for a FIRST_TIME row (order status never OUT_FOR_DELIVERY
++        // for a FIRST_TIME row — the WHERE clause above already guarantees
++        // this), equal to current remaining for a REPLAN row. The frontend
++        // (EligibleOrdersPicker/VehiclePlanCreatePage) is meant to use only
++        // these three fields for display and capacity math, never total*/
++        // remaining* directly, so no conditional logic is duplicated there.
++        $isReplan = $row['status'] === 'OUT_FOR_DELIVERY';
++
+         return [
+             'orderId' => $row['order_id'],
+             'orderNumber' => $row['order_number'],
+@@ -387,13 +581,33 @@
+             'salesExecutiveId' => $row['sales_executive_id'],
+             'salespersonName' => $row['salesperson_name'],
+             'totalAmount' => Money::toFloat((string) $row['total_amount']),
+-            'totalQuantity' => Money::toFloat((string) $row['total_quantity']),
+-            'totalWeightKg' => Money::toFloat((string) $row['total_weight_kg']),
+-            'totalVolumeLtr' => Money::toFloat((string) $row['total_volume_ltr']),
++            'totalQuantity' => $totalQuantity,
++            'totalWeightKg' => $totalWeightKg,
++            'totalVolumeLtr' => $totalVolumeLtr,
++            'remainingQuantity' => $remainingQuantity,
++            'remainingWeightKg' => $remainingWeightKg,
++            'remainingVolumeLtr' => $remainingVolumeLtr,
++            'planningQuantity' => $isReplan ? $remainingQuantity : $totalQuantity,
++            'planningWeightKg' => $isReplan ? $remainingWeightKg : $totalWeightKg,
++            'planningVolumeLtr' => $isReplan ? $remainingVolumeLtr : $totalVolumeLtr,
++            'previousPlanNumber' => $previousPlanNumber,
+         ];
+     }
+ 
+-    /** @return array<string,array<string,mixed>> plan_id => aggregate row */
++    /**
++     * Vehicle Planning Phase 7E3C2 — order_count/retailer_count/total_value
++     * still come from this SQL, unchanged (membership-count and original-
++     * order-amount facts, never snapshot-aware — see the 7E3C2
++     * pre-implementation audit's own AMOUNT_MODEL/ADMIN_ORDER_COUNT_
++     * UNCHANGED/ADMIN_RETAILER_COUNT_UNCHANGED decisions). total_weight_kg/
++     * total_volume_ltr are no longer selected here at all — they now come
++     * from VehiclePlanSnapshotReadService::totalsForPlans(), one shared
++     * batched query for the whole page (never one per plan), the same
++     * membership-level legacy/snapshot fallback rule every other Vehicle
++     * Plan read consumer already uses.
++     *
++     * @return array<string,array<string,mixed>> plan_id => aggregate row
++     */
+     private function batchAggregates(array $planIds): array
+     {
+         if ($planIds === []) {
+@@ -407,9 +621,7 @@
+                 'SELECT vpo.vehicle_plan_id,
+                         COUNT(DISTINCT vpo.order_id) AS order_count,
+                         COUNT(DISTINCT o.retailer_id) AS retailer_count,
+-                        COALESCE(SUM(o.total_amount), 0) AS total_value,
+-                        COALESCE(SUM(o.total_weight_kg), 0) AS total_weight_kg,
+-                        COALESCE(SUM(o.total_volume_ltr), 0) AS total_volume_ltr
++                        COALESCE(SUM(o.total_amount), 0) AS total_value
+                    FROM vehicle_plan_orders vpo
+                    JOIN orders o ON o.id = vpo.order_id
+                   WHERE vpo.vehicle_plan_id IN (%s) AND vpo.removed_at IS NULL
+@@ -419,9 +631,14 @@
+             $planIds
+         );
+ 
++        $tripTotals = VehiclePlanSnapshotReadService::totalsForPlans($planIds, Auth::tenantId());
++
+         $out = [];
+         foreach ($rows as $row) {
+-            $out[$row['vehicle_plan_id']] = $row;
++            $planId = $row['vehicle_plan_id'];
++            $row['total_weight_kg'] = $tripTotals[$planId]['totalWeightKg'] ?? '0';
++            $row['total_volume_ltr'] = $tripTotals[$planId]['totalVolumeLtr'] ?? '0';
++            $out[$planId] = $row;
+         }
+ 
+         return $out;

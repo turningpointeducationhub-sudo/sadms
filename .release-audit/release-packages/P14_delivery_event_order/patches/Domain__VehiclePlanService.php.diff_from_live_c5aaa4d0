@@ -1,0 +1,29 @@
+--- src/Domain/VehiclePlanService.php	2026-09-24 15:28:43
++++ src/Domain/VehiclePlanService.php	2026-09-27 18:09:44
+@@ -1850,7 +1850,7 @@
+             $eventRows = Database::select(
+                 'SELECT order_id, event_type, failure_reason, created_at FROM delivery_events
+                   WHERE vehicle_plan_id = :p AND order_id IS NOT NULL
+-                  ORDER BY created_at ASC',
++                  ORDER BY created_at ASC, order_event_seq ASC, id ASC',
+                 ['p' => $planId]
+             );
+             $latestEventByOrder = DeliveryProgressClassifier::latestEventByOrder($eventRows);
+@@ -2035,7 +2035,7 @@
+         $eventRows = Database::select(
+             'SELECT order_id, event_type, failure_reason, notes, created_at FROM delivery_events
+               WHERE vehicle_plan_id = :p AND order_id IS NOT NULL
+-              ORDER BY created_at ASC',
++              ORDER BY created_at ASC, order_event_seq ASC, id ASC',
+             ['p' => $planId]
+         );
+         $latestEventByOrder = DeliveryProgressClassifier::latestEventByOrder($eventRows);
+@@ -2374,7 +2374,7 @@
+                    FROM delivery_events de
+                    LEFT JOIN drivers d ON d.id = de.recorded_by_driver_id
+                   WHERE %s
+-                  ORDER BY de.created_at DESC, de.id DESC
++                  ORDER BY de.created_at DESC, de.order_event_seq DESC, de.id DESC
+                   LIMIT %d',
+                 $where,
+                 $limit + 1

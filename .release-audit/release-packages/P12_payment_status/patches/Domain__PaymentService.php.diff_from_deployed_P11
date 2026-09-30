@@ -1,0 +1,93 @@
+--- src/Domain/PaymentService.php	2026-09-26 20:18:34
++++ src/Domain/PaymentService.php (P12)
+@@ -165,7 +165,7 @@
+                 'created_at' => Clock::utc(),
+             ]);
+ 
+-            self::syncOrderCache($tenantId, $orderId, $position['basis']);
++            self::refreshPaymentState($tenantId, $order);
+ 
+             Audit::record('created', 'payment', $id, sprintf(
+                 'Recorded %s payment of %s for order %s',
+@@ -225,7 +225,7 @@
+                 ['id' => $paymentId, 't' => $tenantId]
+             );
+ 
+-            self::syncOrderCache($tenantId, (string) $order['id'], OrderFinancialPosition::collectibleExact($tenantId, $order)['basis']);
++            self::refreshPaymentState($tenantId, $order);
+ 
+             Audit::record('reversed', 'payment', $paymentId, sprintf(
+                 'Reversed %s payment of %s for order %s: %s',
+@@ -258,7 +258,7 @@
+             'invoiced' => $position['invoiced'],
+             'received' => Money::toFloat($received),
+             'balance' => Money::toFloat($position['outstanding']),
+-            'paymentStatus' => self::statusFor($received, $position['basis']),
++            'paymentStatus' => OrderFinancialPosition::settlementStatus($position),
+             'outstanding' => Money::toFloat($position['outstanding']),
+             'refundDue' => Money::toFloat($position['refundDue']),
+         ];
+@@ -282,23 +282,29 @@
+     // -----------------------------------------------------------------
+ 
+     /**
+-     * Recompute orders.paid_amount/payment_status from payments and write them — the cache, never the truth.
+-     * `$basis` is the billing basis (issued invoice total once invoiced, order total before — see
+-     * OrderFinancialPosition::collectibleExact()). payment_status stays cash-vs-bill only and is NOT
+-     * credit-note-aware (PAYMENT_STATUS_COUNT_POLICY, unchanged).
+-     */
+-    private static function syncOrderCache(string $tenantId, string $orderId, string $basis): void
++     * Recompute the order's cached payment state — orders.paid_amount (money
++     * received, never reduced by refunds) and orders.payment_status (the
++     * settlement status, OrderFinancialPosition::settlementStatus()) — from
++     * the live records, and write both. Called INSIDE every transaction that
++     * changes those records, after it has taken the order lock: payment
++     * create/reverse (here), credit-note issue (CreditNoteService) and refund
++     * record/correct (RefundService). Filters, counts and badges read the
++     * cached column, so it can never lag a money write. The cache, never the truth.
++     *
++     * @param array{id:string,total_amount:mixed} $order the locked order row
++     */
++    public static function refreshPaymentState(string $tenantId, array $order): void
+     {
+-        $received = self::validReceived($tenantId, $orderId);
++        $position = OrderFinancialPosition::collectibleExact($tenantId, $order);
+ 
+         Database::update(
+             'orders',
+             [
+-                'paid_amount' => $received,
+-                'payment_status' => self::statusFor($received, $basis),
++                'paid_amount' => $position['received'],
++                'payment_status' => OrderFinancialPosition::settlementStatus($position),
+             ],
+             'id = :id AND tenant_id = :t',
+-            ['id' => $orderId, 't' => $tenantId]
++            ['id' => (string) $order['id'], 't' => $tenantId]
+         );
+     }
+ 
+@@ -314,23 +320,6 @@
+         return Money::money((string) $sum);
+     }
+ 
+-    private static function statusFor(string $received, string $totalAmount): string
+-    {
+-        if (Money::compare($received, '0') <= 0) {
+-            return 'UNPAID';
+-        }
+-
+-        // >= rather than ==: overpayment is blocked at write time (create()
+-        // above), so this never actually exceeds total_amount in practice,
+-        // but a status check should not itself depend on a guarantee upheld
+-        // elsewhere.
+-        if (Money::compare($received, $totalAmount) >= 0) {
+-            return 'PAID';
+-        }
+-
+-        return 'PARTIAL';
+-    }
+-
+     /** Presented shape (camelCase, decimals cast, receivedBy nested) — every caller wants this, never the raw row. */
+     private static function find(string $id, string $tenantId): array
+     {

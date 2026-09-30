@@ -1,0 +1,20 @@
+P15 hPanel SCHEDULES — CONFIGURED 2026-09-29 by the owner (as reported by the owner from the hPanel list; Claude cannot
+read hPanel: `crontab` does not exist on this host). FIRST AUTOMATIC EXECUTION: PENDING.
+
+Owner report: the list contains FIVE jobs — the two unchanged originals plus:
+  15 22 * * *  /home/u339720665/sadms-backup/bin/run_job.sh offsite HC_OFFSITE_URL /home/u339720665/sadms-backup/bin/offsite_sync.sh
+  30 23 * * *  /home/u339720665/sadms-backup/bin/run_job.sh health HC_HEALTH_URL /home/u339720665/sadms-backup/bin/backup_health.sh
+  45 23 * * 7  /home/u339720665/sadms-backup/bin/backup_health.sh --digest      (hPanel uses 7 for Sunday)
+Commands match SETUP_CHECKLIST.md step 8 exactly (0 and 7 both mean Sunday in cron).
+
+Scheduler timezone (server, read-only 2026-09-29): clock UTC (+0000), /etc/localtime -> UTC, TZ unset. The existing
+hPanel jobs fire at 21:30:0xZ (all 19 daily sets stamped 21:30) and 18:45Z (cronjob_vaDCB6AQbE).
+Not added: cleanup/prune job. PRUNE_ENABLED absent.
+
+Readiness (read-only, 2026-09-29 18:37-18:40Z): installed run_job fe925608…, offsite_sync 4ac64653…, backup_health
+2efa5638…, common 03e74cdc…, prune 7716acac… = package; all 700; backup.conf + rclone.conf 600; both ping URLs set,
+distinct; HC_PRUNE_URL empty; Drive readable (token refresh OK), 11.5 GiB free; restore marker 2026-09-29 PASS; no job
+running; tools present in a bare cron PATH (/usr/bin:/bin); env -i run of offsite + health OK (08:34-08:41Z).
+Verification of the first scheduled night: see BACKUP_HANDOFF_2026-09-30.md checklist.
+
+Post-edit evidence: existing attendance job fired on schedule 2026-09-29T18:45:01Z (cronjob_vaDCB6AQbE updated; "Finalized 5 of 5") — checklist row 2 PASSED.

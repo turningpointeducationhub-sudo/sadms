@@ -1,0 +1,7 @@
+phase2 (BASELINE code) order status=OUT_FOR_DELIVERY stock before=2993.000
+OK   baseline reads plan2
+FAIL baseline dispatch plan2 :: App\Core\HttpException Order SO/2026-27/00112 is out for delivery and cannot be dispatched. Only PACKED orders can be dispatched.
+  after baseline dispatch: stock=2993.000  (true physical expectation: 12 units leave => 12 less than before)
+FAIL baseline driver delivers remaining 12.000 :: App\Core\HttpException This plan is planned — delivery actions are only available once it is dispatched.
+FAIL baseline completes plan2 :: App\Core\HttpException Only a DISPATCHED plan can be completed. This plan is planned.
+  end: stock=2993.000 status=OUT_FOR_DELIVERY delivered=18.000 outstanding=954.00

@@ -1,0 +1,22 @@
+hostinger_failclosed_test.sh — run ON the hosting account 2026-09-29, isolated (own SB_HOME, synthetic files, crypt remote on local disk; no Drive, no live photos, no live ledger)
+installed offsite_sync.sh 4ac64653db135a68, prune_backups.sh 7716acaca72a711a
+4ac64653db135a68
+host: in-mum-web1994.main-hosting.eu  /dev/fd present: NO  test id: fc20260929T034104Z
+PASS: T0 this host has no /dev/fd (the condition that broke the old check)
+PASS: T1 first run on an empty mirror (rclone exit 3 = not found) mirrors + verifies all 60
+PASS: T1 no /dev/fd error in the log
+PASS: T2 FIXED script: 55 missing > 50 -> run STOPS (non-zero) and reports it
+PASS: T2 mirror unchanged: still 60 in current, nothing moved to versions
+PASS: T2 ledger records FAILED
+PASS: T2-old OLD script on this host: the guard is bypassed (/dev/fd error, mirror changed) — proves the test discriminates
+PASS: T2 after restoring the photos the fixed script re-mirrors all 60
+PASS: T3 unreadable off-site mirror -> run STOPS at the check with 'nothing mirrored' (fails closed; no sync attempted)
+PASS: T3 mirror unchanged after the failed run
+PASS: T3b verified mirror missing entirely -> STOPS; nothing re-uploaded
+PASS: T4 small change (3 < 50) proceeds and verifies 58 current files
+PASS: T4 older version of the replaced photo and the deleted photo recoverable byte-for-byte
+PASS: live setup untouched: PRUNE_ENABLED absent, no cron lines
+
+14 passed, 0 failed  (logs: /home/u339720665/sadms-backup-failclosed-test/fc20260929T034104Z)
+
+First attempt with fix 1 (e3a7585d): T3 FAILED — rclone reported an unreadable mirror as exit 3 'not found', treated as a first run; fixed by trusting 'not found' only before the first VERIFIED mirror (server test S6c: fails on fix 1, passes now).

@@ -1,0 +1,133 @@
+--- production/src/Domain/Stock.php
++++ package/src/Domain/Stock.php
+@@ -2,7 +2,10 @@
+ 
+ namespace App\Domain;
+ 
++use App\Core\Auth;
+ use App\Core\Database;
++use App\Core\HttpException;
++use App\Support\Uuid;
+ 
+ /**
+  * On-hand stock versus what is actually free to sell.
+@@ -90,4 +93,119 @@
+             ['id' => $productId, 't' => $tenantId]
+         );
+     }
++
++    /**
++     * Vehicle Planning Phase 7F2 — narrow, reusable stock-mutation
++     * primitives, added specifically so DeliveryReturnService (RESTOCK) and
++     * VehiclePlanService's own selective REPLAN reconsumption deduction
++     * never duplicate the atomic-UPDATE-then-movement-insert shape
++     * OrderService::deductStock()/restoreStock() already established.
++     * OrderService's own two private methods are deliberately left
++     * completely untouched — this codebase already trusts them for the
++     * ordinary FIRST_TIME dispatch/cancel paths, and refactoring them to
++     * share code with these new callers would risk that already-proven
++     * behavior for no benefit these two paths need.
++     *
++     * Neither method opens its own transaction — both are always called
++     * from inside a caller-owned Database::transaction() (DeliveryReturnService's
++     * own order-row-locked transaction, or VehiclePlanService::attemptDispatch()'s
++     * existing outer one), exactly like deductStock()/restoreStock() are.
++     */
++
++    /**
++     * Unconditional +qty (no oversell concern on the way in). Returns the
++     * new stock_movements row's own id and the resulting balance, so the
++     * caller can link it (delivery_rejection_returns.stock_movement_id)
++     * without a second read.
++     */
++    public static function increase(
++        string $tenantId, string $productId, string $qty, string $type,
++        ?string $orderId = null, ?string $reference = null, ?string $remarks = null
++    ): array {
++        $affected = Database::run(
++            'UPDATE products SET stock_qty = stock_qty + :qty WHERE id = :id AND tenant_id = :t',
++            ['qty' => $qty, 'id' => $productId, 't' => $tenantId]
++        )->rowCount();
++
++        if ($affected !== 1) {
++            throw HttpException::notFound('Product');
++        }
++
++        return self::recordMovementAndReturn($tenantId, $productId, $type, $qty, $orderId, $reference, $remarks);
++    }
++
++    /**
++     * Atomic, guarded −qty — the same single conditional UPDATE
++     * (never read-modify-write) OrderService::deductStock() already
++     * established, for exactly the same reason: two concurrent decreases
++     * reading the same starting figure and writing their own answer would
++     * let the second erase the first, and checking sufficiency in a
++     * separate statement leaves a window a concurrent decrease can slip
++     * through. Zero affected rows means insufficient stock (or, far less
++     * likely given the caller already resolved the id, a genuinely missing
++     * product) — either way this throws rather than silently doing nothing.
++     */
++    public static function decrease(
++        string $tenantId, string $productId, string $qty, string $type,
++        ?string $orderId = null, ?string $reference = null, ?string $remarks = null
++    ): array {
++        $affected = Database::run(
++            'UPDATE products SET stock_qty = stock_qty - :qty
++              WHERE id = :id AND tenant_id = :t AND stock_qty >= :qty2',
++            ['qty' => $qty, 'id' => $productId, 't' => $tenantId, 'qty2' => $qty]
++        )->rowCount();
++
++        if ($affected !== 1) {
++            $product = Database::selectOne(
++                'SELECT name, stock_qty FROM products WHERE id = :id AND tenant_id = :t',
++                ['id' => $productId, 't' => $tenantId]
++            );
++            if ($product === null) {
++                throw HttpException::notFound('Product');
++            }
++
++            throw HttpException::conflict(
++                'Cannot dispatch — only ' . $product['stock_qty'] . ' of "' . $product['name'] . '" remains.'
++            );
++        }
++
++        // Literal negative-prefixed string — matches deductStock()'s own
++        // '-' . $qty convention exactly (increase()/restoreStock() write
++        // the plain positive value; decrease()/deductStock() write it
++        // negated).
++        return self::recordMovementAndReturn($tenantId, $productId, $type, '-' . $qty, $orderId, $reference, $remarks);
++    }
++
++    /**
++     * Shared tail for increase()/decrease() — reads the balance back
++     * (safe: this transaction still holds the row lock the UPDATE above
++     * took, exactly like deductStock()'s own identical comment explains)
++     * and writes the one stock_movements row both methods need. `$qty` is
++     * written as-is (already signed by the caller's own choice of method —
++     * increase() always positive, decrease() always positive-then-negated
++     * here) to match deductStock()/restoreStock()'s own literal +/- string
++     * convention exactly.
++     */
++    private static function recordMovementAndReturn(
++        string $tenantId, string $productId, string $type, string $qty,
++        ?string $orderId, ?string $reference, ?string $remarks
++    ): array {
++        $after = Database::scalar('SELECT stock_qty FROM products WHERE id = :id', ['id' => $productId]);
++
++        $movementId = Uuid::v4();
++        Database::insert('stock_movements', [
++            'id' => $movementId,
++            'tenant_id' => $tenantId,
++            'product_id' => $productId,
++            'order_id' => $orderId,
++            'type' => $type,
++            'quantity' => $qty,
++            'balance_after' => $after,
++            'reference' => $reference,
++            'remarks' => $remarks,
++            'created_by_user_id' => Auth::check() ? Auth::id() : null,
++        ]);
++
++        return ['movementId' => $movementId, 'balanceAfter' => (string) $after];
++    }
+ }

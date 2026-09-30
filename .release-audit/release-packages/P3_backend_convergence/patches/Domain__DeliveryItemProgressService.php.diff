@@ -1,0 +1,183 @@
+--- production/src/Domain/DeliveryItemProgressService.php
++++ package/src/Domain/DeliveryItemProgressService.php
+@@ -3,6 +3,7 @@
+ namespace App\Domain;
+ 
+ use App\Core\Database;
++use App\Support\Money;
+ 
+ /**
+  * Vehicle Planning Phase 7B — read-only quantity-level delivery progress,
+@@ -218,4 +219,172 @@
+ 
+         return self::PENDING;
+     }
++
++    /**
++     * Vehicle Planning Phase 7E2A — the shared, CLOSURE-AWARE, BATCHED
++     * remaining-quantity primitive. Additive only: every existing method in
++     * this class above (deliveredQtyForItem/remainingQtyForItem/
++     * itemProgressForOrder/deliveryProgress) is completely untouched by
++     * this addition and keeps its existing delivered-only (not
++     * closure-aware) meaning — deliberate, not an oversight: those methods
++     * answer "what has actually been delivered so far" (a genuinely
++     * different, still-needed question), while THIS method answers "what
++     * is still available to act on." See this method's own "DRIVER
++     * CLOSURE-AWARE ENFORCEMENT" note below for how DriverPortalService
++     * (Phase 7E3F) now uses this one specifically.
++     *
++     * Formula (Phase 7E audit, docs/PHASE7E_PRE_IMPLEMENTATION_AUDIT.md
++     * section 3):
++     *
++     *   remainingQty = orderedQty
++     *                  - SUM(delivery_event_items.delivered_qty)
++     *                  - SUM(partial_delivery_closures.qty WHERE reversed_at IS NULL)
++     *
++     * rejected_qty alone never reduces remaining (unchanged from 7A-7D — a
++     * rejection just leaves quantity unresolved, eligible for a later
++     * attempt or an explicit future closure). A reversed closure
++     * (reversed_at IS NOT NULL) is excluded entirely from the SUM, not
++     * merely zeroed — a reversal is indistinguishable from "never closed"
++     * to this formula, which is exactly the intended effect.
++     *
++     * ---------------------------------------------------------------------
++     * TENANT SAFETY MODEL — read this before passing caller-influenced ids.
++     * ---------------------------------------------------------------------
++     *
++     * $orderItemIds may come from anywhere (e.g. a caller-assembled list
++     * spanning many different orders on one page). This method does NOT
++     * trust that every id already belongs to $tenantId. Query 1 below is
++     * the actual safety boundary: it joins order_items -> orders (order_items
++     * itself carries no tenant_id column) and filters on
++     * `orders.tenant_id = :t`, so an id belonging to a different tenant, or
++     * a stale/non-existent id, simply produces no row and is silently
++     * ABSENT from the returned map — never included with guessed or
++     * zeroed-out figures. Queries 2 and 3 (delivery_event_items,
++     * partial_delivery_closures) are independently tenant-filtered on their
++     * own `tenant_id` column too, as defence in depth, but by construction
++     * are only ever asked about ids that already survived query 1's tenant
++     * gate within this same call — those two queries alone could never be
++     * used to launder a foreign id through.
++     *
++     * Practical effect for callers: it is always safe to call this with a
++     * raw, caller-influenced id list — the worst a foreign/bogus id can do
++     * is be silently missing from the result, which every caller
++     * (RemainingQuantityService included) must already handle as "unknown",
++     * never as "zero".
++     * ---------------------------------------------------------------------
++     *
++     * Exactly 3 batched queries total, regardless of how many ids are
++     * passed — never one query per item, never a query inside a loop.
++     *
++     * ---------------------------------------------------------------------
++     * DRIVER CLOSURE-AWARE ENFORCEMENT — RESOLVED (Vehicle Planning Phase 7E3F)
++     * ---------------------------------------------------------------------
++     *
++     * DriverPortalService's delivery write-path (writeQuantityAwareDelivery())
++     * now calls THIS method directly for its own global cap — a driver's
++     * submitted quantities are validated against this closure-aware
++     * remainingQty, never the original delivered-only remainingQtyForItem()
++     * above. The historical HARD BLOCKER this note used to describe for
++     * Phase 7E4 (permanent closure) — a driver being able to submit a
++     * delivery against quantity an Admin had already administratively
++     * closed, because the write path had no awareness of
++     * partial_delivery_closures at all — no longer exists: closure-aware
++     * Driver enforcement itself is no longer outstanding.
++     *
++     * What remains a genuine future 7E4 concern is unrelated to this
++     * primitive: the permanent-shortfall CLOSURE UI/write path itself
++     * (an Admin action to actually create a partial_delivery_closures row)
++     * still does not exist anywhere in this codebase — this method has
++     * always correctly read whatever closure rows exist, zero or many; only
++     * the write side is still future work. See RemainingQuantityService's
++     * own docblock for the same note from the vehicle-planning side.
++     *
++     * @param list<string> $orderItemIds
++     * @return array<string,array{orderedQty:string,deliveredQty:string,activeClosedQty:string,remainingQty:string,dataInconsistent:bool}>
++     */
++    public static function forOrderItems(array $orderItemIds, string $tenantId): array
++    {
++        if ($orderItemIds === []) {
++            return [];
++        }
++
++        $ids = array_values(array_unique($orderItemIds));
++        $placeholders = implode(',', array_fill(0, count($ids), '?'));
++
++        // Query 1 — tenant ownership gate + live ordered_qty, in one shot.
++        // See this method's own TENANT SAFETY MODEL doc above.
++        $ownedRows = Database::select(
++            "SELECT oi.id, oi.quantity
++               FROM order_items oi
++               JOIN orders o ON o.id = oi.order_id
++              WHERE o.tenant_id = ? AND o.deleted_at IS NULL AND oi.id IN ($placeholders)",
++            array_merge([$tenantId], $ids)
++        );
++
++        if ($ownedRows === []) {
++            return [];
++        }
++
++        $ownedIds = array_column($ownedRows, 'id');
++        $ownedPlaceholders = implode(',', array_fill(0, count($ownedIds), '?'));
++
++        // Query 2 — cumulative delivered qty. delivery_event_items carries
++        // its own tenant_id column directly (Phase 7B), so no join to
++        // delivery_events is required to tenant-scope this aggregate.
++        $deliveredRows = Database::select(
++            "SELECT order_item_id, COALESCE(SUM(delivered_qty), 0) AS delivered
++               FROM delivery_event_items
++              WHERE tenant_id = ? AND order_item_id IN ($ownedPlaceholders)
++              GROUP BY order_item_id",
++            array_merge([$tenantId], $ownedIds)
++        );
++        $deliveredByItem = [];
++        foreach ($deliveredRows as $row) {
++            $deliveredByItem[$row['order_item_id']] = (string) $row['delivered'];
++        }
++
++        // Query 3 — active (never-reversed) permanent closures.
++        $closureRows = Database::select(
++            "SELECT order_item_id, COALESCE(SUM(qty), 0) AS closed
++               FROM partial_delivery_closures
++              WHERE tenant_id = ? AND reversed_at IS NULL AND order_item_id IN ($ownedPlaceholders)
++              GROUP BY order_item_id",
++            array_merge([$tenantId], $ownedIds)
++        );
++        $closedByItem = [];
++        foreach ($closureRows as $row) {
++            $closedByItem[$row['order_item_id']] = (string) $row['closed'];
++        }
++
++        $out = [];
++        foreach ($ownedRows as $row) {
++            $ordered = (string) $row['quantity'];
++            $delivered = $deliveredByItem[$row['id']] ?? '0';
++            $closed = $closedByItem[$row['id']] ?? '0';
++
++            // Never silently mask bad historical data (Phase 7E audit
++            // principle, mirrored from DeliveryReconciliationService::forOrder()'s
++            // own identical handling): a negative raw remaining means
++            // delivered+closed exceeds ordered, which should be
++            // structurally impossible once Phase 7E4's own locked
++            // cumulative check ships — but this is a read path, and a read
++            // path must report an inconsistency it finds, never hide it
++            // behind a silent clamp. remainingQty IS still clamped to zero
++            // (a caller cannot render a negative operational quantity
++            // meaningfully), but only alongside the explicit flag.
++            $rawRemaining = Money::sub(Money::sub($ordered, $delivered), $closed);
++            $dataInconsistent = Money::compare($rawRemaining, '0') < 0;
++            $remaining = $dataInconsistent ? Money::round('0', 3) : Money::round($rawRemaining, 3);
++
++            $out[$row['id']] = [
++                'orderedQty' => Money::round($ordered, 3),
++                'deliveredQty' => Money::round($delivered, 3),
++                'activeClosedQty' => Money::round($closed, 3),
++                'remainingQty' => $remaining,
++                'dataInconsistent' => $dataInconsistent,
++            ];
++        }
++
++        return $out;
++    }
+ }

@@ -1,0 +1,113 @@
+--- src/Http/Controllers/PaymentReportController.php	2026-09-26 12:17:02
++++ src/Http/Controllers/PaymentReportController.php	2026-09-26 19:19:09
+@@ -76,6 +76,25 @@
+     private const ISSUED_CREDIT_SUBQUERY = "COALESCE((SELECT SUM(cn.total_amount) FROM credit_notes cn WHERE cn.order_id = o.id AND cn.status = 'ISSUED'), 0)";
+ 
+     /**
++     * 2026-09-25 refund register — completed (non-corrected) refunds against
++     * one order, same correlated-scalar technique as above. Outstanding is
++     * computed from net money retained (paid_amount − this), exactly
++     * OrderFinancialPosition's formula; orders.paid_amount itself, and
++     * therefore totalReceived and the payment_status counts, stay the raw
++     * money-received figures and are never reduced by a refund.
++     */
++    /**
++     * 2026-09-26 — billing basis: the issued invoice's own frozen total once
++     * the order is invoiced (uq_invoice_order: at most one), the order total
++     * before. Same rule as OrderFinancialPosition::collectibleExact(), so this
++     * report's balance equals the amount PaymentService will actually accept.
++     * totalSales deliberately stays the gross ORDER total (TOTAL_SALES_POLICY).
++     */
++    private const BILLING_BASIS = 'COALESCE((SELECT inv.total_amount FROM invoices inv WHERE inv.order_id = o.id), o.total_amount)';
++
++    private const REFUNDED_SUBQUERY = 'COALESCE((SELECT SUM(rf.amount) FROM refunds rf WHERE rf.order_id = o.id AND rf.corrected_at IS NULL), 0)';
++
++    /**
+      * Entity filters this report actually supports — narrower than
+      * OrderFilter::DEFAULT_ENTITY_COLUMNS (which includes categoryId/
+      * brandId/productId, resolved against order_items/products columns this
+@@ -107,7 +126,7 @@
+         // zero-floored balance presentRow() actually displays, never the
+         // old raw (total-paid) figure, so sort order can never visibly
+         // disagree with what is shown.
+-        'balance' => 'GREATEST(GREATEST(o.total_amount - ' . self::ISSUED_CREDIT_SUBQUERY . ', 0) - o.paid_amount, 0)',
++        'balance' => 'GREATEST(GREATEST(' . self::BILLING_BASIS . ' - ' . self::ISSUED_CREDIT_SUBQUERY . ', 0) - (o.paid_amount - ' . self::REFUNDED_SUBQUERY . '), 0)',
+         'lastPaymentDate' => 'last_payment_date',
+     ];
+ 
+@@ -159,13 +178,15 @@
+             'SELECT
+                 COALESCE(SUM(t.total_amount), 0) AS total_sales,
+                 COALESCE(SUM(t.paid_amount), 0) AS total_received,
+-                COALESCE(SUM(GREATEST(t.net_receivable - t.paid_amount, 0)), 0) AS total_outstanding,
++                COALESCE(SUM(GREATEST(t.net_receivable - (t.paid_amount - t.refunded), 0)), 0) AS total_outstanding,
++                COALESCE(SUM(GREATEST((t.paid_amount - t.refunded) - t.net_receivable, 0)), 0) AS total_refund_due,
+                 COALESCE(SUM(t.payment_status = "PAID"), 0) AS paid_count,
+                 COALESCE(SUM(t.payment_status = "PARTIAL"), 0) AS partial_count,
+                 COALESCE(SUM(t.payment_status = "UNPAID"), 0) AS unpaid_count
+              FROM (
+                 SELECT o.total_amount, o.paid_amount, o.payment_status,
+-                       GREATEST(o.total_amount - ' . self::ISSUED_CREDIT_SUBQUERY . ', 0) AS net_receivable'
++                       GREATEST(' . self::BILLING_BASIS . ' - ' . self::ISSUED_CREDIT_SUBQUERY . ', 0) AS net_receivable,
++                       ' . self::REFUNDED_SUBQUERY . ' AS refunded'
+                 . self::JOINS . "
+                 WHERE $whereSql
+              ) t",
+@@ -186,6 +207,8 @@
+                 'SELECT o.id AS order_id, o.order_number, o.order_date, o.status AS order_status,
+                         o.total_amount, o.paid_amount, o.payment_status,
+                         %s AS issued_credit_amount,
++                        %s AS refunded_amount,
++                        %s AS billing_basis,
+                         r.id AS retailer_id, r.shop_name AS retailer_name,
+                         se.id AS salesperson_id, u.name AS salesperson_name,
+                         (SELECT MAX(p.paid_on) FROM payments p
+@@ -195,6 +218,8 @@
+                   ORDER BY %s %s, o.id ASC
+                   LIMIT %d OFFSET %d',
+                 self::ISSUED_CREDIT_SUBQUERY,
++                self::REFUNDED_SUBQUERY,
++                self::BILLING_BASIS,
+                 self::JOINS,
+                 $whereSql,
+                 $sortColumn,
+@@ -210,6 +235,7 @@
+                 'totalSales' => Money::toFloat((string) $summaryRow['total_sales']),
+                 'totalReceived' => Money::toFloat((string) $summaryRow['total_received']),
+                 'totalOutstanding' => Money::toFloat((string) $summaryRow['total_outstanding']),
++                'totalRefundDue' => Money::toFloat((string) $summaryRow['total_refund_due']),
+                 'paidCount' => (int) $summaryRow['paid_count'],
+                 'partialCount' => (int) $summaryRow['partial_count'],
+                 'unpaidCount' => (int) $summaryRow['unpaid_count'],
+@@ -235,11 +261,15 @@
+         // WHY a balance differs from the plain total-paid figure, never
+         // silently.
+         $issuedCredit = (string) $row['issued_credit_amount'];
+-        $netReceivable = Money::compare(Money::sub((string) $row['total_amount'], $issuedCredit), '0') > 0
+-            ? Money::sub((string) $row['total_amount'], $issuedCredit)
++        $basis = (string) $row['billing_basis'];
++        $netReceivable = Money::compare(Money::sub($basis, $issuedCredit), '0') > 0
++            ? Money::sub($basis, $issuedCredit)
+             : '0';
+-        $rawBalance = Money::sub($netReceivable, (string) $row['paid_amount']);
++        // 2026-09-25 refund register — net money retained, never paid_amount alone.
++        $refunded = (string) $row['refunded_amount'];
++        $rawBalance = Money::sub($netReceivable, Money::sub((string) $row['paid_amount'], $refunded));
+         $balance = Money::toFloat(Money::money(Money::compare($rawBalance, '0') > 0 ? $rawBalance : '0'));
++        $refundDue = Money::toFloat(Money::money(Money::compare($rawBalance, '0') < 0 ? Money::sub('0', $rawBalance) : '0'));
+ 
+         return [
+             'orderId' => $row['order_id'],
+@@ -251,9 +281,12 @@
+             'salespersonName' => $row['salesperson_name'],
+             'orderStatus' => $row['order_status'],
+             'totalAmount' => Money::toFloat((string) $row['total_amount']),
++            'billingTotal' => Money::toFloat($basis),
+             'paidAmount' => Money::toFloat((string) $row['paid_amount']),
+             'issuedCreditAmount' => Money::toFloat($issuedCredit),
++            'completedRefundAmount' => Money::toFloat($refunded),
+             'balance' => $balance,
++            'refundDue' => $refundDue,
+             'paymentStatus' => $row['payment_status'],
+             'lastPaymentDate' => $row['last_payment_date'],
+         ];

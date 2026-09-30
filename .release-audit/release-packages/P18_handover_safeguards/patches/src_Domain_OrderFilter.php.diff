@@ -1,0 +1,13 @@
+--- a/apps/api-php/src/Domain/OrderFilter.php
++++ b/apps/api-php/src/Domain/OrderFilter.php
+@@ -104,6 +104,10 @@
+             $where[] = 'o.retailer_id = :scope_r';
+             $params['scope_r'] = Auth::retailerId() ?? '__none__';
+         }
++        elseif (Auth::role() !== 'SUPER_ADMIN') {
++            // Default-deny for any other role (2026-09-29 handover finding OBS-1), matching Auth::orderScope().
++            $where[] = '1 = 0';
++        }
+ 
+         foreach ($entityColumns as $key => $column) {
+             if (is_string($request->query($key)) && $request->query($key) !== '') {

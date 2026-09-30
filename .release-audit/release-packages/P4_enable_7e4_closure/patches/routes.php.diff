@@ -1,0 +1,25 @@
+--- production/src/routes.php
++++ package/src/routes.php
+@@ -196,12 +196,17 @@
+ $router->get('/orders/{orderId}/pod-evidence', [$podEvidence, 'adminEvidenceForOrder'], ['SUPER_ADMIN']);
+ 
+ // Vehicle Planning Phase 7E1 — read-only Admin delivery reconciliation
+-// (quantity-level delivered/closed/remaining + full attempt history).
+-// SUPER_ADMIN only, never DRIVER — matching every route immediately above.
+-// Entirely read-only: DeliveryReconciliationService has no write method
+-// and calls no OrderService/VehiclePlanService/DriverPortalService write
+-// path.
++// (quantity-level delivered/closed/remaining + full attempt history +
++// closure history). SUPER_ADMIN only, never DRIVER — matching every route
++// immediately above. Entirely read-only: DeliveryReconciliationService's
++// own show()-serving method calls no OrderService/VehiclePlanService/
++// DriverPortalService write path.
+ $router->get('/orders/{id}/delivery-reconciliation', [new DeliveryReconciliationController(), 'show'], ['SUPER_ADMIN']);
++// Vehicle Planning Phase 7E4 — permanent shortfall closure. SUPER_ADMIN
++// only. Writes only to partial_delivery_closures and audit_logs — no
++// stock/invoice/payment/vehicle-plan mutation.
++$router->post('/orders/{id}/delivery-reconciliation/close-remaining', [new DeliveryReconciliationController(), 'closeRemaining'], ['SUPER_ADMIN']);
++\App\Support\Capabilities::enable(\App\Support\Capabilities::CLOSE_REMAINING);
+ 
+ // Vehicle Planning Phase 7G1 — read-only credit-note eligibility/history.
+ // SUPER_ADMIN only. Zero write: no credit_notes/credit_note_items mutation,

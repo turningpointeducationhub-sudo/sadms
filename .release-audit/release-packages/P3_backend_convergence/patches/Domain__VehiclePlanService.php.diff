@@ -1,0 +1,1857 @@
+--- production/src/Domain/VehiclePlanService.php
++++ package/src/Domain/VehiclePlanService.php
+@@ -302,6 +302,252 @@
+         });
+     }
+ 
++    /**
++     * Vehicle Planning Phase 7E3B — "Release Remaining for Re-planning."
++     * The ONLY way a COMPLETED plan's own membership row ever hands off
++     * operational ownership of an unresolved order to a future trip,
++     * without touching that row's historical visibility at all. This is
++     * deliberately a THIRD, distinct path to clearing active_order_id,
++     * alongside removeOrder() (DRAFT-only, pre-dispatch) and cancel()
++     * (DRAFT/PLANNED-only) — neither of those is ever reachable here,
++     * because this method requires the plan to be COMPLETED, a status
++     * neither of them accepts. See vehicle_plan_orders' own three-state
++     * CHECK (chk_vpo_active_assignment, Phase 7E3A) for the exact state
++     * this method transitions a row into: removed_at stays NULL (the row
++     * remains fully visible to every existing removed_at IS NULL
++     * historical read — summary()/detail()/productLoadingSummary() and
++     * every other consumer audited in the Phase 7E3B pre-implementation
++     * audit, none of them touched by this method).
++     *
++     * Touches EXACTLY six columns on ONE existing row (see the UPDATE
++     * below) — never orders.status, never vehicle_plans.status, never
++     * vehicle_plan_order_items (the old trip's own snapshot stays the
++     * permanent historical truth), never removed_at/created_at/
++     * sequence_no/vehicle_plan_stop_id/route/area/retailer snapshot
++     * fields, and calls none of cleanupStopIfEmpty()/resequence()/
++     * resolveStopForOrder() — release is not removal. Zero calls anywhere
++     * in this method to OrderService::transition()/deductStock()/
++     * restoreStock()/raiseInvoice(), PaymentService, or any
++     * target/outstanding writer — confirmed by this method's own call
++     * graph, not merely asserted.
++     *
++     * active_order_id going to NULL is what a FUTURE addOrderToPlan() call
++     * on a DIFFERENT plan would need to succeed — but that future call
++     * still requires OUT_FOR_DELIVERY eligibility this phase deliberately
++     * does NOT grant (ORDER_ELIGIBLE_STATUSES stays APPROVED/PACKED only,
++     * Phase 7E3D's own job), so a released order remains fully inert
++     * immediately after this method returns.
++     *
++     * Idempotent via the same key+fingerprint contract
++     * DriverPortalService::buildFingerprint()/findIdempotentEvent()/
++     * assertFingerprintMatches() already established for Driver writes —
++     * duplicated here, not shared, the same "no cross-service trait
++     * exists" convention this codebase already follows for
++     * isTransientDeadlock() between this file and that one. The
++     * idempotency-key lookup (by tenant_id + release_idempotency_key
++     * alone, never scoped to this plan/order) runs BEFORE the
++     * "already released" rejection below — a legitimate replay's own row
++     * already satisfies that rejection, so checking it first would wrongly
++     * 409 a valid retry instead of returning its original result.
++     *
++     * @return array{orderId:string,vehiclePlanId:string,vehiclePlanOrderId:string,releasedForReplanAt:string,remainingQuantity:float,remainingWeightKg:float,remainingVolumeLtr:float,released:bool}
++     */
++    public static function releaseForReplan(string $planId, string $orderId, string $reason, string $idempotencyKey): array
++    {
++        $tenantId = Auth::tenantId();
++        $userId = Auth::id();
++
++        return Database::transaction(function () use ($planId, $orderId, $reason, $idempotencyKey, $tenantId, $userId): array {
++            $plan = Database::lockRow('vehicle_plans', $planId, $tenantId);
++            if ($plan === null) {
++                throw HttpException::notFound('Vehicle plan');
++            }
++
++            $order = Database::lockRow('orders', $orderId, $tenantId);
++            if ($order === null || $order['deleted_at'] !== null) {
++                throw HttpException::notFound('Order');
++            }
++
++            $fingerprint = self::buildReleaseFingerprint(['vehiclePlanId' => $planId, 'orderId' => $orderId, 'reason' => $reason]);
++
++            $existingByKey = Database::selectOne(
++                'SELECT * FROM vehicle_plan_orders WHERE tenant_id = :t AND release_idempotency_key = :k',
++                ['t' => $tenantId, 'k' => $idempotencyKey]
++            );
++            if ($existingByKey !== null) {
++                if (!hash_equals((string) $existingByKey['release_request_fingerprint'], $fingerprint)) {
++                    throw HttpException::conflict('This idempotency key was already used for a different release request.');
++                }
++
++                // The exact row this key already released, re-read fresh —
++                // matching DriverPortalService::presentSingleOrderOutcome()'s
++                // own established replay philosophy ("re-reads fresh...
++                // rather than trying to assemble the answer from in-memory
++                // state, so it can never drift").
++                return self::presentReleaseOutcome($existingByKey);
++            }
++
++            $membership = Database::selectOne(
++                'SELECT * FROM vehicle_plan_orders
++                  WHERE tenant_id = :t AND vehicle_plan_id = :p AND order_id = :o AND removed_at IS NULL',
++                ['t' => $tenantId, 'p' => $planId, 'o' => $orderId]
++            );
++            if ($membership === null) {
++                throw HttpException::notFound('Vehicle plan membership');
++            }
++
++            if ($membership['released_for_replan_at'] !== null) {
++                throw HttpException::conflict('This order has already been released for re-planning from this vehicle plan.');
++            }
++
++            // Defensive only — vehicle_plan_orders' own three-state CHECK
++            // already makes this combination (removed_at NULL,
++            // released_for_replan_at NULL, active_order_id NULL)
++            // structurally impossible; the membership query above already
++            // filters removed_at IS NULL and the check just above rejects
++            // released_for_replan_at NOT NULL, leaving only the ACTIVE
++            // state's own invariant (active_order_id = order_id) as valid.
++            if ($membership['active_order_id'] === null) {
++                throw HttpException::conflict('This order is not currently the active assignment on this vehicle plan.');
++            }
++
++            if ($plan['status'] !== 'COMPLETED') {
++                throw HttpException::conflict(
++                    'Only a COMPLETED vehicle plan\'s membership can be released for re-planning. This plan is '
++                    . strtolower(str_replace('_', ' ', (string) $plan['status'])) . '.'
++                );
++            }
++
++            if ($order['status'] !== 'OUT_FOR_DELIVERY') {
++                throw HttpException::conflict(
++                    'Only an order that is OUT_FOR_DELIVERY can be released for re-planning. This order is '
++                    . strtolower(str_replace('_', ' ', (string) $order['status'])) . '.'
++                );
++            }
++
++            // Defense-in-depth (Phase 7E3B pre-implementation audit, section
++            // 21) — provably always true for any order that legitimately
++            // reached OUT_FOR_DELIVERY (the only path in is DISPATCHED ->
++            // OUT_FOR_DELIVERY, and dispatched_at is set once, inside that
++            // same DISPATCHED transition, never cleared — OrderService.php,
++            // untouched by this phase). Costs no extra query: the order row
++            // is already locked and read above.
++            if ($order['dispatched_at'] === null) {
++                throw HttpException::conflict('This order has no recorded dispatch history and cannot be released for re-planning.');
++            }
++
++            $remaining = self::sumRemainingForOrder($orderId);
++
++            if ($remaining['dataInconsistent']) {
++                throw HttpException::validation(
++                    ['orderId' => ['This order\'s delivered/closed quantity history is inconsistent and cannot be safely released.']],
++                    'Delivery quantity history is inconsistent for this order.'
++                );
++            }
++
++            if (Money::compare($remaining['remainingQty'], '0') <= 0) {
++                throw HttpException::conflict('This order has no remaining quantity left to release for re-planning.');
++            }
++
++            $normalizedReason = trim($reason);
++
++            Database::update('vehicle_plan_orders', [
++                'active_order_id' => null,
++                'released_for_replan_at' => Clock::utc(),
++                'released_by_user_id' => $userId,
++                'release_reason' => $normalizedReason,
++                'release_idempotency_key' => $idempotencyKey,
++                'release_request_fingerprint' => $fingerprint,
++            ], 'id = :id', ['id' => $membership['id']]);
++
++            Audit::record(
++                'released_for_replan', 'vehicle_plan', $planId,
++                'Order ' . $order['order_number'] . ' released for re-planning from ' . $plan['plan_number'],
++                [
++                    'orderId' => $orderId,
++                    'vehiclePlanOrderId' => $membership['id'],
++                    'remainingQtyAtRelease' => Money::toFloat($remaining['remainingQty']),
++                    'remainingWeightKgAtRelease' => Money::toFloat($remaining['remainingWeightKg']),
++                    'remainingVolumeLtrAtRelease' => Money::toFloat($remaining['remainingVolumeLtr']),
++                    'releaseReason' => $normalizedReason,
++                    'releasedByUserId' => $userId,
++                ]
++            );
++
++            // Re-read fresh rather than trust the $releasedAt/$remaining
++            // values already in scope — the SAME
++            // presentReleaseOutcome()/sumRemainingForOrder() path the
++            // idempotent-replay branch above uses, so the two can never
++            // format a field (e.g. released_for_replan_at's own
++            // DATETIME(3)-vs-PHP-string representation) differently between
++            // a fresh success and a replay of it.
++            $refreshed = Database::selectOne('SELECT * FROM vehicle_plan_orders WHERE id = :id', ['id' => $membership['id']]);
++
++            return self::presentReleaseOutcome($refreshed);
++        });
++    }
++
++    /** Same canonicalization DriverPortalService::buildFingerprint() already established — ksort() then json_encode(), never re-derived differently here. */
++    private static function buildReleaseFingerprint(array $payload): string
++    {
++        ksort($payload);
++
++        return hash('sha256', (string) json_encode($payload, JSON_THROW_ON_ERROR));
++    }
++
++    /**
++     * Sums current remaining qty/weight/volume across every order_item on
++     * this order, via RemainingQuantityService's own persistence-precision
++     * path — shared by releaseForReplan()'s own precondition check and its
++     * idempotent-replay response, so the two can never compute this
++     * differently.
++     *
++     * @return array{remainingQty:string,remainingWeightKg:string,remainingVolumeLtr:string,dataInconsistent:bool}
++     */
++    private static function sumRemainingForOrder(string $orderId): array
++    {
++        $orderItemIds = array_column(
++            Database::select('SELECT id FROM order_items WHERE order_id = :o', ['o' => $orderId]),
++            'id'
++        );
++        $remainingByItem = RemainingQuantityService::forOrderItemsExact($orderItemIds);
++
++        $remainingQty = '0';
++        $remainingWeightKg = '0';
++        $remainingVolumeLtr = '0';
++        $dataInconsistent = false;
++        foreach ($remainingByItem as $r) {
++            $remainingQty = Money::add($remainingQty, $r['remainingQty']);
++            $remainingWeightKg = Money::add($remainingWeightKg, $r['remainingWeightKg']);
++            $remainingVolumeLtr = Money::add($remainingVolumeLtr, $r['remainingVolumeLtr']);
++            $dataInconsistent = $dataInconsistent || $r['dataInconsistent'];
++        }
++
++        return [
++            'remainingQty' => $remainingQty,
++            'remainingWeightKg' => $remainingWeightKg,
++            'remainingVolumeLtr' => $remainingVolumeLtr,
++            'dataInconsistent' => $dataInconsistent,
++        ];
++    }
++
++    /** @param array<string,mixed> $membership a vehicle_plan_orders row with released_for_replan_at already NOT NULL */
++    private static function presentReleaseOutcome(array $membership): array
++    {
++        $remaining = self::sumRemainingForOrder($membership['order_id']);
++
++        return [
++            'orderId' => $membership['order_id'],
++            'vehiclePlanId' => $membership['vehicle_plan_id'],
++            'vehiclePlanOrderId' => $membership['id'],
++            'releasedForReplanAt' => $membership['released_for_replan_at'],
++            'remainingQuantity' => Money::toFloat($remaining['remainingQty']),
++            'remainingWeightKg' => Money::toFloat($remaining['remainingWeightKg']),
++            'remainingVolumeLtr' => Money::toFloat($remaining['remainingVolumeLtr']),
++            'released' => true,
++        ];
++    }
++
+     /** @param list<string> $orderIds exact ordered list — must equal current active membership */
+     public static function resequence(string $planId, array $orderIds): array
+     {
+@@ -394,6 +640,17 @@
+         });
+     }
+ 
++    /**
++     * Vehicle Planning Phase 7E3E1 — DRAFT -> PLANNED now accepts a mix of
++     * FIRST_TIME (APPROVED/PACKED, unchanged) and legitimate REPLAN
++     * (OUT_FOR_DELIVERY, Phase 7E3D) memberships on the same plan. Every
++     * active member is still fetched in one query and validated read-only,
++     * before any write happens — see assertMembersEligibleForPlanned()'s
++     * own doc comment for the exact classification rule. No stock/invoice/
++     * dispatch logic here at all (Phase 7E3E2's own job); this method
++     * still only ever writes vehicle_plans.status/planned_at and one audit
++     * row, exactly as before this phase.
++     */
+     public static function transitionToPlanned(string $planId): array
+     {
+         $tenantId = Auth::tenantId();
+@@ -407,24 +664,20 @@
+                 throw HttpException::conflict('Only a DRAFT plan can be marked PLANNED.');
+             }
+ 
+-            $activeOrders = Database::select(
+-                'SELECT o.status, o.order_number FROM vehicle_plan_orders vpo
++            $activeMembers = Database::select(
++                'SELECT vpo.id AS vehicle_plan_order_id, o.id AS order_id, o.status, o.order_number
++                   FROM vehicle_plan_orders vpo
+                    JOIN orders o ON o.id = vpo.order_id
+                   WHERE vpo.vehicle_plan_id = :p AND vpo.removed_at IS NULL',
+                 ['p' => $planId]
+             );
+ 
+-            if ($activeOrders === []) {
++            if ($activeMembers === []) {
+                 throw HttpException::businessRule('orderIds',
+                     'A plan needs at least one order before it can be marked PLANNED.');
+             }
+ 
+-            foreach ($activeOrders as $order) {
+-                if (!in_array($order['status'], self::ORDER_ELIGIBLE_STATUSES, true)) {
+-                    throw HttpException::conflict('Order ' . $order['order_number'] . ' is '
+-                        . strtolower(str_replace('_', ' ', (string) $order['status'])) . ' and can no longer be planned.');
+-                }
+-            }
++            self::assertMembersEligibleForPlanned($activeMembers, $tenantId);
+ 
+             Database::update('vehicle_plans', ['status' => 'PLANNED', 'planned_at' => Clock::utc()],
+                 'id = :id', ['id' => $planId]);
+@@ -433,6 +686,156 @@
+ 
+             return self::detail($planId);
+         });
++    }
++
++    /**
++     * Vehicle Planning Phase 7E3E1 — validates every active membership
++     * against the FIRST_TIME/REPLAN/INVALID classification, throwing on
++     * the first INVALID member found. Entirely read-only — never writes to
++     * orders, vehicle_plan_order_items, or vehicle_plan_orders; this method
++     * only decides whether transitionToPlanned()'s own plan-status write
++     * may proceed.
++     *
++     * Both extra lookups (release-history existence, snapshot-row
++     * existence) are batched in at most one query each for the WHOLE
++     * plan, never once per member, and are skipped entirely when every
++     * member's order status already falls within ORDER_ELIGIBLE_STATUSES
++     * (the ordinary all-first-time plan) — that common case pays zero
++     * extra queries.
++     *
++     * @param list<array{vehicle_plan_order_id:string,order_id:string,status:string,order_number:string}> $activeMembers
++     */
++    private static function assertMembersEligibleForPlanned(array $activeMembers, string $tenantId): void
++    {
++        $candidateMembers = array_values(array_filter(
++            $activeMembers,
++            static fn (array $m): bool => !in_array($m['status'], self::ORDER_ELIGIBLE_STATUSES, true)
++        ));
++
++        $hasSnapshotByMembershipId = [];
++        $hasDifferentReleaseHistoryByOrderId = [];
++
++        if ($candidateMembers !== []) {
++            $candidateMembershipIds = array_column($candidateMembers, 'vehicle_plan_order_id');
++            $candidateOrderIds = array_values(array_unique(array_column($candidateMembers, 'order_id')));
++
++            // Vehicle Planning Phase 7E3E1 — reuses the shared, already-
++            // proven snapshot-existence primitive (Phase 7E3C1) rather than
++            // reimplementing this SQL a second time.
++            $hasSnapshotByMembershipId = VehiclePlanSnapshotReadService::membershipsWithSnapshots($candidateMembershipIds, $tenantId);
++            $hasDifferentReleaseHistoryByOrderId = self::orderIdsWithDifferentReleaseHistory($candidateOrderIds, $candidateMembershipIds, $tenantId);
++        }
++
++        foreach ($activeMembers as $member) {
++            $hasSnapshot = $hasSnapshotByMembershipId[$member['vehicle_plan_order_id']] ?? false;
++            $hasDifferentReleaseHistory = $hasDifferentReleaseHistoryByOrderId[$member['order_id']] ?? false;
++
++            $classification = self::classifyMembershipForDispatch($member['status'], $hasSnapshot, $hasDifferentReleaseHistory);
++
++            if ($classification === 'INVALID') {
++                self::rejectInvalidMemberForPlanned($member, $hasDifferentReleaseHistory);
++            }
++        }
++    }
++
++    /**
++     * Vehicle Planning Phase 7E3E1 — FIRST_TIME/REPLAN/INVALID
++     * classification, a pure function over already-fetched/batched facts
++     * (never queries itself, never called outside this class). Deliberately
++     * never classifies solely from order.status = OUT_FOR_DELIVERY — a
++     * REPLAN membership must ALSO have its own real trip snapshot (>=1
++     * vehicle_plan_order_items row) AND a genuinely DIFFERENT historical
++     * membership that was actually released for re-planning. No legacy or
++     * corrupt state that never went through addOrderToPlan()'s own guarded
++     * re-plan write path (Phase 7E3D) can satisfy all three facts at once —
++     * see that phase's own pre-implementation audit, sections 7-8, for the
++     * full proof this rests on.
++     *
++     * @return 'FIRST_TIME'|'REPLAN'|'INVALID'
++     */
++    private static function classifyMembershipForDispatch(
++        string $orderStatus, bool $hasSnapshot, bool $hasDifferentReleaseHistory
++    ): string {
++        if (in_array($orderStatus, self::ORDER_ELIGIBLE_STATUSES, true)) {
++            return 'FIRST_TIME';
++        }
++
++        if ($orderStatus === 'OUT_FOR_DELIVERY' && $hasSnapshot && $hasDifferentReleaseHistory) {
++            return 'REPLAN';
++        }
++
++        return 'INVALID';
++    }
++
++    /**
++     * Vehicle Planning Phase 7E3E1 — which of the given order ids have at
++     * least one released-for-replan historical membership belonging to a
++     * DIFFERENT membership than any in $excludeMembershipIds (the current
++     * plan's own candidate membership ids) — the current plan's own
++     * membership must never be able to satisfy its own release-history
++     * requirement. The three-state CHECK (chk_vpo_active_assignment, Phase
++     * 7E3A) already guarantees an ACTIVE row can never itself have
++     * released_for_replan_at set, but this exclusion is kept explicit
++     * rather than relied on implicitly, per the Phase 7E3E audit's own
++     * instruction (section 4).
++     *
++     * @param list<string> $orderIds
++     * @param list<string> $excludeMembershipIds
++     * @return array<string,bool> order_id => true if a different released history row exists
++     */
++    private static function orderIdsWithDifferentReleaseHistory(array $orderIds, array $excludeMembershipIds, string $tenantId): array
++    {
++        if ($orderIds === []) {
++            return [];
++        }
++
++        $orderPlaceholders = implode(',', array_fill(0, count($orderIds), '?'));
++        $params = array_merge([$tenantId], $orderIds);
++
++        $excludeSql = '';
++        if ($excludeMembershipIds !== []) {
++            $excludePlaceholders = implode(',', array_fill(0, count($excludeMembershipIds), '?'));
++            $excludeSql = " AND id NOT IN ($excludePlaceholders)";
++            $params = array_merge($params, $excludeMembershipIds);
++        }
++
++        $rows = Database::select(
++            "SELECT DISTINCT order_id FROM vehicle_plan_orders
++              WHERE tenant_id = ? AND order_id IN ($orderPlaceholders) AND released_for_replan_at IS NOT NULL$excludeSql",
++            $params
++        );
++
++        $out = [];
++        foreach ($rows as $row) {
++            $out[$row['order_id']] = true;
++        }
++
++        return $out;
++    }
++
++    /**
++     * Vehicle Planning Phase 7E3E1 — exact error mapping for an INVALID
++     * member (Phase 7E3E pre-implementation audit, section 12): a
++     * structurally-inconsistent OUT_FOR_DELIVERY member (missing snapshot
++     * or missing release history) is a 422 data-inconsistency, matching
++     * releaseForReplan()'s/Phase 7E3D's own established
++     * HttpException::validation() convention for this exact class of
++     * problem; any other unsupported status (DELIVERED/CANCELLED/REJECTED/
++     * etc.) stays the existing 409 CONFLICT, byte-identical wording to
++     * before this phase.
++     */
++    private static function rejectInvalidMemberForPlanned(array $member, bool $hasDifferentReleaseHistory): never
++    {
++        if ($member['status'] === 'OUT_FOR_DELIVERY') {
++            $message = $hasDifferentReleaseHistory
++                ? 'Order ' . $member['order_number'] . ' is out for delivery but its trip snapshot is missing and cannot be planned.'
++                : 'Order ' . $member['order_number'] . ' is out for delivery but was never released for re-planning and cannot be planned.';
++
++            throw HttpException::validation(['orderIds' => [$message]], $message);
++        }
++
++        throw HttpException::conflict('Order ' . $member['order_number'] . ' is '
++            . strtolower(str_replace('_', ' ', (string) $member['status'])) . ' and can no longer be planned.');
+     }
+ 
+     public static function transitionToDraft(string $planId): array
+@@ -554,6 +957,27 @@
+         );
+     }
+ 
++    /**
++     * Vehicle Planning Phase 7E3E2 — PLANNED -> DISPATCHED now accepts a mix
++     * of FIRST_TIME (PACKED, unchanged) and legitimate REPLAN
++     * (OUT_FOR_DELIVERY, Phase 7E3D/7E3E1) memberships. VALIDATE-ALL-FIRST:
++     * every member is classified and fully validated (structurally
++     * read-only) before ANY mutation happens — see
++     * assertMembersEligibleForDispatch()'s own doc comment for the exact
++     * per-classification checks. This does not replace the surrounding
++     * transaction's own rollback guarantee (still the correctness
++     * backstop); it makes rollback the exceptional path rather than the
++     * expected one, since a validation failure now essentially never
++     * follows a partial mutation.
++     *
++     * FIRST_TIME members still go through the exact, unmodified
++     * OrderService::transition(...,'DISPATCHED',...) call — same stock
++     * deduction, invoice creation, stock movement, dispatched_at write,
++     * audit. REPLAN members never reach that call at all — see
++     * auditRedispatchForReplan()'s own doc comment for the structural
++     * (not merely relied-upon-downstream) guarantee this gives against a
++     * second stock deduction or invoice.
++     */
+     private static function attemptDispatch(string $planId, string $tenantId): array
+     {
+         return Database::transaction(function () use ($planId, $tenantId): array {
+@@ -570,11 +994,12 @@
+                 throw HttpException::conflict('Only a PLANNED vehicle plan can be dispatched.');
+             }
+ 
+-            $members = Database::select(
+-                'SELECT order_id FROM vehicle_plan_orders WHERE vehicle_plan_id = :p AND tenant_id = :t AND removed_at IS NULL',
++            $activeMembers = Database::select(
++                'SELECT id AS vehicle_plan_order_id, order_id FROM vehicle_plan_orders
++                  WHERE vehicle_plan_id = :p AND tenant_id = :t AND removed_at IS NULL',
+                 ['p' => $planId, 't' => $tenantId]
+             );
+-            $orderIds = array_column($members, 'order_id');
++            $orderIds = array_column($activeMembers, 'order_id');
+             sort($orderIds, SORT_STRING);
+ 
+             if ($orderIds === []) {
+@@ -584,12 +1009,13 @@
+             // Deterministic id-ascending lock order — the standard mitigation
+             // against two concurrent dispatches (or a dispatch racing an
+             // unrelated order-status change) acquiring the same set of order
+-            // row locks in different orders and deadlocking.
++            // row locks in different orders and deadlocking. Unchanged from
++            // before this phase.
+             $placeholders = implode(',', array_fill(0, count($orderIds), '?'));
+             $lockParams = $orderIds;
+             $lockParams[] = $tenantId;
+             $orders = Database::select(
+-                "SELECT id, order_number, status FROM orders
++                "SELECT id, order_number, status, dispatched_at FROM orders
+                   WHERE id IN ($placeholders) AND tenant_id = ? AND deleted_at IS NULL
+                   ORDER BY id ASC
+                     FOR UPDATE",
+@@ -602,32 +1028,119 @@
+                 );
+             }
+ 
+-            // Revalidated here, not trusted from any earlier read — an order
+-            // can be moved or cancelled independently of this plan at any
+-            // time (e.g. from the Orders screen) right up until this lock is
+-            // acquired. No order transitions until every member has passed.
++            // Merge each now-locked order row with its own membership id —
++            // built by iterating $orders (not $activeMembers) so the
++            // existing deterministic id-ascending order carries through to
++            // both the classification pass and the later mutation loop.
++            $membershipIdByOrderId = [];
++            foreach ($activeMembers as $m) {
++                $membershipIdByOrderId[$m['order_id']] = $m['vehicle_plan_order_id'];
++            }
++            $members = [];
+             foreach ($orders as $order) {
+-                if ($order['status'] !== 'PACKED') {
+-                    throw HttpException::conflict('Order ' . $order['order_number'] . ' is '
+-                        . strtolower(str_replace('_', ' ', (string) $order['status']))
+-                        . ' and cannot be dispatched. Only PACKED orders can be dispatched.');
++                $members[] = [
++                    'vehicle_plan_order_id' => $membershipIdByOrderId[$order['id']],
++                    'order_id' => $order['id'],
++                    'order_number' => $order['order_number'],
++                    'status' => $order['status'],
++                    'dispatched_at' => $order['dispatched_at'],
++                ];
++            }
++
++            // VALIDATE-ALL-FIRST: every member classified and fully checked
++            // (structurally read-only) before any mutation below.
++            [$firstTimeMembershipIds, $replanMembers] = self::assertMembersEligibleForDispatch($members, $planId, $tenantId);
++
++            // Vehicle Planning Phase 7F2 — selective REPLAN stock
++            // reconsumption. Purely a read/compute pass (zero mutation) —
++            // see computeReplanStockReconsumption()'s own doc comment for
++            // the exact eligibility/allocation formula. Returns per-product
++            // demand (for the COMBINED validation immediately below —
++            // "Correction B": combined demand is validated together, but
++            // the two portions are ALWAYS mutated through separate paths)
++            // and per-membership prepared allocation rows (written after
++            // the FIRST_TIME loop, below).
++            $reconsumption = self::computeReplanStockReconsumption($replanMembers, $planId, $tenantId);
++
++            self::assertAggregateStockAvailable($firstTimeMembershipIds, $reconsumption['byProduct'], $tenantId);
++
++            $firstTimeMembershipIdSet = array_flip($firstTimeMembershipIds);
++            foreach ($members as $member) {
++                if (!isset($firstTimeMembershipIdSet[$member['vehicle_plan_order_id']])) {
++                    continue;
+                 }
+-            }
+-
+-            self::assertAggregateStockAvailable($planId, $tenantId);
+-
+-            foreach ($orders as $order) {
+-                OrderService::transition($order['id'], 'DISPATCHED', null);
++
++                // Correction B (Phase 7F2 hard gate) — FIRST_TIME stock
++                // mutation remains completely unchanged: the existing
++                // OrderService::transition()->deductStock() path, for the
++                // FIRST_TIME portion only. Never Stock::decrease(), never a
++                // combined amount.
++                OrderService::transition($member['order_id'], 'DISPATCHED', null);
+ 
+                 // OrderController::transition() normally writes this same
+                 // audit row after calling OrderService::transition() — since
+                 // this call bypasses that controller entirely, it is
+                 // reproduced here so per-order traceability is unchanged.
+-                Audit::record('status_changed', 'order', $order['id'], $order['order_number'] . ' -> DISPATCHED');
++                Audit::record('status_changed', 'order', $member['order_id'], $member['order_number'] . ' -> DISPATCHED');
++            }
++
++            // Vehicle Planning Phase 7F2 — REPLAN selective stock mutation,
++            // entirely separate from the FIRST_TIME loop above (Correction
++            // B). ONE Stock::decrease() per product per dispatch (never per
++            // allocation row, never per membership) — every allocation row
++            // for that product shares the resulting movement id.
++            $movementIdByProduct = [];
++            foreach ($reconsumption['byProduct'] as $productId => $qty) {
++                if (Money::compare($qty, '0') <= 0) {
++                    continue;
++                }
++                $movement = Stock::decrease(
++                    $tenantId, $productId, $qty, 'RETURN_REDISPATCH',
++                    null, $plan['plan_number'], 'Selective REPLAN stock reconsumption of previously-returned quantity'
++                );
++                $movementIdByProduct[$productId] = $movement['movementId'];
++            }
++
++            $allocationIdsByMembership = [];
++            $reconsumedQtyByProductByMembership = [];
++            foreach ($reconsumption['allocations'] as $alloc) {
++                $allocationId = Uuid::v4();
++                Database::insert('delivery_return_reconsumptions', [
++                    'id' => $allocationId,
++                    'tenant_id' => $tenantId,
++                    'delivery_rejection_return_id' => $alloc['deliveryRejectionReturnId'],
++                    'order_id' => $alloc['orderId'],
++                    'order_item_id' => $alloc['orderItemId'],
++                    'vehicle_plan_id' => $planId,
++                    'vehicle_plan_order_id' => $alloc['vehiclePlanOrderId'],
++                    'qty' => $alloc['qty'],
++                    'stock_movement_id' => $movementIdByProduct[$alloc['productId']],
++                ]);
++
++                $allocationIdsByMembership[$alloc['vehiclePlanOrderId']][] = $allocationId;
++                $reconsumedQtyByProductByMembership[$alloc['vehiclePlanOrderId']][$alloc['productId']] = Money::add(
++                    $reconsumedQtyByProductByMembership[$alloc['vehiclePlanOrderId']][$alloc['productId']] ?? '0',
++                    $alloc['qty']
++                );
++            }
++
++            foreach ($replanMembers as $replan) {
++                $membershipId = $replan['vehicle_plan_order_id'];
++                $stockQtyByProduct = array_map(
++                    static fn (string $qty): float => Money::toFloat($qty),
++                    $reconsumedQtyByProductByMembership[$membershipId] ?? []
++                );
++                self::auditRedispatchForReplan($replan, [
++                    'stockQtyByProduct' => $stockQtyByProduct,
++                    'allocationIds' => $allocationIdsByMembership[$membershipId] ?? [],
++                ]);
+             }
+ 
+             // Assignments (vehicle_plan_orders) are untouched — dispatch is
+-            // not a release event, only cancel/remove are.
++            // not a release event, only cancel/remove are. This now also
++            // covers REPLAN members explicitly: active_order_id stays
++            // exactly as it already is, nothing here ever writes to
++            // vehicle_plan_orders for either branch.
+             Database::update('vehicle_plans', ['status' => 'DISPATCHED', 'dispatched_at' => Clock::utc()],
+                 'id = :id', ['id' => $planId]);
+ 
+@@ -639,27 +1152,365 @@
+     }
+ 
+     /**
+-     * Early, clear rejection for the case where each order individually
+-     * looks fine but their combined demand for one product exceeds stock —
+-     * a quality/UX improvement only. It does not replace or weaken
+-     * OrderService::deductStock()'s own atomic conditional UPDATE, which
+-     * already correctly prevents overselling on its own; this just fails
+-     * fast with one aggregated message instead of unwinding a partially
+-     * started loop.
+-     */
+-    private static function assertAggregateStockAvailable(string $planId, string $tenantId): void
+-    {
+-        $shortage = Database::selectOne(
+-            'SELECT p.name AS product_name, p.stock_qty, SUM(oi.quantity) AS required_qty
++     * Vehicle Planning Phase 7E3E2 — classifies and fully validates every
++     * locked member, throwing on the first invalid one found, before
++     * attemptDispatch() mutates anything. Reuses classifyMembershipForDispatch()/
++     * orderIdsWithDifferentReleaseHistory() verbatim from Phase 7E3E1 —
++     * never a second interpretation of REPLAN.
++     *
++     * FIRST_TIME: must specifically be PACKED at dispatch time (stricter
++     * than transitionToPlanned()'s own APPROVED-or-PACKED check — APPROVED
++     * cannot dispatch, unchanged from before this phase).
++     *
++     * REPLAN: in addition to the classification facts (snapshot exists,
++     * different release history exists), two dispatch-only preconditions
++     * transitionToPlanned() never needed: dispatched_at already set (from
++     * the already-locked order row, zero extra query) and the original
++     * invoice already exists (one batched query). Both extra lookups
++     * (release-history, invoice-existence) plus the reused snapshot-
++     * existence lookup are skipped entirely when every member's status
++     * already falls within ORDER_ELIGIBLE_STATUSES (the ordinary
++     * FIRST_TIME-only plan) — that common case pays zero extra queries.
++     *
++     * @param list<array{vehicle_plan_order_id:string,order_id:string,order_number:string,status:string,dispatched_at:?string}> $members
++     * @return array{0:list<string>,1:list<array{vehicle_plan_order_id:string,order_id:string,order_number:string,plannedQty:string,priorDispatchedAt:?string,previousPlanNumber:?string}>}
++     */
++    private static function assertMembersEligibleForDispatch(array $members, string $planId, string $tenantId): array
++    {
++        $candidateMembers = array_values(array_filter(
++            $members,
++            static fn (array $m): bool => !in_array($m['status'], self::ORDER_ELIGIBLE_STATUSES, true)
++        ));
++
++        $hasSnapshotByMembershipId = [];
++        $hasDifferentReleaseHistoryByOrderId = [];
++        $hasInvoiceByOrderId = [];
++
++        if ($candidateMembers !== []) {
++            $candidateMembershipIds = array_column($candidateMembers, 'vehicle_plan_order_id');
++            $candidateOrderIds = array_values(array_unique(array_column($candidateMembers, 'order_id')));
++
++            // Reuses the shared, already-proven snapshot-existence primitive
++            // (Phase 7E3C1) and the Phase 7E3E1 release-history batch —
++            // never reimplemented a second time.
++            $hasSnapshotByMembershipId = VehiclePlanSnapshotReadService::membershipsWithSnapshots($candidateMembershipIds, $tenantId);
++            $hasDifferentReleaseHistoryByOrderId = self::orderIdsWithDifferentReleaseHistory($candidateOrderIds, $candidateMembershipIds, $tenantId);
++            $hasInvoiceByOrderId = self::orderIdsWithInvoice($candidateOrderIds, $tenantId);
++        }
++
++        $firstTimeMembershipIds = [];
++        $replanCandidates = [];
++
++        foreach ($members as $member) {
++            $hasSnapshot = $hasSnapshotByMembershipId[$member['vehicle_plan_order_id']] ?? false;
++            $hasDifferentReleaseHistory = $hasDifferentReleaseHistoryByOrderId[$member['order_id']] ?? false;
++
++            $classification = self::classifyMembershipForDispatch($member['status'], $hasSnapshot, $hasDifferentReleaseHistory);
++
++            if ($classification === 'FIRST_TIME') {
++                if ($member['status'] !== 'PACKED') {
++                    throw HttpException::conflict('Order ' . $member['order_number'] . ' is '
++                        . strtolower(str_replace('_', ' ', (string) $member['status']))
++                        . ' and cannot be dispatched. Only PACKED orders can be dispatched.');
++                }
++
++                $firstTimeMembershipIds[] = $member['vehicle_plan_order_id'];
++
++                continue;
++            }
++
++            if ($classification === 'REPLAN') {
++                if ($member['dispatched_at'] === null) {
++                    $message = 'Order ' . $member['order_number']
++                        . ' has no recorded dispatch history and cannot be redispatched.';
++
++                    throw HttpException::validation(['orderIds' => [$message]], $message);
++                }
++
++                if (!($hasInvoiceByOrderId[$member['order_id']] ?? false)) {
++                    $message = 'Order ' . $member['order_number']
++                        . ' is missing its original invoice and cannot be redispatched.';
++
++                    throw HttpException::validation(['orderIds' => [$message]], $message);
++                }
++
++                $replanCandidates[] = $member;
++
++                continue;
++            }
++
++            // INVALID
++            self::rejectInvalidMemberForDispatch($member, $hasDifferentReleaseHistory);
++        }
++
++        return [$firstTimeMembershipIds, self::buildReplanAuditContext($replanCandidates, $planId, $tenantId)];
++    }
++
++    /**
++     * Vehicle Planning Phase 7E3E2 — exact error mapping for an INVALID
++     * member at dispatch time, mirroring rejectInvalidMemberForPlanned()'s
++     * own convention exactly (Phase 7E3E1): a structurally-inconsistent
++     * OUT_FOR_DELIVERY member is a 422 data-inconsistency; any other
++     * unsupported status stays the existing 409 CONFLICT, with the
++     * dispatch-specific wording ("cannot be dispatched") the original
++     * hardcoded PACKED-only check already used.
++     */
++    private static function rejectInvalidMemberForDispatch(array $member, bool $hasDifferentReleaseHistory): never
++    {
++        if ($member['status'] === 'OUT_FOR_DELIVERY') {
++            $message = $hasDifferentReleaseHistory
++                ? 'Order ' . $member['order_number'] . ' is out for delivery but its trip snapshot is missing and cannot be dispatched.'
++                : 'Order ' . $member['order_number'] . ' is out for delivery but was never released for re-planning and cannot be dispatched.';
++
++            throw HttpException::validation(['orderIds' => [$message]], $message);
++        }
++
++        throw HttpException::conflict('Order ' . $member['order_number'] . ' is '
++            . strtolower(str_replace('_', ' ', (string) $member['status']))
++            . ' and cannot be dispatched. Only PACKED orders can be dispatched.');
++    }
++
++    /**
++     * Vehicle Planning Phase 7E3E2 — which of the given order ids already
++     * have an invoice, batched in one query, never one per order. Enforces
++     * the REPLAN precondition that the ORIGINAL invoice (raised at Plan
++     * A's own first dispatch) must already exist before an operational
++     * redispatch may proceed — see attemptDispatch()'s own doc comment for
++     * why this branch never calls raiseInvoice() itself.
++     *
++     * @param list<string> $orderIds
++     * @return array<string,bool>
++     */
++    private static function orderIdsWithInvoice(array $orderIds, string $tenantId): array
++    {
++        if ($orderIds === []) {
++            return [];
++        }
++
++        $placeholders = implode(',', array_fill(0, count($orderIds), '?'));
++        $rows = Database::select(
++            "SELECT DISTINCT order_id FROM invoices WHERE tenant_id = ? AND order_id IN ($placeholders)",
++            array_merge([$tenantId], $orderIds)
++        );
++
++        $out = [];
++        foreach ($rows as $row) {
++            $out[$row['order_id']] = true;
++        }
++
++        return $out;
++    }
++
++    /**
++     * Vehicle Planning Phase 7E3E2 — resolves the audit-only metadata
++     * (plannedQty, previousPlanNumber) for every already-validated REPLAN
++     * member, in two batched queries for the WHOLE plan (never one per
++     * member). Called only after every member has already passed its own
++     * structural validation — this method never rejects anything, it only
++     * decorates.
++     *
++     * @param list<array{vehicle_plan_order_id:string,order_id:string,order_number:string,status:string,dispatched_at:?string}> $replanCandidates
++     * @return list<array{vehicle_plan_order_id:string,order_id:string,order_number:string,plannedQty:string,priorDispatchedAt:?string,previousPlanNumber:?string}>
++     */
++    private static function buildReplanAuditContext(array $replanCandidates, string $planId, string $tenantId): array
++    {
++        if ($replanCandidates === []) {
++            return [];
++        }
++
++        // Already-existing, already-proven shared primitive (Phase 7E3C1) —
++        // never a per-order SUM query.
++        $totalsByOrder = VehiclePlanSnapshotReadService::totalsByOrderForPlan($planId, $tenantId);
++        $previousPlanNumberByOrder = self::previousReleasedPlanNumbers(
++            array_column($replanCandidates, 'order_id'), $tenantId
++        );
++
++        return array_map(static function (array $member) use ($totalsByOrder, $previousPlanNumberByOrder): array {
++            return [
++                'vehicle_plan_order_id' => $member['vehicle_plan_order_id'],
++                'order_id' => $member['order_id'],
++                'order_number' => $member['order_number'],
++                'plannedQty' => $totalsByOrder[$member['order_id']]['totalQuantity'] ?? '0',
++                'priorDispatchedAt' => $member['dispatched_at'],
++                'previousPlanNumber' => $previousPlanNumberByOrder[$member['order_id']] ?? null,
++            ];
++        }, $replanCandidates);
++    }
++
++    /**
++     * Vehicle Planning Phase 7E3E2 — the most recently released historical
++     * membership's own plan number, for every given order id, in one
++     * batched query (never one per row). Deterministic tie-break
++     * (released_for_replan_at DESC, created_at DESC) — audit-metadata only,
++     * never a business-rule input (mirrors VehiclePlanController's own
++     * previousPlanNumbers(), written independently here rather than
++     * calling into that controller — a small, obviously-correct query in
++     * its own correct layer, not a cross-layer dependency).
++     *
++     * Vehicle Planning Phase 7E3 cleanup — tiebreak changed from `id DESC`
++     * to `created_at DESC`: released_for_replan_at is stamped via
++     * Clock::utc() (SECOND precision only — see that class's own doc
++     * comment), so two releases of the same order within one second (a
++     * real scenario, reproduced by the Phase 7E3G repeated-chain tests)
++     * would tie on it alone; `id` is a random UUIDv4 with zero correlation
++     * to real chronology, but `created_at` is MySQL's own DEFAULT
++     * CURRENT_TIMESTAMP(3) — genuinely millisecond-precise, and a
++     * later-created membership is structurally always created after the
++     * one it replaced. Matches the tiebreak DeliveryReconciliationService::
++     * forOrder() and this class's own previousPlanNumbersForOrders()
++     * (Phase 7E3G) already established.
++     *
++     * @param list<string> $orderIds
++     * @return array<string,string> order_id => most recently released plan_number
++     */
++    private static function previousReleasedPlanNumbers(array $orderIds, string $tenantId): array
++    {
++        if ($orderIds === []) {
++            return [];
++        }
++
++        $placeholders = implode(',', array_fill(0, count($orderIds), '?'));
++        $rows = Database::select(
++            "SELECT vpo.order_id, vp.plan_number
+                FROM vehicle_plan_orders vpo
+-               JOIN order_items oi ON oi.order_id = vpo.order_id
+-               JOIN products p ON p.id = oi.product_id AND p.tenant_id = :t
+-              WHERE vpo.vehicle_plan_id = :p AND vpo.tenant_id = :t2 AND vpo.removed_at IS NULL
+-              GROUP BY oi.product_id, p.name, p.stock_qty
+-             HAVING SUM(oi.quantity) > p.stock_qty
+-              LIMIT 1',
+-            ['t' => $tenantId, 'p' => $planId, 't2' => $tenantId]
+-        );
++               JOIN vehicle_plans vp ON vp.id = vpo.vehicle_plan_id
++              WHERE vpo.tenant_id = ? AND vpo.order_id IN ($placeholders) AND vpo.released_for_replan_at IS NOT NULL
++              ORDER BY vpo.order_id ASC, vpo.released_for_replan_at DESC, vpo.created_at DESC",
++            array_merge([$tenantId], $orderIds)
++        );
++
++        $out = [];
++        foreach ($rows as $row) {
++            // First row seen per order_id is the most recent, by the ORDER BY above.
++            $out[$row['order_id']] ??= $row['plan_number'];
++        }
++
++        return $out;
++    }
++
++    /**
++     * Vehicle Planning Phase 7E3E2 — the ENTIRE effect of an operational
++     * redispatch: one audit row. No call anywhere in this method (or
++     * anywhere in the REPLAN branch of attemptDispatch() above) to
++     * OrderService::transition(), deductStock(), raiseInvoice(), or any
++     * invoices insert — this remains a structural guarantee (the REPLAN
++     * branch never reaches that code), never a reliance on deductStock()'s
++     * own (nonexistent) idempotency or raiseInvoice()'s existing one.
++     * orders/vehicle_plan_orders are untouched: order status stays
++     * OUT_FOR_DELIVERY, dispatched_at keeps its original value,
++     * active_order_id keeps pointing at this same order.
++     *
++     * Vehicle Planning Phase 7F2 — $reconsumption (default empty) adds
++     * `reconsumedStockQtyByProduct`/`returnAllocationIds` metadata to this
++     * SAME audit row rather than creating a second event, per the Phase
++     * 7F2 implementation task's own explicit instruction. When empty (the
++     * common case — a REPLAN membership with zero eligible resolved-return
++     * supply, Phase 7E3E2's original "pure replan" behavior exactly
++     * preserved), the message and metadata are byte-identical to before
++     * this phase.
++     *
++     * @param array{stockQtyByProduct?:array<string,float>,allocationIds?:list<string>} $reconsumption
++     */
++    private static function auditRedispatchForReplan(array $replan, array $reconsumption = []): void
++    {
++        $stockQtyByProduct = $reconsumption['stockQtyByProduct'] ?? [];
++        $allocationIds = $reconsumption['allocationIds'] ?? [];
++
++        $description = $stockQtyByProduct === []
++            ? 'Order ' . $replan['order_number'] . ' operationally redispatched (no stock/invoice change)'
++            : 'Order ' . $replan['order_number'] . ' operationally redispatched (selective stock reconsumption for previously-returned quantity; no invoice change)';
++
++        Audit::record(
++            'redispatched_for_replan', 'order', $replan['order_id'],
++            $description,
++            [
++                'vehiclePlanOrderId' => $replan['vehicle_plan_order_id'],
++                'orderId' => $replan['order_id'],
++                'plannedQty' => Money::toFloat((string) $replan['plannedQty']),
++                'priorDispatchedAt' => $replan['priorDispatchedAt'],
++                'previousPlanNumber' => $replan['previousPlanNumber'],
++                'reconsumedStockQtyByProduct' => $stockQtyByProduct,
++                'returnAllocationIds' => $allocationIds,
++            ]
++        );
++    }
++
++    /**
++     * Early, clear rejection for the case where each FIRST_TIME order
++     * individually looks fine but their combined demand for one product
++     * exceeds stock — a quality/UX improvement only. It does not replace
++     * or weaken OrderService::deductStock()'s own atomic conditional
++     * UPDATE, which already correctly prevents overselling on its own;
++     * this just fails fast with one aggregated message instead of
++     * unwinding a partially started loop.
++     *
++     * Vehicle Planning Phase 7E3E2 — takes an explicit FIRST_TIME
++     * membership id list rather than a bare $planId: a REPLAN membership's
++     * product demand was already deducted at its own original dispatch and
++     * must never be counted again here. Restricting by an explicit id list
++     * (rather than re-deriving "which memberships are first-time" via some
++     * SQL clause of its own) makes it structurally impossible for this
++     * check to accidentally re-include a REPLAN membership — it can only
++     * ever see the exact set attemptDispatch()'s own classification pass
++     * already computed.
++     *
++     * Vehicle Planning Phase 7F2 — $replanDemandByProduct (product_id =>
++     * qty string) ADDS to this same check without changing its own
++     * FIRST_TIME-only behavior when empty (every pre-7F2 caller/test still
++     * sees byte-identical results). This is a "Correction B" hard-gate
++     * boundary: this method only ever VALIDATES the combined total — it
++     * never itself mutates stock for either portion. FIRST_TIME mutation
++     * remains OrderService::deductStock() (unchanged, called from
++     * attemptDispatch()'s own existing loop); REPLAN mutation is the
++     * caller's own separate Stock::decrease() call, never this method's
++     * concern.
++     *
++     * @param list<string> $firstTimeMembershipIds
++     * @param array<string,string> $replanDemandByProduct
++     */
++    private static function assertAggregateStockAvailable(array $firstTimeMembershipIds, array $replanDemandByProduct, string $tenantId): void
++    {
++        $firstTimeDemandByProduct = [];
++        if ($firstTimeMembershipIds !== []) {
++            $placeholders = implode(',', array_fill(0, count($firstTimeMembershipIds), '?'));
++            $rows = Database::select(
++                "SELECT oi.product_id, SUM(oi.quantity) AS required_qty
++                   FROM vehicle_plan_orders vpo
++                   JOIN order_items oi ON oi.order_id = vpo.order_id
++                  WHERE vpo.id IN ($placeholders) AND vpo.tenant_id = ?
++                  GROUP BY oi.product_id",
++                array_merge($firstTimeMembershipIds, [$tenantId])
++            );
++            foreach ($rows as $row) {
++                $firstTimeDemandByProduct[$row['product_id']] = (string) $row['required_qty'];
++            }
++        }
++
++        $productIds = array_values(array_unique(array_merge(
++            array_keys($firstTimeDemandByProduct), array_keys($replanDemandByProduct)
++        )));
++
++        if ($productIds === []) {
++            return;
++        }
++
++        $productPlaceholders = implode(',', array_fill(0, count($productIds), '?'));
++        $products = Database::select(
++            "SELECT id, name, stock_qty FROM products WHERE tenant_id = ? AND id IN ($productPlaceholders)",
++            array_merge([$tenantId], $productIds)
++        );
++
++        $shortage = null;
++        foreach ($products as $product) {
++            $required = Money::add(
++                $firstTimeDemandByProduct[$product['id']] ?? '0',
++                $replanDemandByProduct[$product['id']] ?? '0'
++            );
++            if (Money::compare($required, (string) $product['stock_qty']) > 0) {
++                $shortage = ['product_name' => $product['name'], 'stock_qty' => $product['stock_qty'], 'required_qty' => $required];
++                break;
++            }
++        }
+ 
+         if ($shortage !== null) {
+             throw HttpException::conflict(
+@@ -667,6 +1518,208 @@
+                 . $shortage['product_name'] . '" across its orders, but only ' . $shortage['stock_qty'] . ' is in stock.'
+             );
+         }
++    }
++
++    /**
++     * Vehicle Planning Phase 7F2 — the entire selective REPLAN stock
++     * reconsumption computation: which order_item/delivery_event_item
++     * combinations have fully-resolved (RESTOCK or WRITTEN_OFF) rejected
++     * quantity not yet consumed by an earlier reconsumption, how much of
++     * that each REPLAN membership's own immutable planned_qty ceiling
++     * should draw, and the resulting per-product totals. Purely read/
++     * compute — zero writes, zero locks beyond the row locks already held
++     * by attemptDispatch()'s own outer transaction.
++     *
++     * Approved formula (Phase 7F2 pre-implementation audit, physical-
++     * provenance policy):
++     *   requiredNewStockOut(order_item) = MIN(planned_qty, unconsumedResolvedReturnQty)
++     * where unconsumedResolvedReturnQty only counts delivery_event_items
++     * whose ENTIRE rejected_qty is resolved (SUM(active returned_qty) ==
++     * rejected_qty) — a partially-resolved event-item contributes ZERO
++     * (§54/§55 of that audit). Only items already present in the
++     * membership's own immutable vehicle_plan_order_items snapshot are
++     * ever considered — never a dynamically-added item.
++     *
++     * Allocation walk uses the deterministic (non-FIFO-claiming) order
++     * delivery_event_items.created_at ASC, delivery_rejection_returns.created_at
++     * ASC, delivery_rejection_returns.id ASC, consuming each eligible
++     * return fact's own unconsumed remainder in turn.
++     *
++     * Defense (§55 of the audit): if a snapshot somehow contains an item
++     * whose rejection history is NOT fully resolved (should be structurally
++     * unreachable given snapshotOrderItems()'s own exclusion), this method
++     * fails loudly rather than silently allocating a partial amount.
++     *
++     * @param list<array{vehicle_plan_order_id:string,order_id:string,order_number:string,plannedQty:string,priorDispatchedAt:?string,previousPlanNumber:?string}> $replanMembers
++     * @return array{byProduct:array<string,string>,allocations:list<array{deliveryRejectionReturnId:string,orderId:string,orderItemId:string,vehiclePlanOrderId:string,productId:string,qty:string}>}
++     */
++    private static function computeReplanStockReconsumption(array $replanMembers, string $planId, string $tenantId): array
++    {
++        if ($replanMembers === []) {
++            return ['byProduct' => [], 'allocations' => []];
++        }
++
++        $membershipIds = array_column($replanMembers, 'vehicle_plan_order_id');
++        $membershipPlaceholders = implode(',', array_fill(0, count($membershipIds), '?'));
++
++        // Per-item immutable snapshot ceiling for these REPLAN memberships
++        // — the ONLY items ever considered (never a dynamically-added one).
++        $snapshotRows = Database::select(
++            "SELECT vehicle_plan_order_id, order_id, order_item_id, planned_qty
++               FROM vehicle_plan_order_items
++              WHERE tenant_id = ? AND vehicle_plan_id = ? AND vehicle_plan_order_id IN ($membershipPlaceholders)",
++            array_merge([$tenantId, $planId], $membershipIds)
++        );
++        if ($snapshotRows === []) {
++            return ['byProduct' => [], 'allocations' => []];
++        }
++
++        $orderItemIds = array_values(array_unique(array_column($snapshotRows, 'order_item_id')));
++        $oiPlaceholders = implode(',', array_fill(0, count($orderItemIds), '?'));
++
++        // Every rejected delivery_event_item for these order items, with
++        // product_id derived server-side.
++        $eventItemRows = Database::select(
++            "SELECT dei.id, dei.order_item_id, dei.rejected_qty, oi.product_id
++               FROM delivery_event_items dei
++               JOIN order_items oi ON oi.id = dei.order_item_id
++              WHERE dei.tenant_id = ? AND dei.order_item_id IN ($oiPlaceholders) AND dei.rejected_qty > 0",
++            array_merge([$tenantId], $orderItemIds)
++        );
++        if ($eventItemRows === []) {
++            return ['byProduct' => [], 'allocations' => []];
++        }
++
++        $eventItemIds = array_column($eventItemRows, 'id');
++        $eiPlaceholders = implode(',', array_fill(0, count($eventItemIds), '?'));
++
++        // Every return fact (active AND reversed) for these event-items,
++        // deterministically ordered — the exact walk order this method's
++        // own allocation loop below relies on.
++        $factRows = Database::select(
++            "SELECT id, delivery_event_item_id, returned_qty, created_at, reversed_at
++               FROM delivery_rejection_returns
++              WHERE tenant_id = ? AND delivery_event_item_id IN ($eiPlaceholders)
++              ORDER BY created_at ASC, id ASC",
++            array_merge([$tenantId], $eventItemIds)
++        );
++
++        // Every PRIOR active reconsumption allocation against those same
++        // return facts, so "unconsumed" already reflects earlier dispatches.
++        $returnFactIds = array_column($factRows, 'id');
++        $allocatedByReturnId = [];
++        if ($returnFactIds !== []) {
++            $rfPlaceholders = implode(',', array_fill(0, count($returnFactIds), '?'));
++            $allocRows = Database::select(
++                "SELECT delivery_rejection_return_id, COALESCE(SUM(qty), 0) AS allocated
++                   FROM delivery_return_reconsumptions
++                  WHERE tenant_id = ? AND reversed_at IS NULL AND delivery_rejection_return_id IN ($rfPlaceholders)
++                  GROUP BY delivery_rejection_return_id",
++                array_merge([$tenantId], $returnFactIds)
++            );
++            foreach ($allocRows as $row) {
++                $allocatedByReturnId[$row['delivery_rejection_return_id']] = (string) $row['allocated'];
++            }
++        }
++
++        $factsByEventItem = [];
++        foreach ($factRows as $row) {
++            $factsByEventItem[$row['delivery_event_item_id']][] = $row;
++        }
++
++        // Per order_item, the deterministically-ordered list of eligible
++        // (fully-resolved-event, unconsumed>0) return facts to allocate
++        // from.
++        $eligibleByOrderItem = [];
++        foreach ($eventItemRows as $ei) {
++            $eventItemId = $ei['id'];
++            $rejectedQty = (string) $ei['rejected_qty'];
++            $facts = $factsByEventItem[$eventItemId] ?? [];
++
++            $activeSum = '0';
++            foreach ($facts as $f) {
++                if ($f['reversed_at'] === null) {
++                    $activeSum = Money::add($activeSum, (string) $f['returned_qty']);
++                }
++            }
++
++            $isFullyResolved = $facts !== [] && Money::compare($activeSum, $rejectedQty) === 0;
++
++            if ($facts !== [] && !$isFullyResolved) {
++                // Defense-in-depth (§55) — should be structurally
++                // unreachable given snapshotOrderItems()'s own exclusion of
++                // any item with unresolved pending return; if it is ever
++                // observed, fail the whole dispatch rather than silently
++                // allocate a partial/incorrect amount.
++                throw HttpException::conflict(
++                    'Order item ' . $ei['order_item_id'] . ' has an unresolved rejected return and cannot be dispatched.'
++                );
++            }
++
++            if (!$isFullyResolved) {
++                continue;
++            }
++
++            foreach ($facts as $f) {
++                if ($f['reversed_at'] !== null) {
++                    continue;
++                }
++                $unconsumed = Money::sub((string) $f['returned_qty'], $allocatedByReturnId[$f['id']] ?? '0');
++                if (Money::compare($unconsumed, '0') > 0) {
++                    $eligibleByOrderItem[$ei['order_item_id']][] = [
++                        'factId' => $f['id'],
++                        'unconsumed' => $unconsumed,
++                        'productId' => $ei['product_id'],
++                    ];
++                }
++            }
++        }
++
++        $byProduct = [];
++        $allocations = [];
++
++        foreach ($snapshotRows as $snap) {
++            $orderItemId = $snap['order_item_id'];
++            $eligible = $eligibleByOrderItem[$orderItemId] ?? [];
++            if ($eligible === []) {
++                continue;
++            }
++
++            $unconsumedTotal = '0';
++            foreach ($eligible as $e) {
++                $unconsumedTotal = Money::add($unconsumedTotal, $e['unconsumed']);
++            }
++
++            $plannedQty = (string) $snap['planned_qty'];
++            $needQty = Money::compare($plannedQty, $unconsumedTotal) < 0 ? $plannedQty : $unconsumedTotal;
++
++            if (Money::compare($needQty, '0') <= 0) {
++                continue;
++            }
++
++            foreach ($eligible as $e) {
++                if (Money::compare($needQty, '0') <= 0) {
++                    break;
++                }
++                $take = Money::compare($needQty, $e['unconsumed']) < 0 ? $needQty : $e['unconsumed'];
++                if (Money::compare($take, '0') <= 0) {
++                    continue;
++                }
++
++                $allocations[] = [
++                    'deliveryRejectionReturnId' => $e['factId'],
++                    'orderId' => $snap['order_id'],
++                    'orderItemId' => $orderItemId,
++                    'vehiclePlanOrderId' => $snap['vehicle_plan_order_id'],
++                    'productId' => $e['productId'],
++                    'qty' => $take,
++                ];
++                $byProduct[$e['productId']] = Money::add($byProduct[$e['productId']] ?? '0', $take);
++                $needQty = Money::sub($needQty, $take);
++            }
++        }
++
++        return ['byProduct' => $byProduct, 'allocations' => $allocations];
+     }
+ 
+     private static function isTransientDeadlock(\PDOException $e): bool
+@@ -859,56 +1912,76 @@
+         });
+     }
+ 
+-    /** Aggregate totals over this plan's currently-active orders only. */
++    /**
++     * Aggregate totals over this plan's currently-active (removed_at IS
++     * NULL) orders — released-for-replan memberships (Phase 7E3B) are
++     * included, exactly like every other historical read here; this never
++     * filters on active_order_id.
++     *
++     * Vehicle Planning Phase 7E3C1 — orderCount/retailerCount/totalValue
++     * stay membership/order-count and ORIGINAL order-amount semantics,
++     * completely unchanged (see VehiclePlanSnapshotReadService's own
++     * docblock for why amount is deliberately out of that class's scope).
++     * totalQuantity/totalWeightKg/totalVolumeLtr now mean "planned for
++     * THIS trip" — sourced from VehiclePlanSnapshotReadService's
++     * membership-level legacy/snapshot fallback rule, never from
++     * orders.total_quantity/total_weight_kg/total_volume_ltr directly.
++     * Proven a byte-identical no-op for every currently-reachable
++     * membership (legacy: falls back to the same order_items values this
++     * method used to read directly; first-time snapshot: proven equal to
++     * the original values at write time, Phase 7E2C) — this is genuinely
++     * new information only once a real re-plan membership can exist
++     * (Phase 7E3D, not yet).
++     */
+     public static function summary(string $planId): array
+     {
++        $tenantId = Auth::tenantId();
++
+         $row = Database::selectOne(
+             'SELECT COUNT(DISTINCT vpo.order_id) AS order_count,
+                     COUNT(DISTINCT o.retailer_id) AS retailer_count,
+-                    COALESCE(SUM(o.total_amount), 0) AS total_value,
+-                    COALESCE(SUM(o.total_quantity), 0) AS total_quantity,
+-                    COALESCE(SUM(o.total_weight_kg), 0) AS total_weight_kg,
+-                    COALESCE(SUM(o.total_volume_ltr), 0) AS total_volume_ltr
++                    COALESCE(SUM(o.total_amount), 0) AS total_value
+                FROM vehicle_plan_orders vpo
+                JOIN orders o ON o.id = vpo.order_id
+               WHERE vpo.vehicle_plan_id = :p AND vpo.removed_at IS NULL',
+             ['p' => $planId]
+         );
+ 
++        $tripTotals = VehiclePlanSnapshotReadService::totalsForPlan($planId, $tenantId);
++
+         return [
+             'orderCount' => (int) $row['order_count'],
+             'retailerCount' => (int) $row['retailer_count'],
+             'totalValue' => Money::toFloat((string) $row['total_value']),
+-            'totalQuantity' => Money::toFloat((string) $row['total_quantity']),
+-            'totalWeightKg' => Money::toFloat((string) $row['total_weight_kg']),
+-            'totalVolumeLtr' => Money::toFloat((string) $row['total_volume_ltr']),
++            'totalQuantity' => Money::toFloat($tripTotals['totalQuantity']),
++            'totalWeightKg' => Money::toFloat($tripTotals['totalWeightKg']),
++            'totalVolumeLtr' => Money::toFloat($tripTotals['totalVolumeLtr']),
+         ];
+     }
+ 
+-    /** Grouped by product, from order_items' own snapshot columns — immune to a later product-master edit, same convention order_items already follows. */
++    /**
++     * Grouped by product. Vehicle Planning Phase 7E3C1 — product IDENTITY
++     * (product_id/product_name/sku/unit) still always comes from
++     * order_items' own snapshot columns (immune to a later product-master
++     * edit, unchanged reasoning); trip QUANTITY now comes from
++     * VehiclePlanSnapshotReadService's membership-level fallback rule
++     * instead of order_items.quantity/weight_kg/volume_ltr directly — see
++     * summary()'s own doc comment for the identical no-op proof.
++     */
+     public static function productLoadingSummary(string $planId): array
+     {
+-        $rows = Database::select(
+-            'SELECT oi.product_id, oi.product_name, oi.sku, oi.unit_code AS unit,
+-                    SUM(oi.quantity) AS total_quantity,
+-                    SUM(oi.weight_kg) AS total_weight_kg,
+-                    SUM(oi.volume_ltr) AS total_volume_ltr
+-               FROM vehicle_plan_orders vpo
+-               JOIN order_items oi ON oi.order_id = vpo.order_id
+-              WHERE vpo.vehicle_plan_id = :p AND vpo.removed_at IS NULL
+-              GROUP BY oi.product_id, oi.product_name, oi.sku, oi.unit_code
+-              ORDER BY oi.product_name',
+-            ['p' => $planId]
+-        );
++        $tenantId = Auth::tenantId();
++
++        $rows = VehiclePlanSnapshotReadService::productLoadingForPlan($planId, $tenantId);
+ 
+         return array_map(static fn (array $r): array => [
+-            'productId' => $r['product_id'],
+-            'productName' => $r['product_name'],
++            'productId' => $r['productId'],
++            'productName' => $r['productName'],
+             'sku' => $r['sku'],
+             'unit' => $r['unit'],
+-            'totalQuantity' => Money::toFloat((string) $r['total_quantity']),
+-            'totalWeightKg' => Money::toFloat((string) $r['total_weight_kg']),
+-            'totalVolumeLtr' => Money::toFloat((string) $r['total_volume_ltr']),
++            'totalQuantity' => Money::toFloat($r['totalQuantity']),
++            'totalWeightKg' => Money::toFloat($r['totalWeightKg']),
++            'totalVolumeLtr' => Money::toFloat($r['totalVolumeLtr']),
+         ], $rows);
+     }
+ 
+@@ -946,6 +2019,14 @@
+               ORDER BY vpo.sequence_no ASC',
+             ['p' => $planId]
+         );
++
++        // Vehicle Planning Phase 7E3C1 — per-order TRIP quantity/weight/
++        // volume, membership-level legacy/snapshot fallback (see
++        // VehiclePlanSnapshotReadService's own docblock). o.total_amount
++        // above stays the per-order field source for 'amount' below,
++        // unchanged — see that same docblock for why amount is
++        // deliberately out of this service's scope.
++        $tripTotalsByOrder = VehiclePlanSnapshotReadService::totalsByOrderForPlan($planId, $tenantId);
+ 
+         // Vehicle Planning Phase 6C — one query, reduced to "latest event
+         // per order" and reused by both the per-order fields below AND
+@@ -1006,8 +2087,25 @@
+             'weightOverCapacity' => $maxWeight > 0 && $summary['totalWeightKg'] > $maxWeight,
+             'volumeOverCapacity' => $maxVolume > 0 && $summary['totalVolumeLtr'] > $maxVolume,
+         ];
+-        $out['orders'] = array_map(static function (array $row) use ($latestEventByOrder, $podEvidenceTypesByOrder, $podExceptionsByOrder): array {
++        // Vehicle Planning Phase 7E3G — previousPlanNumber, one batched
++        // query for the whole plan (never one per order row), reusing the
++        // exact same shape VehiclePlanController::previousPlanNumbers()
++        // already established and proved for eligibleOrders(): the most
++        // recently released historical membership's own plan number,
++        // ORDER BY released_for_replan_at DESC picking the latest release
++        // in a chain, never Plan A hardcoded. Purely additive display —
++        // never affects quantity/weightKg/volumeLtr (already snapshot-aware
++        // since Phase 7E3C1) or any other field above.
++        $previousPlanNumberByOrder = self::previousPlanNumbersForOrders(
++            array_column($orders, 'order_id'), $tenantId
++        );
++
++        $out['orders'] = array_map(static function (array $row) use ($latestEventByOrder, $podEvidenceTypesByOrder, $podExceptionsByOrder, $tripTotalsByOrder, $previousPlanNumberByOrder): array {
+             $latest = $latestEventByOrder[$row['order_id']] ?? null;
++            // Defensive fallback only — every active membership row here
++            // always has a corresponding entry (its order_items always
++            // produce at least the legacy branch); never expected to miss.
++            $trip = $tripTotalsByOrder[$row['order_id']] ?? ['totalQuantity' => '0', 'totalWeightKg' => '0', 'totalVolumeLtr' => '0'];
+ 
+             return [
+                 'sequence' => (int) $row['sequence_no'],
+@@ -1019,9 +2117,9 @@
+                 'area' => $row['area_id'] !== null ? ['id' => $row['area_id'], 'name' => $row['area_name']] : null,
+                 'deliveryAddress' => $row['delivery_address'],
+                 'amount' => Money::toFloat((string) $row['total_amount']),
+-                'quantity' => Money::toFloat((string) $row['total_quantity']),
+-                'weightKg' => Money::toFloat((string) $row['total_weight_kg']),
+-                'volumeLtr' => Money::toFloat((string) $row['total_volume_ltr']),
++                'quantity' => Money::toFloat($trip['totalQuantity']),
++                'weightKg' => Money::toFloat($trip['totalWeightKg']),
++                'volumeLtr' => Money::toFloat($trip['totalVolumeLtr']),
+                 // Vehicle Planning Phase 6C — Admin read-only delivery-state
+                 // fields. deliveredAt/status are the authoritative source
+                 // (orders table); latestEvent/needsReconciliation are
+@@ -1046,6 +2144,10 @@
+                     $podEvidenceTypesByOrder[$row['order_id']] ?? [],
+                     $podExceptionsByOrder[$row['order_id']] ?? []
+                 ),
++                // Vehicle Planning Phase 7E3G — null for a first-time order
++                // that was never released/re-planned; the most recently
++                // released historical plan's own number otherwise.
++                'previousPlanNumber' => $previousPlanNumberByOrder[$row['order_id']] ?? null,
+             ];
+         }, $orders);
+ 
+@@ -1070,6 +2172,56 @@
+         $out['productLoadingSummary'] = self::productLoadingSummary($planId);
+         $out['deliveryProgress'] = self::deliveryProgress($planId, $orders, $stopRows, $latestEventByOrder);
+         $out['deliveryEvents'] = self::deliveryEvents($planId);
++
++        return $out;
++    }
++
++    /**
++     * Vehicle Planning Phase 7E3G — the most recently released historical
++     * membership's own plan number, for every given order, in one batched
++     * query. Similar in spirit to VehiclePlanController::previousPlanNumbers()
++     * (that method stays private to the controller and is never called from
++     * here — this is a deliberate, small, read-only duplication of an
++     * already-proven query shape, not a shared extraction;
++     * VehiclePlanController.php is outside this phase's own file scope).
++     * ORDER BY released_for_replan_at DESC picks the LATEST release in a
++     * repeated re-plan chain, never the original Plan A.
++     *
++     * Tiebreak is `vpo.created_at DESC`, NOT `vpo.id DESC` — see
++     * DeliveryReconciliationService::forOrder()'s own matching doc comment
++     * (Phase 7E3G) for why: released_for_replan_at is stamped via
++     * Clock::utc() (SECOND precision only), so two releases of the same
++     * order within one second would tie on it alone; `id` is a random
++     * UUIDv4 with zero correlation to real chronology, but `created_at` is
++     * MySQL's own DEFAULT CURRENT_TIMESTAMP(3) and a later-created
++     * membership is structurally always created after the one it replaced.
++     *
++     * @param list<string> $orderIds
++     * @return array<string,string> order_id => plan_number, absent entirely for an order never released
++     */
++    private static function previousPlanNumbersForOrders(array $orderIds, string $tenantId): array
++    {
++        if ($orderIds === []) {
++            return [];
++        }
++
++        $orderIds = array_values(array_unique($orderIds));
++        $placeholders = implode(',', array_fill(0, count($orderIds), '?'));
++
++        $rows = Database::select(
++            "SELECT vpo.order_id, vp.plan_number
++               FROM vehicle_plan_orders vpo
++               JOIN vehicle_plans vp ON vp.id = vpo.vehicle_plan_id
++              WHERE vpo.tenant_id = ? AND vpo.order_id IN ($placeholders) AND vpo.released_for_replan_at IS NOT NULL
++              ORDER BY vpo.order_id ASC, vpo.released_for_replan_at DESC, vpo.created_at DESC",
++            array_merge([$tenantId], $orderIds)
++        );
++
++        $out = [];
++        foreach ($rows as $row) {
++            // First row seen per order_id is the most recent, by the ORDER BY above.
++            $out[$row['order_id']] ??= $row['plan_number'];
++        }
+ 
+         return $out;
+     }
+@@ -1309,9 +2461,23 @@
+             throw HttpException::notFound('Order');
+         }
+ 
+-        if (!in_array($order['status'], self::ORDER_ELIGIBLE_STATUSES, true)) {
++        // Vehicle Planning Phase 7E3D — FIRST_TIME (APPROVED/PACKED,
++        // ORDER_ELIGIBLE_STATUSES, unchanged) and REPLAN (OUT_FOR_DELIVERY,
++        // a released order being re-planned) are two explicit, separate
++        // branches — never a single widened status list. See
++        // assertReplanEligible()'s own doc comment for exactly what it
++        // checks and, just as importantly, what it deliberately leaves to
++        // the existing $activeElsewhere/same-plan checks below instead of
++        // duplicating them.
++        $isReplan = $order['status'] === 'OUT_FOR_DELIVERY';
++
++        if (!$isReplan && !in_array($order['status'], self::ORDER_ELIGIBLE_STATUSES, true)) {
+             throw HttpException::businessRule('orderIds', 'Order ' . $order['order_number'] . ' is '
+                 . strtolower(str_replace('_', ' ', (string) $order['status'])) . ' and cannot be planned.');
++        }
++
++        if ($isReplan) {
++            self::assertReplanEligible($tenantId, $orderId, $order);
+         }
+ 
+         $existingForThisPlan = Database::selectOne(
+@@ -1320,16 +2486,51 @@
+         );
+ 
+         // Already active in this exact plan — treat a repeat add as a no-op
+-        // rather than an error, so a client retry is always safe.
+-        if ($existingForThisPlan !== null && $existingForThisPlan['removed_at'] === null) {
++        // rather than an error, so a client retry is always safe. A
++        // released-for-replan row (Vehicle Planning Phase 7E3B) does NOT
++        // count as "already active" here even though its own removed_at is
++        // also NULL — see the explicit rejection immediately below for why.
++        if ($existingForThisPlan !== null && $existingForThisPlan['removed_at'] === null
++            && $existingForThisPlan['released_for_replan_at'] === null) {
+             return;
+         }
+ 
++        // Vehicle Planning Phase 7E3B — narrow defensive hardening, not a
++        // live bug fix: a membership already released for re-planning must
++        // NEVER be reactivated as a new trip on the SAME plan it was
++        // released from — that would silently reuse Plan A's own historical
++        // snapshot/sequence/stop for what is operationally a second,
++        // different trip, exactly the drift the Phase 7E3 audit's own
++        // section 13 warns against. Structurally unreachable today: this
++        // plan's own status would have to be DRAFT for addOrderToPlan() to
++        // ever be reached (assertDraft(), called by every caller before
++        // this method), but releaseForReplan()'s own precondition requires
++        // COMPLETED, and a plan can never transition from COMPLETED back to
++        // DRAFT (transitionToDraft() only accepts PLANNED) — so this branch
++        // can never actually fire under the current, unmodified eligibility
++        // graph. Kept as explicit, cheap insurance rather than relying
++        // solely on that proof holding forever.
++        if ($existingForThisPlan !== null && $existingForThisPlan['released_for_replan_at'] !== null) {
++            $message = 'Order ' . $order['order_number']
++                . ' was released from this plan for re-planning and cannot be re-added to it. Add it to a different plan.';
++
++            throw new HttpException('CONFLICT', $message, 409, ['orderIds' => [$message]]);
++        }
++
++        // Vehicle Planning Phase 7E3D — active_order_id, not removed_at, is
++        // the operational-ownership truth: a released-for-replan row
++        // (Phase 7E3B) deliberately keeps removed_at NULL so it stays
++        // visible on its own historical plan, but its active_order_id is
++        // NULL, exactly like a removed-pre-dispatch row — neither should
++        // ever block a fresh add. active_order_id = orderId is non-NULL
++        // for the one true current owner only (the three-state CHECK,
++        // Phase 7E3A guarantees this), so this correctly finds a real
++        // current assignment and nothing else.
+         $activeElsewhere = Database::selectOne(
+             'SELECT vp.plan_number FROM vehicle_plan_orders vpo
+                JOIN vehicle_plans vp ON vp.id = vpo.vehicle_plan_id
+-              WHERE vpo.tenant_id = :t AND vpo.order_id = :o AND vpo.removed_at IS NULL',
+-            ['t' => $tenantId, 'o' => $orderId]
++              WHERE vpo.tenant_id = :t AND vpo.order_id = :o AND vpo.active_order_id = :o2',
++            ['t' => $tenantId, 'o' => $orderId, 'o2' => $orderId]
+         );
+ 
+         if ($activeElsewhere !== null) {
+@@ -1406,11 +2607,19 @@
+                 'sequence_no' => $nextSequence,
+             ], 'id = :id', ['id' => $existingForThisPlan['id']]);
+ 
++            self::snapshotOrderItems($tenantId, $existingForThisPlan['id'], $plan['id'], $orderId);
++
++            if ($isReplan) {
++                self::assertSnapshotNonEmpty($existingForThisPlan['id'], $order['order_number']);
++            }
++
+             return;
+         }
+ 
++        $membershipId = Uuid::v4();
++
+         Database::insert('vehicle_plan_orders', $snapshotFields + [
+-            'id' => Uuid::v4(),
++            'id' => $membershipId,
+             'tenant_id' => $tenantId,
+             'vehicle_plan_id' => $plan['id'],
+             'order_id' => $orderId,
+@@ -1419,6 +2628,277 @@
+             'removed_at' => null,
+             'active_order_id' => $orderId,
+         ]);
++
++        self::snapshotOrderItems($tenantId, $membershipId, $plan['id'], $orderId);
++
++        if ($isReplan) {
++            self::assertSnapshotNonEmpty($membershipId, $order['order_number']);
++        }
++    }
++
++    /**
++     * Vehicle Planning Phase 7E3D — re-plan-specific preconditions, checked
++     * fresh under the order lock addOrderToPlan() already holds (never
++     * trusted from the eligible-orders preview, which computes the same
++     * facts only for display). Deliberately does NOT check active
++     * ownership — addOrderToPlan()'s own existing $activeElsewhere query
++     * (now active_order_id-based) already covers that identically for both
++     * FIRST_TIME and REPLAN — nor same-plan reactivation of a released row
++     * (the existing Phase 7E3B guard already covers it). Each precondition
++     * stays checked in exactly one place.
++     */
++    private static function assertReplanEligible(string $tenantId, string $orderId, array $order): void
++    {
++        $releaseHistoryExists = Database::scalar(
++            'SELECT 1 FROM vehicle_plan_orders
++              WHERE tenant_id = :t AND order_id = :o AND released_for_replan_at IS NOT NULL LIMIT 1',
++            ['t' => $tenantId, 'o' => $orderId]
++        ) !== null;
++
++        if (!$releaseHistoryExists) {
++            $message = 'Order ' . $order['order_number']
++                . ' is out for delivery but was never released for re-planning.';
++
++            throw new HttpException('CONFLICT', $message, 409, ['orderIds' => [$message]]);
++        }
++
++        // Reuses the same private helper releaseForReplan() already uses
++        // for the identical computation — never a second implementation of
++        // "remaining quantity for this order" in this class.
++        $remaining = self::sumRemainingForOrder($orderId);
++
++        if ($remaining['dataInconsistent']) {
++            throw HttpException::validation(
++                ['orderId' => ['This order\'s delivered/closed quantity history is inconsistent and cannot be safely re-planned.']],
++                'Delivery quantity history is inconsistent for this order.'
++            );
++        }
++
++        if (Money::compare($remaining['remainingQty'], '0') <= 0) {
++            $message = 'Order ' . $order['order_number'] . ' has no remaining quantity left to plan.';
++
++            throw new HttpException('CONFLICT', $message, 409, ['orderIds' => [$message]]);
++        }
++    }
++
++    /**
++     * Vehicle Planning Phase 7E3D — guards against an active re-plan
++     * membership with zero vehicle_plan_order_items rows: every item on the
++     * order could, in principle, resolve to zero remaining between the
++     * eligible-orders preview and this locked write (assertReplanEligible()
++     * above only checks the ORDER-level total, not each item). Thrown
++     * AFTER snapshotOrderItems() has already run, inside the same
++     * transaction as the membership write itself — the exception
++     * propagates out of addOrderToPlan()'s own caller's
++     * Database::transaction() closure exactly like any other exception
++     * here already does, rolling back the membership insert/reactivation
++     * right along with it. Never called for a FIRST_TIME membership — an
++     * all-zero snapshot is not reachable on that path.
++     */
++    private static function assertSnapshotNonEmpty(string $vehiclePlanOrderId, string $orderNumber): void
++    {
++        $hasSnapshot = Database::scalar(
++            'SELECT 1 FROM vehicle_plan_order_items WHERE vehicle_plan_order_id = :m LIMIT 1',
++            ['m' => $vehiclePlanOrderId]
++        ) !== null;
++
++        if (!$hasSnapshot) {
++            $message = 'Order ' . $orderNumber
++                . '\'s remaining quantity changed to zero and it can no longer be added to a vehicle plan.';
++
++            throw new HttpException('CONFLICT', $message, 409, ['orderIds' => [$message]]);
++        }
++    }
++
++    /**
++     * Vehicle Planning Phase 7E2C — item-level "what was actually assigned
++     * to THIS trip" snapshot, written once, immutable thereafter.
++     *
++     * READ-CONSUMER CONTRACT, now live (Phase 7E3C1-3, unchanged by 7E3D):
++     * if vehicle_plan_order_items rows exist for a vehicle_plan_order_id, a
++     * consumer uses them as "planned this trip"; if none exist (a legacy
++     * pre-7E2C membership), it falls back to order_items.quantity/
++     * weight_kg/volume_ltr directly. VehiclePlanService::summary()/
++     * productLoadingSummary()/detail(), VehiclePlanController::
++     * batchAggregates(), DriverPortalService::presentStop(), and
++     * VehiclePlanSummaryController all already read this table via the
++     * single shared VehiclePlanSnapshotReadService — this method's own
++     * write side needs no change to keep feeding them correctly, for
++     * either a FIRST_TIME or a Phase 7E3D REPLAN membership.
++     *
++     * Called from BOTH branches of addOrderToPlan() immediately after that
++     * branch's own vehicle_plan_orders write succeeds, inside the SAME
++     * transaction — no nested transaction, no separate commit. A failure
++     * here (a CHECK/FK/UNIQUE violation, or any other exception) propagates
++     * out of the existing Database::transaction() closure exactly like any
++     * other exception in this method already does, rolling back the
++     * membership write right along with it. Phase 7E3D's own
++     * assertSnapshotNonEmpty() (called by addOrderToPlan() right after this
++     * method returns, REPLAN memberships only) relies on exactly this
++     * propagation to roll back a membership whose snapshot ended up empty.
++     *
++     * WRITE-ONCE: if $vehiclePlanOrderId already has snapshot rows (the
++     * reactivation branch's own case whenever a PRIOR call to this same
++     * method already ran for it), this method is a pure no-op — it never
++     * updates, never deletes, never re-derives. This is deliberate, not an
++     * oversight, and holds for BOTH branches: a membership can only ever be
++     * reactivated BEFORE its own plan could have dispatched (removeOrder()/
++     * cancel() are DRAFT/PLANNED-only, and the plan status graph is
++     * one-way past DISPATCHED), and — as of this phase — Phase 7E1's
++     * partial_delivery_closures table still ships no real write endpoint
++     * (test fixtures insert directly; see
++     * test_delivery_reconciliation_bootstrap.php's own doc comment), so
++     * nothing can alter an order's remaining quantity while its new plan
++     * stays undispatched. The order's remaining quantity is therefore
++     * PROVABLY unchanged between removal and reactivation, for a
++     * FIRST_TIME row exactly as before and now for a REPLAN row too. A
++     * legacy (pre-7E2C) membership being reactivated for the first time
++     * under this code has zero existing snapshot rows, so it correctly
++     * falls through to a fresh snapshot below.
++     *
++     * Only items with a POSITIVE remaining quantity are snapshotted — an
++     * item with nothing left (remainingQty == 0) gets no row at all, never
++     * a planned_qty=0 row. For a FIRST_TIME row this omits nothing real
++     * (every order_item on a still-APPROVED/PACKED order has remainingQty
++     * == its full ordered quantity, always positive). For a Phase 7E3D
++     * REPLAN row this is the exact, intended behavior — an item already
++     * fully delivered before release must NOT reappear as a zero-planned
++     * row on the new plan; addOrderToPlan()'s own assertSnapshotNonEmpty()
++     * guards the case where EVERY item on the order resolves this way.
++     *
++     * Server-derived only: every figure comes from
++     * RemainingQuantityService::forOrderItemsExact(), which itself reads
++     * only the already-locked order's own order_items/delivery_event_items/
++     * partial_delivery_closures rows — never from request input.
++     */
++    private static function snapshotOrderItems(string $tenantId, string $vehiclePlanOrderId, string $vehiclePlanId, string $orderId): void
++    {
++        $alreadySnapshotted = (int) Database::scalar(
++            'SELECT COUNT(*) FROM vehicle_plan_order_items WHERE vehicle_plan_order_id = :m',
++            ['m' => $vehiclePlanOrderId]
++        ) > 0;
++
++        if ($alreadySnapshotted) {
++            return;
++        }
++
++        $orderItemIds = array_column(
++            Database::select('SELECT id FROM order_items WHERE order_id = :o', ['o' => $orderId]),
++            'id'
++        );
++
++        if ($orderItemIds === []) {
++            return;
++        }
++
++        $remaining = RemainingQuantityService::forOrderItemsExact($orderItemIds);
++
++        // Vehicle Planning Phase 7F2 — an item with any unresolved
++        // (PENDING_RETURN, per the authoritative fact-based-with-legacy-
++        // fallback formula) rejected quantity is skipped from THIS
++        // snapshot entirely, exactly like a zero-remaining item already is
++        // immediately below — never added with qty 0, never partially
++        // included. Batched once for the whole order, never per item.
++        $blockedByPendingReturn = self::orderItemsWithPendingReturn($orderItemIds, $tenantId);
++
++        foreach ($remaining as $orderItemId => $r) {
++            if (Money::compare($r['remainingQty'], '0') <= 0) {
++                continue;
++            }
++
++            if (isset($blockedByPendingReturn[$orderItemId])) {
++                continue;
++            }
++
++            Database::insert('vehicle_plan_order_items', [
++                'id' => Uuid::v4(),
++                'tenant_id' => $tenantId,
++                'vehicle_plan_order_id' => $vehiclePlanOrderId,
++                'vehicle_plan_id' => $vehiclePlanId,
++                'order_id' => $orderId,
++                'order_item_id' => $orderItemId,
++                'planned_qty' => $r['remainingQty'],
++                'planned_weight_kg' => $r['remainingWeightKg'],
++                'planned_volume_ltr' => $r['remainingVolumeLtr'],
++            ]);
++        }
++    }
++
++    /**
++     * Vehicle Planning Phase 7F2 — which of the given order_item ids
++     * currently have ANY unresolved (PENDING_RETURN) rejected quantity, per
++     * the same authoritative fact-based-with-legacy-fallback formula
++     * DeliveryReturnService/DeliveryReconciliationService both
++     * independently implement for their own domains — narrowly duplicated
++     * here rather than calling into either (this is a write-path gate, not
++     * a read-model presentation concern; see the Phase 7F2 pre-
++     * implementation audit's own explicit instruction on this point).
++     *
++     * Two batched queries total for the WHOLE candidate item set, never one
++     * per item. Returns a set (array<order_item_id,true>) suitable for an
++     * isset() check — never a quantity, since snapshotOrderItems()'s own
++     * caller only needs a yes/no gate.
++     *
++     * @param list<string> $orderItemIds
++     * @return array<string,true>
++     */
++    private static function orderItemsWithPendingReturn(array $orderItemIds, string $tenantId): array
++    {
++        if ($orderItemIds === []) {
++            return [];
++        }
++
++        $placeholders = implode(',', array_fill(0, count($orderItemIds), '?'));
++
++        $eventItemRows = Database::select(
++            "SELECT dei.id, dei.order_item_id, dei.rejected_qty, dei.return_status
++               FROM delivery_event_items dei
++              WHERE dei.tenant_id = ? AND dei.order_item_id IN ($placeholders) AND dei.rejected_qty > 0",
++            array_merge([$tenantId], $orderItemIds)
++        );
++
++        if ($eventItemRows === []) {
++            return [];
++        }
++
++        $eventItemIds = array_column($eventItemRows, 'id');
++        $eiPlaceholders = implode(',', array_fill(0, count($eventItemIds), '?'));
++
++        $factRows = Database::select(
++            "SELECT delivery_event_item_id, returned_qty, reversed_at
++               FROM delivery_rejection_returns
++              WHERE tenant_id = ? AND delivery_event_item_id IN ($eiPlaceholders)",
++            array_merge([$tenantId], $eventItemIds)
++        );
++        $hasAnyFact = [];
++        $activeReturnedByEventItem = [];
++        foreach ($factRows as $row) {
++            $hasAnyFact[$row['delivery_event_item_id']] = true;
++            if ($row['reversed_at'] === null) {
++                $activeReturnedByEventItem[$row['delivery_event_item_id']] = Money::add(
++                    $activeReturnedByEventItem[$row['delivery_event_item_id']] ?? '0',
++                    (string) $row['returned_qty']
++                );
++            }
++        }
++
++        $blocked = [];
++        foreach ($eventItemRows as $ei) {
++            $rejectedQty = (string) $ei['rejected_qty'];
++
++            if (isset($hasAnyFact[$ei['id']])) {
++                $activeReturned = $activeReturnedByEventItem[$ei['id']] ?? '0';
++                $pending = Money::sub($rejectedQty, $activeReturned);
++            } else {
++                $pending = $ei['return_status'] === 'PENDING_RETURN' ? $rejectedQty : '0';
++            }
++
++            if (Money::compare($pending, '0') > 0) {
++                $blocked[$ei['order_item_id']] = true;
++            }
++        }
++
++        return $blocked;
+     }
+ 
+     private static function assertDraft(array $plan): void

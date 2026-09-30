@@ -1,0 +1,52 @@
+--- src/Domain/OrderFinancialPosition.php	2026-09-26 20:18:34
++++ src/Domain/OrderFinancialPosition.php (P12)
+@@ -209,6 +209,49 @@
+         return $out;
+     }
+ 
++    /** Every value orders.payment_status can hold (M8 appended the last two). */
++    public const SETTLEMENT_STATUSES = ['UNPAID', 'PARTIAL', 'PAID', 'REFUND_DUE', 'CREDITED'];
++
++    /**
++     * 2026-09-26 — the order's financial (settlement) status, derived ONLY
++     * from a position this class computed — never a second money formula.
++     * Kept apart from the order/delivery status. In priority order:
++     *
++     *   REFUND_DUE  money is owed back to the retailer (refund due > 0),
++     *               whatever else is true — a pending refund is never hidden
++     *               behind "paid" or "credited".
++     *   CREDITED    invoiced, issued credit notes reduced the net invoice to
++     *               zero (or below) and no money is retained — nothing was
++     *               or is to be collected; never shown as cash "paid".
++     *   PAID        nothing left to collect and money retained covers it
++     *               (outstanding 0, refund due 0, retained > 0).
++     *   PARTIAL     something left to collect and some money retained.
++     *   UNPAID      something left to collect and nothing retained (also
++     *               retained < 0: refunds exceed payments after a reversal).
++     *
++     * A zero-value order with no credit note and no payment stays UNPAID —
++     * the long-standing behaviour for "no money received" (none exists in
++     * production, 2026-09-26).
++     *
++     * @param array{basis:string,invoiced:bool,netInvoice:string,received:string,refunded:string,retained:string,outstanding:string,refundDue:string} $p
++     */
++    public static function settlementStatus(array $p): string
++    {
++        if (Money::compare($p['refundDue'], '0') > 0) {
++            return 'REFUND_DUE';
++        }
++        $credited = Money::compare($p['netInvoice'], $p['basis']) < 0; // at least one issued credit note
++        $retained = Money::compare($p['retained'], '0');
++        if ($p['invoiced'] && $credited && Money::compare($p['netInvoice'], '0') <= 0 && $retained === 0) {
++            return 'CREDITED';
++        }
++        if (Money::compare($p['outstanding'], '0') === 0 && $retained > 0) {
++            return 'PAID';
++        }
++
++        return $retained > 0 ? 'PARTIAL' : 'UNPAID';
++    }
++
+     /** @return array{basis:string,invoiced:bool,netInvoice:string,received:string,refunded:string,retained:string,outstanding:string,refundDue:string} */
+     private static function position(string $basis, bool $invoiced, string $creditNotes, string $received, string $refunded): array
+     {

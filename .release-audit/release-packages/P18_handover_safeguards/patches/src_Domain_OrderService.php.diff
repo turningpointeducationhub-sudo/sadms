@@ -1,0 +1,54 @@
+--- a/apps/api-php/src/Domain/OrderService.php
++++ b/apps/api-php/src/Domain/OrderService.php
+@@ -297,6 +297,33 @@
+                 throw HttpException::businessRule('status',
+                     'An order cannot move from ' . strtolower(str_replace('_', ' ', $from))
+                     . ' to ' . strtolower(str_replace('_', ' ', $toStatus)) . '.');
++            }
++
++            /*
++             * 2026-09-29 handover finding OBS-10 (proposed rule, pending client review): a SALES_EXECUTIVE or RETAILER
++             * may cancel only before dispatch and only while no tax invoice exists. Checked here, after the row lock,
++             * so a dispatch committing between the controller's read and this point cannot slip through. Office
++             * (SUPER_ADMIN) cancellation is unchanged.
++             */
++            if ($toStatus === 'CANCELLED' && Auth::check() && in_array(Auth::role(), OrderStatus::FIELD_ROLES, true)) {
++                $invoiced = Database::scalar('SELECT COUNT(*) FROM invoices WHERE order_id = :id', ['id' => $orderId]);
++                if (!in_array($from, OrderStatus::FIELD_CANCELLABLE_FROM, true) || (int) $invoiced > 0) {
++                    throw HttpException::forbidden(
++                        'This order has already been dispatched or invoiced. Please ask the office to handle it.');
++                }
++            }
++
++            /*
++             * 2026-09-29 handover finding OBS-2: once any item-level delivery quantity is recorded for this order,
++             * its delivered value, target achievement and outstanding total have been credited attempt by attempt
++             * (creditDeliveredQuantities()). A DELIVERED transition that would credit the WHOLE order again — the
++             * generic status endpoint, or the driver's whole-order delivery request — is refused. The item-level
++             * driver path passes $skipDeliveredFinancials = true and is unaffected.
++             */
++            if ($toStatus === 'DELIVERED' && !$skipDeliveredFinancials && self::hasItemLevelDelivery($tenantId, $orderId)) {
++                throw HttpException::conflict(
++                    'Part of this order was delivered item by item. Finish it through Delivery Reconciliation '
++                    . '(deliver the remainder on a trip, or close it) instead of marking the whole order delivered.');
+             }
+ 
+             /*
+@@ -446,6 +473,17 @@
+ 
+             self::notify($order, $toStatus);
+         });
++    }
++
++    /** True when any item-level (quantity-aware) delivery row exists for the order — OBS-2 guard. */
++    public static function hasItemLevelDelivery(string $tenantId, string $orderId): bool
++    {
++        return (int) Database::scalar(
++            'SELECT COUNT(*) FROM delivery_event_items dei
++               JOIN delivery_events de ON de.id = dei.delivery_event_id
++              WHERE de.tenant_id = :t AND de.order_id = :o',
++            ['t' => $tenantId, 'o' => $orderId]
++        ) > 0;
+     }
+ 
+     /**

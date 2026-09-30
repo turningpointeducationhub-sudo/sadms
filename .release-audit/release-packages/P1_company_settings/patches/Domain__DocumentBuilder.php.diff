@@ -1,0 +1,51 @@
+--- production/src/Domain/DocumentBuilder.php
++++ package/src/Domain/DocumentBuilder.php
+@@ -195,6 +195,7 @@
+ 
+         $addressParts = array_filter([
+             $this->tenant['address_line1'] ?? null,
++            $this->tenant['address_line2'] ?? null,
+             $this->tenant['city'] ?? null,
+             $this->tenant['pincode'] ?? null,
+         ]);
+@@ -212,6 +213,19 @@
+             ? '<div style="font-family:helvetica;font-size:9px;color:rgb(' . $mutedRgb . ');margin-top:2px;">' . self::esc(implode('   ·   ', $identity)) . '</div>'
+             : '';
+ 
++        // Phase 8 — company logo (uploaded through the approved uploader) and, when it
++        // differs from the printed company name, the legal name. Both come from the
++        // tenant record AT RENDER TIME (there is no per-document snapshot), so a
++        // reprint of an older document shows the details saved today.
++        $logoUri = \App\Support\CompanyLogo::dataUri($this->tenant['logo_url'] ?? null);
++        $logoCell = $logoUri !== null
++            ? '<td style="width:26mm;vertical-align:top;padding-right:3mm;"><img src="' . $logoUri . '" style="height:14mm;"></td>'
++            : '';
++        $legalName = trim((string) ($this->tenant['legal_name'] ?? ''));
++        $legalHtml = ($legalName !== '' && strcasecmp($legalName, trim((string) ($this->tenant['name'] ?? ''))) !== 0)
++            ? '<div style="font-family:helvetica;font-size:9px;color:rgb(' . $mutedRgb . ');margin-top:2px;">Legal name: ' . self::esc($legalName) . '</div>'
++            : '';
++
+         $subtitleHtml = $this->documentSubtitle !== ''
+             ? '<div style="font-family:devanagari;font-size:9px;color:rgb(' . $mutedRgb . ');text-align:right;margin-top:3px;">' . self::esc($this->documentSubtitle) . '</div>'
+             : '';
+@@ -220,8 +234,10 @@
+             '<div style="margin:0;padding:0;">
+                 <table width="100%%" style="border-collapse:collapse;">
+                     <tr>
++                        %s
+                         <td style="color:rgb(0,0,0);vertical-align:top;">
+                             <span style="font-family:helvetica;font-size:13px;font-weight:bold;">%s</span>
++                            %s
+                             %s
+                             %s
+                         </td>
+@@ -233,7 +249,9 @@
+                 </table>
+                 <div style="border-top:0.5mm solid rgb(%s);margin-top:6px;margin-bottom:8px;"></div>
+             </div>',
++            $logoCell,
+             self::esc($this->tenant['name'] ?? ''),
++            $legalHtml,
+             $addressHtml,
+             $identityHtml,
+             $brandRgb,

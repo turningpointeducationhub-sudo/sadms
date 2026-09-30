@@ -1,0 +1,10 @@
+2026-09-29T13:20:41.438Z step (a)
+2026-09-29T13:20:41.448Z swapped src/Domain/OrderStatus.php b2e9d5a52f3d3855 OK
+2026-09-29T13:20:47.450Z step (b)
+2026-09-29T13:20:47.457Z swapped src/Domain/OrderService.php 1c03dc7de1f4f0be OK
+2026-09-29T13:20:47.464Z swapped src/Core/Auth.php 3b4a98b8379edb01 OK
+2026-09-29T13:20:47.470Z swapped src/Domain/OrderFilter.php 5c832e189da85f46 OK
+2026-09-29T13:20:53.472Z step (c)
+2026-09-29T13:20:53.479Z swapped src/Http/Controllers/OrderController.php a5b993be5c7b5e3c OK
+2026-09-29T13:20:59.486Z swapped src/routes.php ebdbf802f695a62e OK
+2026-09-29T13:20:59.488Z swap complete; leftover staging: 0

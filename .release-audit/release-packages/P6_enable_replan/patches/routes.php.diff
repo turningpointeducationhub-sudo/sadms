@@ -1,0 +1,12 @@
+--- production/src/routes.php
++++ package/src/routes.php
+@@ -140,6 +140,9 @@
+ $router->patch('/vehicle-plans/{id}', [$vehiclePlans, 'update'], ['SUPER_ADMIN']);
+ $router->post('/vehicle-plans/{id}/orders', [$vehiclePlans, 'addOrder'], ['SUPER_ADMIN']);
+ $router->delete('/vehicle-plans/{id}/orders/{orderId}', [$vehiclePlans, 'removeOrder'], ['SUPER_ADMIN']);
++// Vehicle Planning Phase 7E3B — "Release Remaining for Re-planning."
++$router->post('/vehicle-plans/{id}/orders/{orderId}/release-for-replan', [$vehiclePlans, 'releaseForReplan'], ['SUPER_ADMIN']);
++\App\Support\Capabilities::enable(\App\Support\Capabilities::RELEASE_FOR_REPLAN);
+ $router->patch('/vehicle-plans/{id}/sequence', [$vehiclePlans, 'resequence'], ['SUPER_ADMIN']);
+ $router->patch('/vehicle-plans/{id}/stops/sequence', [$vehiclePlans, 'resequenceStops'], ['SUPER_ADMIN']);
+ $router->post('/vehicle-plans/{id}/plan', [$vehiclePlans, 'plan'], ['SUPER_ADMIN']);

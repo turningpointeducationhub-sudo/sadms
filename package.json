@@ -1,0 +1,38 @@
+{
+  "name": "sfa-oms",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sales Force Automation & Order Management System for wholesale distribution",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "dev": "npm run dev --workspace=@sfa/api & npm run dev --workspace=@sfa/web",
+    "dev:api": "npm run dev --workspace=@sfa/api",
+    "dev:web": "npm run dev --workspace=@sfa/web",
+    "build": "npm run build --workspace=@sfa/shared && npm run build --workspace=@sfa/api && npm run build --workspace=@sfa/web",
+    "db:generate": "npm run db:generate --workspace=@sfa/api",
+    "db:migrate": "npm run db:migrate --workspace=@sfa/api --",
+    "db:push": "npm run db:push --workspace=@sfa/api --",
+    "db:seed": "npm run db:seed --workspace=@sfa/api",
+    "db:studio": "npm run db:studio --workspace=@sfa/api",
+    "db:reset": "npm run db:reset --workspace=@sfa/api --",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "test": "npm run test --workspace=@sfa/api --",
+    "test:watch": "npm run test:watch --workspace=@sfa/api --",
+    "test:coverage": "npm run test:coverage --workspace=@sfa/api"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  },
+  "dependencies": {
+    "@fontsource/noto-sans-devanagari": "^5.3.0",
+    "pdfmake": "^0.3.11"
+  }
+}

@@ -1,0 +1,24 @@
+--- apps/web/src/pages/OrderDetailPage.tsx (live 7239f69e source)
++++ apps/web/src/pages/OrderDetailPage.tsx (P13)
+@@ -295,8 +295,11 @@
+         </Card>
+       )}
+ 
++      {/* min-w-0 on both grid columns: a grid item defaults to min-width:auto, so a wide table (Order lines,
++          reconciliation, credit-note items) would stretch its whole column past the phone screen instead of
++          scrolling inside its own overflow-x-auto wrapper. */}
+       <div className="grid gap-4 xl:grid-cols-3">
+-        <div className="space-y-4 xl:col-span-2">
++        <div className="min-w-0 space-y-4 xl:col-span-2">
+           <Card>
+             <CardHeader>
+               <CardTitle>Order lines</CardTitle>
+@@ -389,7 +392,7 @@
+           </Card>
+         </div>
+ 
+-        <div className="space-y-4">
++        <div className="min-w-0 space-y-4">
+           <Card>
+             <CardHeader>
+               <CardTitle>Summary</CardTitle>

@@ -1,0 +1,64 @@
+--- src/Domain/RetailerExposure.php	2026-09-26 12:17:04
++++ src/Domain/RetailerExposure.php	2026-09-26 19:20:33
+@@ -19,7 +19,9 @@
+  * THE CALCULATION IS PER ORDER, FLOORED PER ORDER, THEN SUMMED (2026-09-22 correction — never a single
+  * retailer-level subtraction):
+  *
+- *   exposure(retailer) = Σ over each of the retailer's orders o: GREATEST(creditedValue(o) − orders.paid_amount(o), 0)
++ *   exposure(retailer) = Σ over each of the retailer's orders o: GREATEST(creditedValue(o) − retained(o), 0)
++ *   retained(o)        = orders.paid_amount(o) − completed (non-corrected) refunds(o)   [2026-09-25 refund register]
++ *   creditedValue(o) is capped at net invoice(o) once invoiced                          [2026-09-26 billing basis]
+  *
+  * An earlier version of this class computed `GREATEST(outstanding_amount − Σ ALL active payments, 0)` once at
+  * the retailer level. That is wrong: `PaymentService::create()` allows a payment up to an order's FULL
+@@ -73,6 +75,8 @@
+  * never migrate to, or be double-counted against, a different order (`payments.order_id`/`retailer_id` are
+  * set once, from the locked order row, at `PaymentService::create()` time, and never reassigned).
+  *
++ * (2026-09-26: credit notes now enter ONLY through the net-invoice cap above, which never binds in the normal
++ * case — the reasoning below still holds for the subtraction itself.)
+  * Credit notes remain deliberately excluded from the subtraction, for the same reason established for the
+  * retailer-level formula: `DeliveryReconciliationService::closeRemaining()` computes
+  * `remaining = ordered − delivered − closed` and requires `closeQty <= remaining`; `CreditNoteService::issue()`
+@@ -90,10 +94,10 @@
+  * time) or never reached DELIVERED (credited value 0). No historical allocation is invented anywhere in this
+  * class; every figure is read from a record that already exists.
+  *
+- * Query shape: exactly THREE queries regardless of order/retailer count — (1) this tenant's relevant orders
++ * Query shape: exactly SIX queries regardless of order/retailer count — (1) this tenant's relevant orders
+  * (id, retailer_id, total_amount, paid_amount, status), (2) their order_items (id, order_id, quantity,
+  * line_total), (3) `SUM(delivered_qty) GROUP BY order_item_id` over `delivery_event_items` for those orders'
+- * items only. Every value is then combined in PHP with `Money`'s own bcmath helpers — never a multi-row JOIN
++ * items only, (4–6) OrderFinancialPosition::collectibleForOrders() — invoices, issued credit-note sums and non-corrected refund sums, each grouped by order. Every value is then combined in PHP with `Money`'s own bcmath helpers — never a multi-row JOIN
+  * across `orders`/`order_items`/`delivery_event_items` in one statement, so there is no one-to-many fan-out to
+  * double-count through. All three queries are `tenant_id`-scoped, and (for the batched form) additionally
+  * constrained to the caller-supplied, already-tenant-scoped retailer id set — no cross-retailer or
+@@ -172,6 +176,11 @@
+             $deliveredByItem[$row['order_item_id']] = (string) $row['qty'];
+         }
+ 
++        // 2026-09-25/26 refund register — the shared per-order money rule (OrderFinancialPosition): money
++        // retained = paid_amount − completed refunds, and, once invoiced, the net invoice (issued invoice
++        // total − issued credit notes). Per order, so one order's refund or excess never touches another's.
++        $positions = OrderFinancialPosition::collectibleForOrders($tenantId, $orders);
++
+         foreach ($orders as $order) {
+             $orderItems = $itemsByOrder[$order['id']] ?? [];
+             $creditedValue = '0';
+@@ -199,8 +208,14 @@
+                 $creditedValue = Money::money($creditedValue);
+             }
+ 
+-            $paid = Money::money((string) $order['paid_amount']);
+-            $orderExposure = self::floor(Money::sub($creditedValue, $paid));
++            $position = $positions[$order['id']];
++            // Never expose more than can actually be collected: once invoiced, delivered value is capped at the
++            // net invoice. In the normal case delivered value <= net invoice and this changes nothing; it only
++            // bites where the frozen invoice total is below the live order total (2026-09-05 round-off orders).
++            if ($position['invoiced'] && Money::compare($creditedValue, $position['netInvoice']) > 0) {
++                $creditedValue = $position['netInvoice'];
++            }
++            $orderExposure = self::floor(Money::sub($creditedValue, $position['retained']));
+ 
+             $out[$order['retailer_id']] = Money::add($out[$order['retailer_id']] ?? '0.00', $orderExposure);
+         }

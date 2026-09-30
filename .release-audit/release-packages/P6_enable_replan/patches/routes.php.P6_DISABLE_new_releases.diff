@@ -1,0 +1,9 @@
+--- src/routes.php (P6 live)
++++ src/routes.php (P6 disabled)
+@@ -144,4 +144,4 @@
+ // Vehicle Planning Phase 7E3B — "Release Remaining for Re-planning."
+-$router->post('/vehicle-plans/{id}/orders/{orderId}/release-for-replan', [$vehiclePlans, 'releaseForReplan'], ['SUPER_ADMIN']);
+-\App\Support\Capabilities::enable(\App\Support\Capabilities::RELEASE_FOR_REPLAN);
++// P6 DISABLED (new releases stopped; existing releases/plans untouched): $router->post('/vehicle-plans/{id}/orders/{orderId}/release-for-replan', [$vehiclePlans, 'releaseForReplan'], ['SUPER_ADMIN']);
++// P6 DISABLED (new releases stopped; existing releases/plans untouched): \App\Support\Capabilities::enable(\App\Support\Capabilities::RELEASE_FOR_REPLAN);
+ $router->patch('/vehicle-plans/{id}/sequence', [$vehiclePlans, 'resequence'], ['SUPER_ADMIN']);

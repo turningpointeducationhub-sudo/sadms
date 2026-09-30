@@ -1,0 +1,447 @@
+import { formatNumber } from '@sfa/shared';
+import { useQuery } from '@tanstack/react-query';
+import { KeyRound, Pencil, Plus, Search, Trash2, Users } from 'lucide-react';
+import * as React from 'react';
+import { ResourceForm, type FormFieldConfig } from '@/components/forms/ResourceForm';
+import {
+  Badge, Button, Card, Column, DataTable, EmptyState, Field, Input, PageHeader, Pagination, Select,
+} from '@/components/ui';
+import {
+  Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+} from '@/components/ui/dialog';
+import { useCrud } from '@/hooks/useCrud';
+import { useDebounced, useListParams } from '@/hooks/useListParams';
+import { useOptions } from '@/hooks/useOptions';
+import { apiList, apiPost, parseApiError } from '@/lib/api';
+import { initials } from '@/lib/utils';
+import { useMutation } from '@tanstack/react-query';
+import { toast } from 'sonner';
+
+interface ExecutiveRow {
+  id: string;
+  employeeCode: string;
+  designation: string | null;
+  joiningDate: string | null;
+  isActive: boolean;
+  user: { id: string; name: string; email: string; phone: string | null; status: string; lastLoginAt: string | null };
+  reportsTo: { id: string; employeeCode: string; user: { name: string } } | null;
+  areas: Array<{ area: { id: string; name: string; code: string } }>;
+  routes: Array<{ route: { id: string; name: string; code: string } }>;
+  _count: { retailers: number; orders: number };
+}
+
+export function SalesExecutivesPage() {
+  const params = useListParams({ sort: 'employeeCode' });
+
+  const [searchInput, setSearchInput] = React.useState(params.search);
+  const debouncedSearch = useDebounced(searchInput);
+
+  const [formOpen, setFormOpen] = React.useState(false);
+  const [editing, setEditing] = React.useState<ExecutiveRow | null>(null);
+  const [deleting, setDeleting] = React.useState<ExecutiveRow | null>(null);
+  const [resetting, setResetting] = React.useState<ExecutiveRow | null>(null);
+  const [reassignTo, setReassignTo] = React.useState('');
+  const [newPassword, setNewPassword] = React.useState('');
+
+  React.useEffect(() => {
+    if (debouncedSearch !== params.search) params.setSearch(debouncedSearch);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedSearch]);
+
+  const executives = useQuery({
+    queryKey: ['sales-executives', params.queryParams],
+    queryFn: () => apiList<ExecutiveRow>('/sales-executives', params.queryParams),
+    placeholderData: (previous) => previous,
+  });
+
+  const areas = useOptions('/masters/areas', { enabled: formOpen });
+  const beats = useOptions('/masters/routes', { enabled: formOpen });
+
+  const crud = useCrud<ExecutiveRow>({
+    endpoint: '/sales-executives',
+    queryKey: ['sales-executives'],
+    label: 'Sales executive',
+    onSuccess: () => {
+      setFormOpen(false);
+      setEditing(null);
+      setDeleting(null);
+      setReassignTo('');
+    },
+  });
+
+  const resetPassword = useMutation({
+    mutationFn: ({ id, password }: { id: string; password: string }) =>
+      apiPost(`/sales-executives/${id}/reset-password`, { password }),
+    onSuccess: () => {
+      toast.success('Password reset. Ask them to change it after signing in.');
+      setResetting(null);
+      setNewPassword('');
+    },
+    onError: (error) => toast.error(parseApiError(error).message),
+  });
+
+  const isCreating = editing === null;
+
+  const executiveFields: FormFieldConfig[] = [
+    { name: 'name', label: 'Full name', required: true, maxLength: 120, section: 'Personal' },
+    { name: 'email', label: 'Email (used to sign in)', type: 'email', required: true, maxLength: 191, section: 'Personal' },
+    { name: 'phone', label: 'Mobile number', type: 'tel', required: true, maxLength: 10, section: 'Personal',
+      hint: 'They can sign in with this instead of the email.' },
+    { name: 'employeeCode', label: 'Employee code', required: true, maxLength: 30, uppercase: true, section: 'Personal' },
+    { name: 'designation', label: 'Designation', maxLength: 80, section: 'Personal' },
+    { name: 'joiningDate', label: 'Joining date', type: 'date', section: 'Personal' },
+
+    { name: 'reportsToId', label: 'Reports to', type: 'select', section: 'Reporting',
+      emptyLabel: 'No manager',
+      options: (executives.data?.data ?? [])
+        // Nobody reports to themselves — the server rejects it too.
+        .filter((row) => row.id !== editing?.id)
+        .map((row) => ({ value: row.id, label: `${row.user.name} (${row.employeeCode})` })) },
+    { name: 'isActive', label: 'Account active', type: 'checkbox', section: 'Reporting',
+      hint: 'A disabled account cannot sign in.' },
+
+    { name: 'areaIds', label: 'Areas covered', type: 'multiselect', section: 'Coverage',
+      options: areas.asSelect(),
+      hint: 'An executive can cover several areas.' },
+    { name: 'routeIds', label: 'Beats covered', type: 'multiselect', section: 'Coverage',
+      options: beats.asSelect(true),
+      hint: 'Replaces the current list entirely when saved.' },
+
+    { name: 'password', label: 'Initial password', type: 'password', required: true, section: 'Access',
+      visible: () => isCreating,
+      hint: 'At least 10 characters. They must change it on first sign-in.' },
+  ];
+
+  const columns: Column<ExecutiveRow>[] = [
+    {
+      key: 'name',
+      header: 'Name',
+      sortKey: 'user.name',
+      render: (row) => (
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="grid size-8 shrink-0 place-items-center rounded-full bg-primary/12 text-xs font-semibold text-primary">
+            {initials(row.user.name)}
+          </span>
+          <div className="min-w-0">
+            <p className="truncate font-medium">{row.user.name}</p>
+            <p className="truncate text-xs text-muted-foreground">{row.designation ?? 'Sales Executive'}</p>
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'code',
+      header: 'Employee code',
+      sortKey: 'employeeCode',
+      render: (row) => <span className="font-mono text-xs">{row.employeeCode}</span>,
+    },
+    {
+      key: 'contact',
+      header: 'Contact',
+      render: (row) => (
+        <div className="min-w-0">
+          <p className="truncate text-sm">{row.user.email}</p>
+          <p className="truncate font-mono text-xs text-muted-foreground">{row.user.phone ?? '—'}</p>
+        </div>
+      ),
+    },
+    {
+      key: 'coverage',
+      header: 'Coverage',
+      render: (row) => (
+        <div className="flex flex-wrap gap-1">
+          {row.areas.slice(0, 2).map((entry) => (
+            <Badge key={entry.area.id} tone="info">
+              {entry.area.name}
+            </Badge>
+          ))}
+          {row.areas.length > 2 && <Badge tone="neutral">+{row.areas.length - 2}</Badge>}
+          {row.areas.length === 0 && <span className="text-xs text-muted-foreground">No area assigned</span>}
+        </div>
+      ),
+    },
+    {
+      key: 'beats',
+      header: 'Beats',
+      align: 'right',
+      render: (row) => <span className="text-sm">{row.routes.length}</span>,
+    },
+    {
+      key: 'retailers',
+      header: 'Retailers',
+      align: 'right',
+      render: (row) => <span className="font-medium">{formatNumber(row._count.retailers)}</span>,
+    },
+    {
+      key: 'orders',
+      header: 'Orders',
+      align: 'right',
+      render: (row) => formatNumber(row._count.orders),
+    },
+    {
+      key: 'manager',
+      header: 'Reports to',
+      render: (row) => (
+        <span className="text-sm">{row.reportsTo?.user.name ?? <span className="text-muted-foreground">—</span>}</span>
+      ),
+    },
+    {
+      key: 'lastLogin',
+      header: 'Last sign-in',
+      sortKey: 'createdAt',
+      render: (row) => (
+        <span className="text-xs text-muted-foreground">
+          {row.user.lastLoginAt
+            ? new Date(row.user.lastLoginAt).toLocaleString('en-IN', {
+                day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
+              })
+            : 'Never'}
+        </span>
+      ),
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (row) => (
+        <Badge tone={row.isActive && row.user.status === 'ACTIVE' ? 'success' : 'neutral'}>
+          {row.isActive && row.user.status === 'ACTIVE' ? 'Active' : 'Disabled'}
+        </Badge>
+      ),
+    },
+    {
+      key: 'actions',
+      header: '',
+      align: 'right',
+      render: (row) => (
+        <div className="flex justify-end gap-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={`Edit ${row.user.name}`}
+            onClick={() => {
+              crud.clearFieldErrors();
+              setEditing(row);
+              setFormOpen(true);
+            }}
+          >
+            <Pencil className="size-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={`Reset password for ${row.user.name}`}
+            onClick={() => {
+              setNewPassword('');
+              setResetting(row);
+            }}
+          >
+            <KeyRound className="size-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={`Delete ${row.user.name}`}
+            className="text-destructive hover:bg-destructive/10"
+            onClick={() => {
+              setReassignTo('');
+              setDeleting(row);
+            }}
+          >
+            <Trash2 className="size-4" />
+          </Button>
+        </div>
+      ),
+    },
+  ];
+
+  return (
+    <>
+      <PageHeader
+        title="Sales executives"
+        description={`${formatNumber(executives.data?.meta.total ?? 0)} field staff`}
+        actions={
+          <Button
+            onClick={() => {
+              crud.clearFieldErrors();
+              setEditing(null);
+              setFormOpen(true);
+            }}
+          >
+            <Plus /> New sales executive
+          </Button>
+        }
+      />
+
+      <Card>
+        <div className="flex flex-wrap items-end gap-2.5 border-b border-border p-4">
+          <div className="relative min-w-[220px] flex-1">
+            <Search className="pointer-events-none absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
+            <Input
+              className="pl-8"
+              placeholder="Search name, email, phone or employee code…"
+              value={searchInput}
+              onChange={(event) => setSearchInput(event.target.value)}
+              aria-label="Search sales executives"
+            />
+          </div>
+
+          <Select
+            className="w-auto min-w-[130px]"
+            value={params.filters.isActive ?? ''}
+            onChange={(event) => params.update({ isActive: event.target.value })}
+            aria-label="Filter by status"
+          >
+            <option value="">Any status</option>
+            <option value="true">Active</option>
+            <option value="false">Disabled</option>
+          </Select>
+        </div>
+
+        <DataTable
+          columns={columns}
+          rows={executives.data?.data ?? []}
+          rowKey={(row) => row.id}
+          loading={executives.isLoading}
+          error={executives.isError ? parseApiError(executives.error).message : null}
+          sort={params.sort}
+          order={params.order}
+          onSort={params.setSort}
+          empty={
+            <EmptyState
+              icon={<Users className="size-8" />}
+              title="No sales executives"
+              description="Add field staff to start assigning retailers and targets."
+            />
+          }
+        />
+
+        {executives.data && (
+          <div className="border-t border-border">
+            <Pagination
+              page={executives.data.meta.page}
+              perPage={executives.data.meta.perPage}
+              total={executives.data.meta.total}
+              totalPages={executives.data.meta.totalPages}
+              onPageChange={params.setPage}
+            />
+          </div>
+        )}
+      </Card>
+
+      <ResourceForm
+        open={formOpen}
+        onOpenChange={(open) => {
+          setFormOpen(open);
+          if (!open) setEditing(null);
+        }}
+        recordKey={editing?.id ?? null}
+        title={editing ? `Edit ${editing.user.name}` : 'New sales executive'}
+        description="Creates a login and a field profile together."
+        size="lg"
+        fields={executiveFields}
+        initialValues={
+          editing
+            ? {
+                name: editing.user.name,
+                email: editing.user.email,
+                phone: editing.user.phone ?? '',
+                employeeCode: editing.employeeCode,
+                designation: editing.designation ?? '',
+                joiningDate: editing.joiningDate ? editing.joiningDate.slice(0, 10) : '',
+                reportsToId: editing.reportsTo?.id ?? '',
+                isActive: editing.isActive,
+                areaIds: editing.areas.map((entry) => entry.area.id),
+                routeIds: editing.routes.map((entry) => entry.route.id),
+              }
+            : { isActive: true, areaIds: [], routeIds: [] }
+        }
+        fieldErrors={crud.fieldErrors}
+        isSaving={crud.isSaving}
+        submitLabel={editing ? 'Save changes' : 'Create account'}
+        onSubmit={(values) =>
+          editing ? crud.update.mutate({ id: editing.id, data: values }) : crud.create.mutate(values)
+        }
+      />
+
+      {/* Password reset — a dedicated dialog rather than a field on the edit
+          form, because it revokes every session and is not something to do by
+          accident while renaming someone. */}
+      <Dialog open={resetting !== null} onOpenChange={(open) => !open && setResetting(null)}>
+        <DialogContent size="sm">
+          <DialogHeader>
+            <DialogTitle>Reset password</DialogTitle>
+            <DialogDescription>
+              {resetting?.user.name} will be signed out of every device and must change this
+              password on their next sign-in.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogBody>
+            <Field label="New password" htmlFor="reset-password" required hint="At least 10 characters, with a letter and a number.">
+              <Input
+                id="reset-password"
+                type="password"
+                autoComplete="new-password"
+                value={newPassword}
+                onChange={(event) => setNewPassword(event.target.value)}
+              />
+            </Field>
+          </DialogBody>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setResetting(null)}>Cancel</Button>
+            <Button
+              loading={resetPassword.isPending}
+              disabled={newPassword.length < 10}
+              onClick={() => resetting && resetPassword.mutate({ id: resetting.id, password: newPassword })}
+            >
+              Reset password
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete asks where the retailers should go. Leaving them unassigned is
+          allowed but is a real operational decision, so it is made explicitly. */}
+      <Dialog open={deleting !== null} onOpenChange={(open) => !open && setDeleting(null)}>
+        <DialogContent size="sm">
+          <DialogHeader>
+            <DialogTitle>Delete sales executive?</DialogTitle>
+            <DialogDescription>
+              {deleting?.user.name} holds {formatNumber(deleting?._count.retailers ?? 0)} retailer(s).
+              Choose who takes them over — their login is revoked either way.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogBody>
+            <Field label="Reassign retailers to" htmlFor="reassign">
+              <Select id="reassign" value={reassignTo} onChange={(event) => setReassignTo(event.target.value)}>
+                <option value="">Leave unassigned</option>
+                {(executives.data?.data ?? [])
+                  .filter((row) => row.id !== deleting?.id && row.isActive)
+                  .map((row) => (
+                    <option key={row.id} value={row.id}>
+                      {row.user.name} ({row.employeeCode})
+                    </option>
+                  ))}
+              </Select>
+            </Field>
+          </DialogBody>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleting(null)}>Cancel</Button>
+            <Button
+              variant="destructive"
+              loading={crud.remove.isPending}
+              onClick={() =>
+                deleting &&
+                crud.remove.mutate({
+                  id: deleting.id,
+                  body: { reassignToId: reassignTo || null },
+                })
+              }
+            >
+              Delete account
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

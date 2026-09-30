@@ -1,0 +1,25 @@
+# Local development infrastructure.
+#
+# Postgres is exposed on 5433 rather than 5432 so it cannot collide with a
+# Postgres already running on the developer's machine.
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: sfa-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sfa
+      POSTGRES_PASSWORD: sfa_dev_password
+      POSTGRES_DB: sfa_oms
+    ports:
+      - "5433:5432"
+    volumes:
+      - sfa_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sfa -d sfa_oms"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  sfa_postgres_data:

@@ -1,0 +1,63 @@
+--- src/Http/Controllers/PaymentReportController.php	2026-09-26 20:18:34
++++ src/Http/Controllers/PaymentReportController.php (P12)
+@@ -35,11 +35,14 @@
+  * gross, still deferred). total_sales stays GROSS
+  * (TOTAL_SALES_POLICY=A — an existing, already-consumed field is never
+  * silently redefined) and total_received stays actual cash collected,
+- * unreduced by credit notes either way. paid_count/partial_count/
+- * unpaid_count remain based on the persisted, cash-only
+- * orders.payment_status — deliberately NOT credit-note-aware
+- * (PAYMENT_STATUS_COUNT_POLICY), so the totals row and the status-bucket
+- * counts intentionally answer two different questions side by side.
++ * unreduced by credit notes either way. The status filter and the five
++ * status counts read orders.payment_status, which since 2026-09-26 is the
++ * SETTLEMENT status (OrderFinancialPosition::settlementStatus(): UNPAID,
++ * PARTIAL, PAID, REFUND_DUE, CREDITED — credit-note- and refund-aware,
++ * refreshed inside every payment/credit-note/refund write). This supersedes
++ * the earlier cash-only PAYMENT_STATUS_COUNT_POLICY, under which an order
++ * settled at its net invoice after a credit note showed PARTIAL beside a
++ * ₹0.00 balance.
+  *
+  * Per-order zero floor (Phase 7G2 monetary-safety audit's own
+  * COLLECTION_ORDER_NET_FORMULA/COLLECTION_ORDER_OUTSTANDING_FORMULA):
+@@ -63,7 +66,8 @@
+  */
+ final class PaymentReportController
+ {
+-    private const PAYMENT_STATUSES = ['UNPAID', 'PARTIAL', 'PAID'];
++    /** = OrderFinancialPosition::SETTLEMENT_STATUSES (2026-09-26: + REFUND_DUE, CREDITED). */
++    private const PAYMENT_STATUSES = ['UNPAID', 'PARTIAL', 'PAID', 'REFUND_DUE', 'CREDITED'];
+ 
+     /**
+      * Correlated scalar subquery — total ISSUED credit-note value against
+@@ -80,8 +84,8 @@
+      * one order, same correlated-scalar technique as above. Outstanding is
+      * computed from net money retained (paid_amount − this), exactly
+      * OrderFinancialPosition's formula; orders.paid_amount itself, and
+-     * therefore totalReceived and the payment_status counts, stay the raw
+-     * money-received figures and are never reduced by a refund.
++     * therefore totalReceived, stays the raw money-received figure, never
++     * reduced by a refund.
+      */
+     /**
+      * 2026-09-26 — billing basis: the issued invoice's own frozen total once
+@@ -182,7 +186,9 @@
+                 COALESCE(SUM(GREATEST((t.paid_amount - t.refunded) - t.net_receivable, 0)), 0) AS total_refund_due,
+                 COALESCE(SUM(t.payment_status = "PAID"), 0) AS paid_count,
+                 COALESCE(SUM(t.payment_status = "PARTIAL"), 0) AS partial_count,
+-                COALESCE(SUM(t.payment_status = "UNPAID"), 0) AS unpaid_count
++                COALESCE(SUM(t.payment_status = "UNPAID"), 0) AS unpaid_count,
++                COALESCE(SUM(t.payment_status = "REFUND_DUE"), 0) AS refund_due_count,
++                COALESCE(SUM(t.payment_status = "CREDITED"), 0) AS credited_count
+              FROM (
+                 SELECT o.total_amount, o.paid_amount, o.payment_status,
+                        GREATEST(' . self::BILLING_BASIS . ' - ' . self::ISSUED_CREDIT_SUBQUERY . ', 0) AS net_receivable,
+@@ -239,6 +245,8 @@
+                 'paidCount' => (int) $summaryRow['paid_count'],
+                 'partialCount' => (int) $summaryRow['partial_count'],
+                 'unpaidCount' => (int) $summaryRow['unpaid_count'],
++                'refundDueCount' => (int) $summaryRow['refund_due_count'],
++                'creditedCount' => (int) $summaryRow['credited_count'],
+             ],
+             'rows' => array_map([$this, 'presentRow'], $rows),
+             'pagination' => [

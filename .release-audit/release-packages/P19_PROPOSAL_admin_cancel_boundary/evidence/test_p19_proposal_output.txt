@@ -1,0 +1,24 @@
+== P19 proposal: no cancellation after dispatch or invoice, any role ==
+PASS: admin cancels a PENDING order (allowed)  [HTTP 200]
+PASS: admin cancels a APPROVED order (allowed)  [HTTP 200]
+PASS: admin cancels a PACKED order (allowed)  [HTTP 200]
+PASS: admin buttons on a DISPATCHED order = [OUT_FOR_DELIVERY] (no Cancel)  [["OUT_FOR_DELIVERY"]]
+PASS: admin CANNOT cancel a DISPATCHED order; nothing changed  [HTTP 403 This order has been dispatched or invoiced and can no longer be cancelled. Use Delivery Reconciliation: close the undelivered quantity and issue a credit note; correct stock that physically came back with a stock adjustment.]
+PASS: admin CANNOT cancel an OUT_FOR_DELIVERY order; nothing changed  [HTTP 403]
+PASS: admin CANNOT cancel an invoiced PACKED order (synthetic anomaly); nothing changed  [HTTP 403]
+
+== Supported alternative for a hand-dispatched order that never shipped (10 bags) ==
+PASS: X1 after dispatch: stock -10, invoice 1000, UNPAID  [{"invoice":"1000.00","credit_notes":"0.00","payment_status":"UNPAID"} sales={"revenue":1000,"weightKg":10}]
+PASS: X2 Close Remaining Quantity 10 works for an order never on a trip  [HTTP 200 {"success":true,"data":{"orderId":"04f917d7-b2fc-4038-bd78-34cf20a89c31","closedItems":[{"orderItemId":"1b394435-072e-438e-b33f-1f33b08e00be]
+PASS: X3 credit note for 10 issued; invoice unchanged; payment status CREDITED  [HTTP 200 {"invoice":"1000.00","credit_notes":"1000.00","payment_status":"CREDITED"}]
+PASS: X4 stock is NOT restored by closure or credit note  [stock 987.000]
+PASS: X5 manual stock Adjustment +10 restores stock (separate, recorded movement)  [HTTP 200, stock 997.000]
+PASS: X6 sales report still counts the order (status Out for Delivery; credit note not deducted)  [before CN {"revenue":1000,"weightKg":10} after CN {"revenue":1000,"weightKg":10}]
+
+== Closed shortfall example: ordered 10 kg, delivered 6 kg, closed 4 kg (existing behaviour, P18 tree) ==
+EXAMPLE stock: before dispatch 997.000, after dispatch -10, after RESTOCK +4 → now 991.000
+EXAMPLE before credit note: {"status":"OUT_FOR_DELIVERY","delivered_qty":"6.000","target_kg":"6.000","target_revenue":"600.000","shop_outstanding_column":"600.00","incentive":0,"invoice":"1000.00","credit_notes":"0.00","payment_status":"UNPAID","sales_report":{"revenue":1000,"weightKg":10}}
+EXAMPLE after credit note 4: {"status":"OUT_FOR_DELIVERY","delivered_qty":"6.000","target_kg":"6.000","target_revenue":"600.000","shop_outstanding_column":"600.00","incentive":0,"invoice":"1000.00","credit_notes":"400.00","payment_status":"UNPAID","sales_report":{"revenue":1000,"weightKg":10}} (HTTP 200)
+PASS: closed-shortfall example recorded
+
+14 passed, 0 failed

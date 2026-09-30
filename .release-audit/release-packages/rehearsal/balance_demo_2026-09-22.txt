@@ -1,0 +1,29 @@
+=== PART 1 — retailer SYN-R1, credit limit Rs.1,000, product Rs.100 each (real OrderService/PaymentService on production's schema) ===
+| Step                                                       |     stored |   payments |  exposure* | dash.avail | web.remain |
+|------------------------------------------------------------|------------|------------|------------|------------|------------|
+| 0. new retailer                                            |       0.00 |       0.00 |       0.00 |   1,000.00 |   1,000.00 | 
+| 1. order A created (6 x 100 = 600)                         |       0.00 |       0.00 |       0.00 |   1,000.00 |   1,000.00 | created orders do not move the balance
+| 2. order A approved -> packed -> dispatched -> out for delivery -> DELIVERED |     600.00 |       0.00 |     600.00 |     400.00 |     400.00 | balance +600 at delivery
+| 3. retailer PAYS Rs.600 in full (order A: PAID)            |     600.00 |     600.00 |       0.00 |     400.00 |     400.00 | stored balance does NOT change
+   >> 4. FULLY-PAID retailer places a new Rs.500 order (limit 1,000): REFUSED: This order takes Synthetic Retailer to 1100.00 against a credit limit of 1000.00. Collect payment or raise the limit first.
+| 4. (after the attempt)                                     |     600.00 |     600.00 |       0.00 |     400.00 |     400.00 | 
+| 5. the Rs.600 payment is REVERSED                          |     600.00 |       0.00 |     600.00 |     400.00 |     400.00 | balance unchanged; payment now inactive
+   >> 6. new Rs.500 order after reversal (600 owed, +500 = 1,100 > 1,000): REFUSED: This order takes Synthetic Retailer to 1100.00 against a credit limit of 1000.00. Collect payment or raise the limit first.
+* exposure = max(outstanding - active payments, 0): the PROPOSED read-side measure; nothing in the current code computes or stores it.
+
+=== PART 2 — retailer SYN-R2: partial delivery -> Close remaining quantity -> credit note (the reader/writer combination Part 1 did not cover) ===
+| Step                                                       |     stored |   payments |  exposure* | dash.avail | web.remain |
+|------------------------------------------------------------|------------|------------|------------|------------|------------|
+| 7. new retailer (credit limit 0 = unlimited, matches 972/972 in production) |       0.00 |       0.00 |       0.00 |       0.00 |       0.00 | 
+| 8. order B created (10 x 100 = 1,000)                      |       0.00 |       0.00 |       0.00 |       0.00 |       0.00 | created orders do not move the balance
+| 9. plan dispatched (stock left the warehouse; balance still untouched) |       0.00 |       0.00 |       0.00 |       0.00 |       0.00 | 
+| 10. driver delivers 6 of 10, plan completed                |     600.00 |       0.00 |     600.00 |       0.00 |    -600.00 | balance +600 — ONLY the accepted value, per Phase 7C creditDeliveredQuantities()
+| 11. admin CLOSES the remaining 4 as an undeliverable shortfall (7E4) |     600.00 |       0.00 |     600.00 |       0.00 |    -600.00 | balance UNCHANGED — closeRemaining() never touches retailers.outstanding_amount
+| 12. admin ISSUES a credit note for the closed 4 (Rs.400)   |     600.00 |       0.00 |     600.00 |       0.00 |    -600.00 | balance STILL UNCHANGED — CreditNoteService never touches retailers.outstanding_amount either
+   >> credit note total: Rs.400 ; order B financial position is computed separately (CreditNoteService's own math), never from retailers.outstanding_amount
+| 13. retailer pays the correct remaining Rs.600 (1,000 order - Rs.400 credited) |     600.00 |     600.00 |       0.00 |       0.00 |    -600.00 | stored balance still shows the FULL 600 — a lifetime delivered-value counter, not a live debt
+
+Conclusion: across BOTH retailers, across payment, reversal, closure and credit-note, retailers.outstanding_amount only ever goes up.
+"dash.avail" and "web.remain" read that SAME raw column, so both stay wrong in the same direction the stored value is wrong in —
+confirming this is not merely a display-layer quirk: the backend credit-limit gate (OrderService.php:180) and both display
+surfaces (DashboardController.php, NewOrderPage.tsx) all derive from the one column that never decreases.

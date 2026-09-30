@@ -1,0 +1,192 @@
+--- a/apps/api-php/src/Core/Auth.php
++++ b/apps/api-php/src/Core/Auth.php
+@@ -97,7 +97,10 @@
+                 "AND {$alias}.retailer_id = :scope_retailer",
+                 ['scope_retailer' => self::retailerId() ?? '__none__'],
+             ],
+-            default => ['', []],
++            'SUPER_ADMIN' => ['', []],
++            // Any other role (DRIVER, or one added later) sees no orders through order-shaped queries unless a rule
++            // is added here deliberately — never the whole company by default (2026-09-29 handover finding OBS-1).
++            default => ['AND 1 = 0', []],
+         };
+     }
+ }
+--- a/apps/api-php/src/Domain/OrderFilter.php
++++ b/apps/api-php/src/Domain/OrderFilter.php
+@@ -104,6 +104,10 @@
+             $where[] = 'o.retailer_id = :scope_r';
+             $params['scope_r'] = Auth::retailerId() ?? '__none__';
+         }
++        elseif (Auth::role() !== 'SUPER_ADMIN') {
++            // Default-deny for any other role (2026-09-29 handover finding OBS-1), matching Auth::orderScope().
++            $where[] = '1 = 0';
++        }
+ 
+         foreach ($entityColumns as $key => $column) {
+             if (is_string($request->query($key)) && $request->query($key) !== '') {
+--- a/apps/api-php/src/Domain/OrderService.php
++++ b/apps/api-php/src/Domain/OrderService.php
+@@ -297,6 +297,33 @@
+                 throw HttpException::businessRule('status',
+                     'An order cannot move from ' . strtolower(str_replace('_', ' ', $from))
+                     . ' to ' . strtolower(str_replace('_', ' ', $toStatus)) . '.');
++            }
++
++            /*
++             * 2026-09-29 handover finding OBS-10 (proposed rule, pending client review): a SALES_EXECUTIVE or RETAILER
++             * may cancel only before dispatch and only while no tax invoice exists. Checked here, after the row lock,
++             * so a dispatch committing between the controller's read and this point cannot slip through. Office
++             * (SUPER_ADMIN) cancellation is unchanged.
++             */
++            if ($toStatus === 'CANCELLED' && Auth::check() && in_array(Auth::role(), OrderStatus::FIELD_ROLES, true)) {
++                $invoiced = Database::scalar('SELECT COUNT(*) FROM invoices WHERE order_id = :id', ['id' => $orderId]);
++                if (!in_array($from, OrderStatus::FIELD_CANCELLABLE_FROM, true) || (int) $invoiced > 0) {
++                    throw HttpException::forbidden(
++                        'This order has already been dispatched or invoiced. Please ask the office to handle it.');
++                }
++            }
++
++            /*
++             * 2026-09-29 handover finding OBS-2: once any item-level delivery quantity is recorded for this order,
++             * its delivered value, target achievement and outstanding total have been credited attempt by attempt
++             * (creditDeliveredQuantities()). A DELIVERED transition that would credit the WHOLE order again — the
++             * generic status endpoint, or the driver's whole-order delivery request — is refused. The item-level
++             * driver path passes $skipDeliveredFinancials = true and is unaffected.
++             */
++            if ($toStatus === 'DELIVERED' && !$skipDeliveredFinancials && self::hasItemLevelDelivery($tenantId, $orderId)) {
++                throw HttpException::conflict(
++                    'Part of this order was delivered item by item. Finish it through Delivery Reconciliation '
++                    . '(deliver the remainder on a trip, or close it) instead of marking the whole order delivered.');
+             }
+ 
+             /*
+@@ -446,6 +473,17 @@
+ 
+             self::notify($order, $toStatus);
+         });
++    }
++
++    /** True when any item-level (quantity-aware) delivery row exists for the order — OBS-2 guard. */
++    public static function hasItemLevelDelivery(string $tenantId, string $orderId): bool
++    {
++        return (int) Database::scalar(
++            'SELECT COUNT(*) FROM delivery_event_items dei
++               JOIN delivery_events de ON de.id = dei.delivery_event_id
++              WHERE de.tenant_id = :t AND de.order_id = :o',
++            ['t' => $tenantId, 'o' => $orderId]
++        ) > 0;
+     }
+ 
+     /**
+--- a/apps/api-php/src/Domain/OrderStatus.php
++++ b/apps/api-php/src/Domain/OrderStatus.php
+@@ -39,6 +39,37 @@
+         'RETAILER'         => ['CANCELLED'],
+     ];
+ 
++    /**
++     * The last statuses from which a SALES_EXECUTIVE or RETAILER may still cancel their own order (2026-09-29
++     * handover finding OBS-10, proposed rule for client review). From DISPATCHED onward the stock has left and a tax
++     * invoice exists; cancelling then is an office decision. OrderService::transition() enforces this under the
++     * order lock (and also refuses if an invoice row exists); allowedFor() only mirrors it for the buttons.
++     */
++    public const FIELD_CANCELLABLE_FROM = ['PENDING', 'APPROVED', 'PACKED'];
++
++    /** Roles bound by FIELD_CANCELLABLE_FROM. */
++    public const FIELD_ROLES = ['SALES_EXECUTIVE', 'RETAILER'];
++
++    /**
++     * The transitions this role may actually request from this status — what the UI should offer as buttons.
++     * Never wider than PERMITTED_BY_ROLE; the server re-checks everything in OrderService::transition().
++     */
++    public static function allowedFor(string $role, string $status, bool $hasInvoice): array
++    {
++        $permitted = self::PERMITTED_BY_ROLE[$role] ?? [];
++
++        return array_values(array_filter(self::allowedFrom($status), static function (string $to) use ($role, $status, $hasInvoice, $permitted): bool {
++            if (!in_array($to, $permitted, true)) {
++                return false;
++            }
++            if ($to === 'CANCELLED' && in_array($role, self::FIELD_ROLES, true)) {
++                return in_array($status, self::FIELD_CANCELLABLE_FROM, true) && !$hasInvoice;
++            }
++
++            return true;
++        }));
++    }
++
+     public static function canTransition(string $from, string $to): bool
+     {
+         return in_array($to, self::TRANSITIONS[$from] ?? [], true);
+--- a/apps/api-php/src/Http/Controllers/OrderController.php
++++ b/apps/api-php/src/Http/Controllers/OrderController.php
+@@ -149,7 +149,13 @@
+ 
+         // The UI asks which buttons to show rather than keeping its own copy
+         // of the state machine.
+-        $presented['allowedTransitions'] = OrderStatus::allowedFrom($order['status']);
++        // Only what this role may actually request (2026-09-29 handover findings OBS-10/OBS-2), so the screen never
++        // offers a button the server will refuse. The server re-checks everything in OrderService::transition().
++        $allowed = OrderStatus::allowedFor(Auth::role(), (string) $order['status'], ($order['invoice_number'] ?? null) !== null);
++        if (in_array('DELIVERED', $allowed, true) && OrderService::hasItemLevelDelivery(Auth::tenantId(), (string) $order['id'])) {
++            $allowed = array_values(array_diff($allowed, ['DELIVERED']));
++        }
++        $presented['allowedTransitions'] = $allowed;
+         $presented['items'] = array_map([$this, 'camel'], $order['items']);
+         // The timeline reads `entry.changedBy.name`, so the joined name has to
+         // arrive nested rather than as a flat `changedByName` beside it.
+--- a/apps/api-php/src/routes.php
++++ b/apps/api-php/src/routes.php
+@@ -286,12 +286,15 @@
+ // The literal /queue/pending is declared BEFORE /{id}; registered the other
+ // way round, the parameter swallows it and returns "invalid identifier".
+ $orders = new OrderController();
++// Order-data reads are for the three roles that own orders. DRIVER is deliberately absent (2026-09-29 handover
++// finding OBS-1): a driver reaches only the orders on its own trips, through the /driver routes above.
++$orderReaders = ['SUPER_ADMIN', 'SALES_EXECUTIVE', 'RETAILER'];
+ $router->get('/orders/queue/pending', [$orders, 'pendingQueue'], ['SUPER_ADMIN']);
+-$router->get('/orders', [$orders, 'index'], ['*']);
+-$router->get('/orders/{id}', [$orders, 'show'], ['*']);
++$router->get('/orders', [$orders, 'index'], $orderReaders);
++$router->get('/orders/{id}', [$orders, 'show'], $orderReaders);
+ $router->post('/orders', [$orders, 'store'], ['*']);
+ $router->post('/orders/{id}/status', [$orders, 'transition'], ['*']);
+-$router->get('/orders/{id}/invoice', [$orders, 'invoice'], ['*']);
++$router->get('/orders/{id}/invoice', [$orders, 'invoice'], $orderReaders);
+ 
+ // ---- Order-specific rate change requests -------------------------------
+ // A Sales Executive proposes a different rate for one line of their own
+@@ -311,7 +314,7 @@
+ // or Retailer to their own order, the same rule /orders/{id} already uses.
+ // A Retailer may never add or reverse a payment in V1.
+ $payments = new PaymentController();
+-$router->get('/orders/{orderId}/payments', [$payments, 'forOrder'], ['*']);
++$router->get('/orders/{orderId}/payments', [$payments, 'forOrder'], $orderReaders);
+ $router->post('/orders/{orderId}/payments', [$payments, 'store'], ['SUPER_ADMIN', 'SALES_EXECUTIVE']);
+ $router->get('/payments', [$payments, 'index'], ['SUPER_ADMIN', 'SALES_EXECUTIVE']);
+ $router->post('/payments/{paymentId}/reverse', [$payments, 'reverse'], ['SUPER_ADMIN']);
+@@ -364,8 +367,8 @@
+ // Open to all roles; the engine scopes rows by role inside the query, so a
+ // retailer calling this sees only their own shop.
+ $reports = new ReportController();
+-$router->get('/reports/dimensions', [$reports, 'dimensions'], ['*']);
+-$router->get('/reports/sales', [$reports, 'sales'], ['*']);
++$router->get('/reports/dimensions', [$reports, 'dimensions'], $orderReaders);
++$router->get('/reports/sales', [$reports, 'sales'], $orderReaders);
+ $router->get('/reports/sales/export.csv', [$reports, 'exportCsv'], ['SUPER_ADMIN', 'SALES_EXECUTIVE']);
+ 
+ // A flat, one-row-per-order report — deliberately not a thirteenth
+@@ -407,9 +410,9 @@
+ 
+ // ---- Printable documents ----------------------------------------------
+ $documents = new DocumentController();
+-$router->get('/documents/orders/{id}/invoice.pdf', [$documents, 'invoice'], ['*']);
+-$router->get('/documents/orders/{id}/purchase-order.pdf', [$documents, 'purchaseOrder'], ['*']);
+-$router->get('/documents/orders/{id}/challan.pdf', [$documents, 'challan'], ['*']);
++$router->get('/documents/orders/{id}/invoice.pdf', [$documents, 'invoice'], $orderReaders);
++$router->get('/documents/orders/{id}/purchase-order.pdf', [$documents, 'purchaseOrder'], $orderReaders);
++$router->get('/documents/orders/{id}/challan.pdf', [$documents, 'challan'], $orderReaders);
+ 
+ // ---- Uploads ----------------------------------------------------------
+ // Delivery is not routed here: Apache serves /uploads as static files, and

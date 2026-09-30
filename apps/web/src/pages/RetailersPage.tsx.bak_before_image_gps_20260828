@@ -1,0 +1,420 @@
+import { formatCurrency, formatNumber, GST_STATE_CODES } from '@sfa/shared';
+import { useQuery } from '@tanstack/react-query';
+import { Pencil, Plus, Search, Store, Trash2 } from 'lucide-react';
+import * as React from 'react';
+import { ConfirmDialog, ResourceForm, type FormFieldConfig } from '@/components/forms/ResourceForm';
+import {
+  Badge, Button, Card, Column, DataTable, EmptyState, Input, PageHeader, Pagination, Select,
+} from '@/components/ui';
+import { useCrud } from '@/hooks/useCrud';
+import { useDebounced, useListParams } from '@/hooks/useListParams';
+import { useOptions } from '@/hooks/useOptions';
+import { apiList, parseApiError } from '@/lib/api';
+import { useAuth } from '@/store/auth';
+
+const SHOP_TYPES = [
+  'kirana', 'supermarket', 'wholesaler', 'pharmacy', 'cosmetics', 'stationery', 'hotel', 'other',
+].map((value) => ({ value, label: value.charAt(0).toUpperCase() + value.slice(1) }));
+
+// State picker for the retailer's address. Built from the shared GST state-code
+// map so it stays in sync with the rest of the app (e.g. Masters → Areas).
+const STATE_OPTIONS = Object.entries(GST_STATE_CODES)
+  .map(([value, label]) => ({ value, label }))
+  .sort((a, b) => a.label.localeCompare(b.label));
+
+interface RetailerRow {
+  id: string;
+  code: string;
+  shopName: string;
+  ownerName: string | null;
+  phone: string;
+  gstin: string | null;
+  creditLimit: number;
+  creditDays: number;
+  outstandingAmount: number;
+  allowDirectOrdering: boolean;
+  isActive: boolean;
+  salesExecutive: { id: string; employeeCode: string; user: { name: string } } | null;
+  route: { id: string; name: string; area: { name: string } | null } | null;
+  addresses: Array<{ city: string; stateCode: string; isDefault: boolean }>;
+}
+
+export function RetailersPage() {
+  const params = useListParams({ sort: 'shopName' });
+  const isExecutive = useAuth((state) => state.user?.role === 'SALES_EXECUTIVE');
+
+  const [searchInput, setSearchInput] = React.useState(params.search);
+  const debouncedSearch = useDebounced(searchInput);
+
+  const [formOpen, setFormOpen] = React.useState(false);
+  const [editing, setEditing] = React.useState<RetailerRow | null>(null);
+  const [deleting, setDeleting] = React.useState<RetailerRow | null>(null);
+
+  React.useEffect(() => {
+    if (debouncedSearch !== params.search) params.setSearch(debouncedSearch);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedSearch]);
+
+  const retailers = useQuery({
+    queryKey: ['retailers', params.queryParams],
+    queryFn: () => apiList<RetailerRow>('/retailers', params.queryParams),
+    placeholderData: (previous) => previous,
+  });
+
+  // Executives cannot list staff, so the request is skipped for them rather
+  // than firing a 403 on every page load.
+  const executives = useOptions('/sales-executives', { enabled: !isExecutive });
+
+  const beats = useOptions('/masters/routes', { enabled: formOpen && !isExecutive });
+
+  const crud = useCrud<RetailerRow>({
+    endpoint: '/retailers',
+    queryKey: ['retailers'],
+    label: 'Retailer',
+    onSuccess: () => {
+      setFormOpen(false);
+      setEditing(null);
+      setDeleting(null);
+    },
+  });
+
+  const isCreating = editing === null;
+
+  /**
+   * The address is only sent on create — the API exposes a separate
+   * /retailers/:id/addresses endpoint for managing multiple delivery points,
+   * and quietly overwriting the primary address on every edit would be wrong.
+   */
+  const retailerFields: FormFieldConfig[] = [
+    { name: 'shopName', label: 'Shop name', required: true, maxLength: 160, span: 2, section: 'Shop' },
+    { name: 'ownerName', label: 'Owner name', maxLength: 120, section: 'Shop' },
+    { name: 'phone', label: 'Mobile number', type: 'tel', required: true, maxLength: 10, section: 'Shop',
+      hint: '10 digits, starting 6–9.' },
+    { name: 'shopType', label: 'Shop type', type: 'select', options: SHOP_TYPES, section: 'Shop' },
+
+    { name: 'gstin', label: 'GSTIN', maxLength: 15, uppercase: true, section: 'Statutory',
+      hint: 'Validated including the check digit. Leave blank if unregistered.' },
+
+    { name: 'address.addressLine1', label: 'Address line 1', required: true, maxLength: 191, span: 2,
+      section: 'Address', visible: () => isCreating },
+    { name: 'address.landmark', label: 'Landmark', maxLength: 120, section: 'Address', visible: () => isCreating },
+    { name: 'address.city', label: 'City', required: true, maxLength: 80, section: 'Address', visible: () => isCreating },
+    { name: 'address.stateCode', label: 'State', type: 'select', required: true, options: STATE_OPTIONS,
+      section: 'Address', visible: () => isCreating },
+    { name: 'address.pincode', label: 'PIN code', required: true, maxLength: 6,
+      section: 'Address', visible: () => isCreating,
+      hint: '6-digit PIN code.' },
+
+    { name: 'salesExecutiveId', label: 'Salesperson', type: 'select', section: 'Assignment & terms',
+      emptyLabel: 'Unassigned', options: executives.asSelect(true),
+      // An executive's shops are always their own; the server enforces it too.
+      visible: () => !isExecutive },
+    { name: 'routeId', label: 'Beat / route', type: 'select', section: 'Assignment & terms',
+      emptyLabel: 'Not on a beat',
+      options: beats.asSelect(true),
+      visible: () => !isExecutive },
+    { name: 'creditLimit', label: 'Credit limit (₹)', type: 'number', min: 0, step: '0.01',
+      section: 'Assignment & terms', visible: () => !isExecutive },
+    { name: 'creditDays', label: 'Credit days', type: 'number', min: 0, max: 365, step: '1',
+      section: 'Assignment & terms', visible: () => !isExecutive },
+    { name: 'allowDirectOrdering', label: 'Enable retailer portal login', type: 'checkbox',
+      section: 'Assignment & terms', visible: () => !isExecutive,
+      hint: 'Requires an email address and a portal password.' },
+    { name: 'portalPassword', label: 'Portal password', type: 'password',
+      section: 'Assignment & terms',
+      visible: (values) => !isExecutive && Boolean(values.allowDirectOrdering) && isCreating,
+      hint: 'At least 10 characters. Hand it over in person.' },
+    { name: 'isActive', label: 'Active', type: 'checkbox', section: 'Assignment & terms' },
+  ];
+
+  const columns: Column<RetailerRow>[] = [
+    {
+      key: 'shop',
+      header: 'Shop',
+      sortKey: 'shopName',
+      render: (row) => (
+        <div className="min-w-0">
+          <p className="truncate font-medium">{row.shopName}</p>
+          <p className="truncate text-xs text-muted-foreground">{row.ownerName ?? '—'}</p>
+        </div>
+      ),
+    },
+    {
+      key: 'code',
+      header: 'Code',
+      sortKey: 'code',
+      render: (row) => <span className="font-mono text-xs">{row.code}</span>,
+    },
+    {
+      key: 'phone',
+      header: 'Contact',
+      render: (row) => <span className="font-mono text-xs">{row.phone}</span>,
+    },
+    {
+      key: 'gstin',
+      header: 'GSTIN',
+      render: (row) =>
+        row.gstin ? (
+          <span className="font-mono text-xs">{row.gstin}</span>
+        ) : (
+          <Badge tone="warning">Unregistered</Badge>
+        ),
+    },
+    {
+      key: 'location',
+      header: 'Location',
+      render: (row) => {
+        const address = row.addresses.find((a) => a.isDefault) ?? row.addresses[0];
+
+        return address ? (
+          <div className="min-w-0">
+            <p className="truncate text-sm">{address.city}</p>
+            <p className="truncate text-xs text-muted-foreground">
+              {GST_STATE_CODES[address.stateCode] ?? address.stateCode}
+            </p>
+          </div>
+        ) : (
+          <span className="text-muted-foreground">—</span>
+        );
+      },
+    },
+    {
+      key: 'executive',
+      header: 'Salesperson',
+      render: (row) =>
+        row.salesExecutive ? (
+          <div className="min-w-0">
+            <p className="truncate text-sm">{row.salesExecutive.user.name}</p>
+            <p className="truncate text-xs text-muted-foreground">{row.salesExecutive.employeeCode}</p>
+          </div>
+        ) : (
+          <Badge tone="danger">Unassigned</Badge>
+        ),
+    },
+    {
+      key: 'beat',
+      header: 'Beat',
+      render: (row) => <span className="text-sm">{row.route?.name ?? '—'}</span>,
+    },
+    {
+      key: 'credit',
+      header: 'Credit limit',
+      sortKey: 'creditLimit',
+      align: 'right',
+      render: (row) => (
+        <div>
+          <p className="text-sm">{formatCurrency(row.creditLimit)}</p>
+          <p className="text-xs text-muted-foreground">{row.creditDays}d terms</p>
+        </div>
+      ),
+    },
+    {
+      key: 'portal',
+      header: 'Portal',
+      render: (row) =>
+        row.allowDirectOrdering ? <Badge tone="info">Enabled</Badge> : <span className="text-xs text-muted-foreground">—</span>,
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (row) => (
+        <Badge tone={row.isActive ? 'success' : 'neutral'}>{row.isActive ? 'Active' : 'Inactive'}</Badge>
+      ),
+    },
+    {
+      key: 'actions',
+      header: '',
+      align: 'right',
+      render: (row) => (
+        <div className="flex justify-end gap-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={`Edit ${row.shopName}`}
+            onClick={() => {
+              crud.clearFieldErrors();
+              setEditing(row);
+              setFormOpen(true);
+            }}
+          >
+            <Pencil className="size-4" />
+          </Button>
+          {/* Deleting a retailer is admin-only; an executive can edit but not
+              remove a shop with order history. */}
+          {!isExecutive && (
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={`Delete ${row.shopName}`}
+              className="text-destructive hover:bg-destructive/10"
+              onClick={() => setDeleting(row)}
+            >
+              <Trash2 className="size-4" />
+            </Button>
+          )}
+        </div>
+      ),
+    },
+  ];
+
+  return (
+    <>
+      <PageHeader
+        title="Retailer master"
+        description={
+          isExecutive
+            ? `${formatNumber(retailers.data?.meta.total ?? 0)} shops assigned to you`
+            : `${formatNumber(retailers.data?.meta.total ?? 0)} shops across all beats`
+        }
+        actions={
+          <Button
+            onClick={() => {
+              crud.clearFieldErrors();
+              setEditing(null);
+              setFormOpen(true);
+            }}
+          >
+            <Plus /> New retailer
+          </Button>
+        }
+      />
+
+      <Card>
+        <div className="flex flex-wrap items-end gap-2.5 border-b border-border p-4">
+          <div className="relative min-w-[220px] flex-1">
+            <Search className="pointer-events-none absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
+            <Input
+              className="pl-8"
+              placeholder="Search shop, owner, phone, code or GSTIN…"
+              value={searchInput}
+              onChange={(event) => setSearchInput(event.target.value)}
+              aria-label="Search retailers"
+            />
+          </div>
+
+          {!isExecutive && (
+            <Select
+              className="w-auto min-w-[170px]"
+              value={params.filters.salesExecutiveId ?? ''}
+              onChange={(event) => params.update({ salesExecutiveId: event.target.value })}
+              aria-label="Filter by salesperson"
+            >
+              <option value="">All salespersons</option>
+              {(executives.data ?? []).map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </Select>
+          )}
+
+          <Select
+            className="w-auto min-w-[150px]"
+            value={params.filters.gstStatus ?? ''}
+            onChange={(event) => params.update({ gstStatus: event.target.value })}
+            aria-label="Filter by GST status"
+          >
+            <option value="">Any GST status</option>
+            <option value="registered">GST registered</option>
+            <option value="unregistered">Unregistered</option>
+          </Select>
+
+          <Select
+            className="w-auto min-w-[130px]"
+            value={params.filters.isActive ?? ''}
+            onChange={(event) => params.update({ isActive: event.target.value })}
+            aria-label="Filter by status"
+          >
+            <option value="">Any status</option>
+            <option value="true">Active</option>
+            <option value="false">Inactive</option>
+          </Select>
+        </div>
+
+        <DataTable
+          columns={columns}
+          rows={retailers.data?.data ?? []}
+          rowKey={(row) => row.id}
+          loading={retailers.isLoading}
+          error={retailers.isError ? parseApiError(retailers.error).message : null}
+          sort={params.sort}
+          order={params.order}
+          onSort={params.setSort}
+          empty={
+            <EmptyState
+              icon={<Store className="size-8" />}
+              title="No retailers found"
+              description="Try clearing your filters, or register the first shop."
+            />
+          }
+        />
+
+        {retailers.data && (
+          <div className="border-t border-border">
+            <Pagination
+              page={retailers.data.meta.page}
+              perPage={retailers.data.meta.perPage}
+              total={retailers.data.meta.total}
+              totalPages={retailers.data.meta.totalPages}
+              onPageChange={params.setPage}
+            />
+          </div>
+        )}
+      </Card>
+
+      <ResourceForm
+        open={formOpen}
+        onOpenChange={(open) => {
+          setFormOpen(open);
+          if (!open) setEditing(null);
+        }}
+        recordKey={editing?.id ?? null}
+        title={editing ? `Edit ${editing.shopName}` : 'New retailer'}
+        description={
+          isCreating
+            ? 'Register a shop in the distribution network.'
+            : 'Delivery addresses are managed separately from this form.'
+        }
+        size="xl"
+        fields={retailerFields}
+        initialValues={
+          editing
+            ? {
+                shopName: editing.shopName,
+                ownerName: editing.ownerName ?? '',
+                phone: editing.phone,
+                gstin: editing.gstin ?? '',
+                salesExecutiveId: editing.salesExecutive?.id ?? '',
+                routeId: editing.route?.id ?? '',
+                creditLimit: editing.creditLimit,
+                creditDays: editing.creditDays,
+                allowDirectOrdering: editing.allowDirectOrdering,
+                isActive: editing.isActive,
+              }
+            : {
+                isActive: true,
+                allowDirectOrdering: false,
+                creditLimit: 0,
+                creditDays: 0,
+                shopType: 'kirana',
+              }
+        }
+        fieldErrors={crud.fieldErrors}
+        isSaving={crud.isSaving}
+        submitLabel={editing ? 'Save changes' : 'Create retailer'}
+        onSubmit={(values) =>
+          editing ? crud.update.mutate({ id: editing.id, data: values }) : crud.create.mutate(values)
+        }
+      />
+
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={(open) => !open && setDeleting(null)}
+        title="Delete retailer?"
+        description={`"${deleting?.shopName}" will be removed. Orders in progress will block the delete; its code and GSTIN become free to reuse.`}
+        isPending={crud.remove.isPending}
+        onConfirm={() => deleting && crud.remove.mutate({ id: deleting.id })}
+      />
+    </>
+  );
+}

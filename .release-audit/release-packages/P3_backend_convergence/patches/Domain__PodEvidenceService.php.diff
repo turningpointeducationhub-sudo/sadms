@@ -1,0 +1,60 @@
+--- production/src/Domain/PodEvidenceService.php
++++ package/src/Domain/PodEvidenceService.php
+@@ -366,10 +366,18 @@
+         }
+ 
+         // Re-verify the full chain fresh — time may have passed since
+-        // stage(), and nothing here may be assumed still true.
+-        self::assertOwnedEligiblePlan(self::planIdForOrder($row['order_id']), $driver['id'], $tenantId);
++        // stage(), and nothing here may be assumed still true. Vehicle
++        // Planning Phase 7E3D — the plan is resolved once, deterministically,
++        // from this evidence's own linked delivery_event_id (never inferred
++        // from order_id alone — see planIdForDeliveryEvent()'s own doc
++        // comment for why that inference became ambiguous), and reused for
++        // both checks below rather than re-resolved a second time.
++        $deliveryEventId = (string) $row['delivery_event_id'];
++        $planId = self::planIdForDeliveryEvent($deliveryEventId, $tenantId);
++
++        self::assertOwnedEligiblePlan($planId, $driver['id'], $tenantId);
+         self::assertEventAssociation(
+-            (string) $row['delivery_event_id'], self::planIdForOrder($row['order_id']),
++            $deliveryEventId, $planId,
+             $row['order_id'], $driver['id'], $tenantId, $row['evidence_type']
+         );
+ 
+@@ -1132,15 +1140,31 @@
+         return $row;
+     }
+ 
+-    private static function planIdForOrder(string $orderId): string
++    /**
++     * Vehicle Planning Phase 7E3D — replaces the old order_id-only
++     * planIdForOrder() (removed_at IS NULL, no ORDER BY, no tenant filter),
++     * which became genuinely ambiguous once a released historical
++     * membership (Plan A) and a new active membership (Plan B) can coexist
++     * for the same order: MySQL's own unordered LIMIT 1 could non-
++     * deterministically pick either plan, occasionally 404-ing a
++     * legitimate finalize() call. delivery_events.vehicle_plan_id is the
++     * exact, authoritative, never-touched-again record of which plan THIS
++     * SPECIFIC delivery attempt happened under — the same "the literal
++     * record of what happened, not a guess" association
++     * adminEvidenceForOrderOnly() already reads directly for its own,
++     * unrelated purpose. Every pod_evidence row is staged against an exact
++     * $deliveryEventId (stage()'s own required parameter), so this is never
++     * an inference — it is the fixed fact recorded at staging time.
++     */
++    private static function planIdForDeliveryEvent(string $deliveryEventId, string $tenantId): string
+     {
+         $planId = Database::scalar(
+-            'SELECT vehicle_plan_id FROM vehicle_plan_orders WHERE order_id = :o AND removed_at IS NULL LIMIT 1',
+-            ['o' => $orderId]
++            'SELECT vehicle_plan_id FROM delivery_events WHERE id = :id AND tenant_id = :t',
++            ['id' => $deliveryEventId, 't' => $tenantId]
+         );
+ 
+         if ($planId === null) {
+-            throw HttpException::notFound('Order');
++            throw HttpException::notFound('Delivery event');
+         }
+ 
+         return (string) $planId;

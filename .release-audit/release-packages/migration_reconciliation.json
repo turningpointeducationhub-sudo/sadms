@@ -1,0 +1,172 @@
+[
+ {
+  "file": "2026_09_04_order_rate_change_requests.sql",
+  "status": "APPLIED",
+  "objectsPresent": 1,
+  "objectsChecked": 1,
+  "missing": []
+ },
+ {
+  "file": "2026_09_05_payment_tracking.sql",
+  "status": "APPLIED",
+  "objectsPresent": 7,
+  "objectsChecked": 7,
+  "missing": []
+ },
+ {
+  "file": "2026_09_06_vehicle_plan_number_sequence.sql",
+  "status": "APPLIED",
+  "objectsPresent": 1,
+  "objectsChecked": 1,
+  "missing": []
+ },
+ {
+  "file": "2026_09_06_vehicle_planning.sql",
+  "status": "APPLIED",
+  "objectsPresent": 3,
+  "objectsChecked": 3,
+  "missing": []
+ },
+ {
+  "file": "2026_09_07_drivers.sql",
+  "status": "APPLIED",
+  "objectsPresent": 1,
+  "objectsChecked": 1,
+  "missing": []
+ },
+ {
+  "file": "2026_09_07_users_role_driver.sql",
+  "status": "APPLIED",
+  "objectsPresent": 1,
+  "objectsChecked": 1,
+  "missing": []
+ },
+ {
+  "file": "2026_09_07_vehicle_plan_driver_id.sql",
+  "status": "APPLIED",
+  "objectsPresent": 3,
+  "objectsChecked": 3,
+  "missing": []
+ },
+ {
+  "file": "2026_09_08_delivery_events.sql",
+  "status": "APPLIED",
+  "objectsPresent": 1,
+  "objectsChecked": 1,
+  "missing": []
+ },
+ {
+  "file": "2026_09_08_godowns.sql",
+  "status": "APPLIED",
+  "objectsPresent": 1,
+  "objectsChecked": 1,
+  "missing": []
+ },
+ {
+  "file": "2026_09_08_vehicle_plan_completion.sql",
+  "status": "APPLIED",
+  "objectsPresent": 4,
+  "objectsChecked": 4,
+  "missing": []
+ },
+ {
+  "file": "2026_09_08_vehicle_plan_godown_id.sql",
+  "status": "APPLIED",
+  "objectsPresent": 7,
+  "objectsChecked": 7,
+  "missing": []
+ },
+ {
+  "file": "2026_09_08_vehicle_plan_orders_stop_id.sql",
+  "status": "APPLIED",
+  "objectsPresent": 3,
+  "objectsChecked": 3,
+  "missing": []
+ },
+ {
+  "file": "2026_09_08_vehicle_plan_stops.sql",
+  "status": "APPLIED",
+  "objectsPresent": 1,
+  "objectsChecked": 1,
+  "missing": []
+ },
+ {
+  "file": "2026_09_09_pod_evidence.sql",
+  "status": "APPLIED",
+  "objectsPresent": 1,
+  "objectsChecked": 1,
+  "missing": []
+ },
+ {
+  "file": "2026_09_10_delivery_events_pod_exceptions.sql",
+  "status": "APPLIED",
+  "objectsPresent": 6,
+  "objectsChecked": 6,
+  "missing": []
+ },
+ {
+  "file": "2026_09_10_partial_delivery_foundation.sql",
+  "status": "APPLIED",
+  "objectsPresent": 3,
+  "objectsChecked": 3,
+  "missing": []
+ },
+ {
+  "file": "2026_09_12_partial_delivery_closures.sql",
+  "status": "APPLIED",
+  "objectsPresent": 1,
+  "objectsChecked": 1,
+  "missing": []
+ },
+ {
+  "file": "2026_09_14_vehicle_plan_order_items.sql",
+  "status": "NOT_APPLIED",
+  "objectsPresent": 0,
+  "objectsChecked": 1,
+  "missing": [
+   "table vehicle_plan_order_items"
+  ]
+ },
+ {
+  "file": "2026_09_14_vehicle_plan_replan_release_state.sql",
+  "status": "PARTIAL",
+  "objectsPresent": 1,
+  "objectsChecked": 9,
+  "missing": [
+   "column vehicle_plan_orders.released_for_replan_at",
+   "column vehicle_plan_orders.released_by_user_id",
+   "column vehicle_plan_orders.release_reason",
+   "column vehicle_plan_orders.release_idempotency_key",
+   "column vehicle_plan_orders.release_request_fingerprint",
+   "index vehicle_plan_orders.uq_vpo_release_idempotency(tenant_id,release_idempotency_key) [prod has: absent]",
+   "constraint vehicle_plan_orders.fk_vpo_released_by",
+   "constraint vehicle_plan_orders.chk_vpo_release_fields_consistent"
+  ]
+ },
+ {
+  "file": "2026_09_17_partial_delivery_closures_composite_idempotency.sql",
+  "status": "NOT_APPLIED",
+  "objectsPresent": 0,
+  "objectsChecked": 1,
+  "missing": [
+   "index partial_delivery_closures.uq_pdc_idempotency(tenant_id,idempotency_key,order_item_id) [prod has: (tenant_id,idempotency_key)]"
+  ]
+ },
+ {
+  "file": "2026_09_18_credit_notes_idempotency.sql",
+  "status": "APPLIED",
+  "objectsPresent": 3,
+  "objectsChecked": 3,
+  "missing": []
+ },
+ {
+  "file": "2026_09_18_delivery_rejection_returns.sql",
+  "status": "NOT_APPLIED",
+  "objectsPresent": 0,
+  "objectsChecked": 2,
+  "missing": [
+   "table delivery_rejection_returns",
+   "table delivery_return_reconsumptions"
+  ]
+ }
+]

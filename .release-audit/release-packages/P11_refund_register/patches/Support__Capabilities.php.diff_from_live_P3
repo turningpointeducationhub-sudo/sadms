@@ -1,0 +1,32 @@
+--- src/Support/Capabilities.php	2026-09-26 12:17:08
++++ src/Support/Capabilities.php	2026-09-25 03:41:41
+@@ -22,8 +22,12 @@
+     public const CLOSE_REMAINING = 'closeRemaining';
+     public const RECEIVE_RETURN = 'receiveReturn';
+     public const RELEASE_FOR_REPLAN = 'releaseForReplan';
++    // 2026-09-25 refund register — deployed and enabled ahead of P4, per
++    // the owner's dependency requirement (refund recording must exist
++    // before P4 can create the excess-payment cases it answers).
++    public const RECORD_REFUND = 'recordRefund';
+ 
+-    private const KNOWN = [self::CLOSE_REMAINING, self::RECEIVE_RETURN, self::RELEASE_FOR_REPLAN];
++    private const KNOWN = [self::CLOSE_REMAINING, self::RECEIVE_RETURN, self::RELEASE_FOR_REPLAN, self::RECORD_REFUND];
+ 
+     /** @var array<string,bool> */
+     private static array $enabled = [];
+@@ -41,13 +45,14 @@
+         return self::$enabled[$name] ?? false;
+     }
+ 
+-    /** @return array{closeRemaining:bool,receiveReturn:bool,releaseForReplan:bool} */
++    /** @return array{closeRemaining:bool,receiveReturn:bool,releaseForReplan:bool,recordRefund:bool} */
+     public static function all(): array
+     {
+         return [
+             self::CLOSE_REMAINING => self::has(self::CLOSE_REMAINING),
+             self::RECEIVE_RETURN => self::has(self::RECEIVE_RETURN),
+             self::RELEASE_FOR_REPLAN => self::has(self::RELEASE_FOR_REPLAN),
++            self::RECORD_REFUND => self::has(self::RECORD_REFUND),
+         ];
+     }
+ 

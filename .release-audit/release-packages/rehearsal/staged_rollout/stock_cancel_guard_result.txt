@@ -1,0 +1,11 @@
+=== GUARD tree, noreturn
+start (order qty 30.000)                                       stock=   859.000 outstanding=      0.00 
+dispatched (stock leaves)                                      stock=   829.000 outstanding=      0.00 
+driver delivers 18.000, rejects 12.000                         stock=   829.000 outstanding=    954.00 
+admin CANCEL refused: Part of this order has already been delivered. Close the remaining quantity or record the returned goods instead of cancelling it. | status=OUT_FOR_DELIVERY
+=== GUARD tree, withreturn
+start (order qty 30.000)                                       stock=   859.000 outstanding=      0.00 
+dispatched (stock leaves)                                      stock=   829.000 outstanding=      0.00 
+driver delivers 18.000, rejects 12.000                         stock=   829.000 outstanding=    954.00 
+return RESTOCK 12.000                                          stock=   841.000 outstanding=    954.00 
+admin CANCEL refused: Part of this order has already been delivered. Close the remaining quantity or record the returned goods instead of cancelling it. | status=OUT_FOR_DELIVERY

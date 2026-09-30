@@ -1,0 +1,82 @@
+--- production/src/Http/Controllers/RetailerController.php
++++ package/src/Http/Controllers/RetailerController.php
+@@ -13,6 +13,7 @@
+ use App\Core\Response;
+ use App\Core\Validator;
+ use App\Domain\BeatSchedule;
++use App\Domain\RetailerExposure;
+ use App\Support\Gst;
+ use App\Support\Uuid;
+ 
+@@ -188,12 +189,21 @@
+          */
+         $rows = $this->attachAddresses($rows);
+ 
+-        Response::paginated(array_map([$this, 'present'], $rows), $total, $query->page, $query->perPage);
++        // One extra set of queries for the whole page (never per row — the same reasoning
++        // attachAddresses() above already gives): RetailerExposure::forRetailers() is a fixed 3-query
++        // batch regardless of row count (its own docblock has the full, per-order calculation).
++        $exposure = RetailerExposure::forRetailers(Auth::tenantId(), array_column($rows, 'id'));
++
++        Response::paginated(
++            array_map(fn (array $row): array => $this->present($row, $exposure), $rows),
++            $total, $query->page, $query->perPage
++        );
+     }
+ 
+     public function options(Request $request): never
+     {
+         [$scopeSql, $scopeParams] = $this->scope();
++        $tenantId = Auth::tenantId();
+ 
+         $rows = Database::select(
+             'SELECT r.id, r.shop_name AS label, r.code AS sublabel,
+@@ -201,8 +211,17 @@
+                FROM retailers r
+               WHERE r.tenant_id = :tenant AND r.deleted_at IS NULL AND r.is_active = 1 ' . $scopeSql . '
+               ORDER BY r.shop_name ASC LIMIT 500',
+-            ['tenant' => Auth::tenantId()] + $scopeParams
++            ['tenant' => $tenantId] + $scopeParams
+         );
++
++        // creditExposure — see RetailerExposure's own docblock; NewOrderPage's retailer picker reads this,
++        // not outstandingAmount, for its "credit remaining" pre-submit check (removed from the frontend —
++        // this is now the one place that figure is computed).
++        $exposure = RetailerExposure::forRetailers($tenantId, array_column($rows, 'id'));
++        foreach ($rows as &$row) {
++            $row['creditExposure'] = (float) ($exposure[$row['id']] ?? '0.00');
++        }
++        unset($row);
+ 
+         Response::json($rows);
+     }
+@@ -563,7 +582,13 @@
+         return $out;
+     }
+ 
+-    private function present(array $row): array
++    /**
++     * @param array<string,string>|null $exposure retailerId => exposure, already batched by the caller
++     *        (RetailerExposure::forRetailers()) — pass this for a multi-row list so this method never issues
++     *        its own per-row queries. Omitted (null) for the single-row callers (show/store/update/
++     *        addAddress), where RetailerExposure's own fixed 3-query cost is the whole cost.
++     */
++    private function present(array $row, ?array $exposure = null): array
+     {
+         $addresses = $row['addresses'] ?? null;
+         unset($row['addresses']);
+@@ -587,6 +612,14 @@
+ 
+         $out['creditDays'] = isset($row['credit_days']) ? (int) $row['credit_days'] : 0;
+ 
++        // creditExposure (2026-09-22) — RetailerExposure's own docblock has the full calculation and why
++        // (computed per order, floored per order, then summed — never a single retailer-level subtraction).
++        // outstandingAmount (already presented above, unchanged) stays what it always was: a lifetime,
++        // never-decreasing total of delivered value. This is the derived, point-in-time figure the credit
++        // gate, the retailer's own dashboard, and NewOrderPage's pre-submit check all now read instead.
++        $exposure ??= RetailerExposure::forRetailers(Auth::tenantId(), [(string) $row['id']]);
++        $out['creditExposure'] = (float) ($exposure[$row['id']] ?? '0.00');
++
+         return $out;
+     }
+ }

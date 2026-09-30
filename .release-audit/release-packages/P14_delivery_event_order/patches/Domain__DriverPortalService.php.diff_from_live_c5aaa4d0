@@ -1,0 +1,67 @@
+--- src/Domain/DriverPortalService.php	2026-09-24 15:28:43
++++ src/Domain/DriverPortalService.php	2026-09-27 18:09:37
+@@ -499,7 +499,7 @@
+             'SELECT order_id, vehicle_plan_stop_id, event_type, failure_reason, notes, created_at
+                FROM delivery_events
+               WHERE vehicle_plan_id = :p
+-              ORDER BY created_at ASC',
++              ORDER BY created_at ASC, order_event_seq ASC, id ASC',
+             ['p' => $planId]
+         );
+ 
+@@ -997,6 +997,7 @@
+                 'vehicle_plan_id' => $planId,
+                 'vehicle_plan_stop_id' => $order['_vehicle_plan_stop_id'],
+                 'order_id' => $orderId,
++                'order_event_seq' => self::nextOrderEventSeq($tenantId, $orderId),
+                 'event_type' => 'DELIVERED',
+                 'stop_arrival_flag' => null,
+                 'recorded_by_driver_id' => $driver['id'],
+@@ -1195,6 +1196,7 @@
+             'vehicle_plan_id' => $planId,
+             'vehicle_plan_stop_id' => $order['_vehicle_plan_stop_id'],
+             'order_id' => $orderId,
++            'order_event_seq' => self::nextOrderEventSeq($tenantId, $orderId),
+             'event_type' => $eventType,
+             'stop_arrival_flag' => null,
+             'recorded_by_driver_id' => $driver['id'],
+@@ -1680,6 +1682,7 @@
+                 'vehicle_plan_id' => $planId,
+                 'vehicle_plan_stop_id' => $order['_vehicle_plan_stop_id'],
+                 'order_id' => $orderId,
++                'order_event_seq' => self::nextOrderEventSeq($tenantId, $orderId),
+                 'event_type' => $eventType,
+                 'stop_arrival_flag' => null,
+                 'recorded_by_driver_id' => $driver['id'],
+@@ -1702,6 +1705,22 @@
+     // ---- Phase 6B shared write-path helpers --------------------------------
+ 
+     /**
++     * 2026-09-27 — the order's next event sequence number (1, 2, 3 …), the authoritative "what happened last" for an
++     * order. created_at is only millisecond-precise, so two attempts recorded in the same millisecond used to be
++     * ordered by a random UUID — stable, but not necessarily the attempt that actually happened last. Every caller runs
++     * inside the transaction that already holds this order's row lock (and the plan lock before it), so attempts on
++     * one order are serialized and MAX()+1 reflects their real order; uq_delivery_events_order_seq backstops it.
++     * Historical rows keep NULL (their created_at values are all distinct and already order them).
++     */
++    private static function nextOrderEventSeq(string $tenantId, string $orderId): int
++    {
++        return (int) Database::scalar(
++            'SELECT COALESCE(MAX(order_event_seq), 0) + 1 FROM delivery_events WHERE tenant_id = :t AND order_id = :o',
++            ['t' => $tenantId, 'o' => $orderId]
++        );
++    }
++
++    /**
+      * Locks and validates the plan in ONE step: wrong tenant, wrong
+      * driver, nonexistent, and soft-deleted are all the same
+      * indistinguishable 404 (mirrors planDetail()'s own read-side rule —
+@@ -1861,7 +1880,7 @@
+         $order = Database::selectOne('SELECT status, delivered_at FROM orders WHERE id = :id', ['id' => $orderId]);
+         $latest = Database::selectOne(
+             'SELECT event_type, failure_reason, notes, created_at FROM delivery_events
+-              WHERE order_id = :o ORDER BY created_at DESC LIMIT 1',
++              WHERE order_id = :o ORDER BY created_at DESC, order_event_seq DESC, id DESC LIMIT 1',
+             ['o' => $orderId]
+         );
+ 

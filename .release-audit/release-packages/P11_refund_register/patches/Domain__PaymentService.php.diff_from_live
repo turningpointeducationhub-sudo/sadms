@@ -1,0 +1,106 @@
+--- src/Domain/PaymentService.php	2026-09-26 12:17:01
++++ src/Domain/PaymentService.php	2026-09-26 19:18:53
+@@ -119,16 +119,25 @@
+                 throw HttpException::businessRule('paidOn', 'Payment date cannot be in the future.');
+             }
+ 
+-            $received = self::validReceived($tenantId, $orderId);
+-            $totalAmount = (string) $order['total_amount'];
+-            $projected = Money::add($received, $amount);
++            /*
++             * 2026-09-26 (owner-authorized): the limit is the amount actually
++             * collectible — OrderFinancialPosition::collectibleExact(), the same
++             * rule the payment card and Orders list display. Computed here,
++             * AFTER the order lock above, from live payments/refunds/credit
++             * notes, so two concurrent payments (or a payment racing a refund
++             * or credit note, all of which take this same lock) can never
++             * jointly exceed it. Before invoicing this is exactly the old rule
++             * (received + amount <= order total) — advances are unaffected and
++             * never limited by delivered value. Once invoiced, the basis is the
++             * issued invoice total minus issued credit notes, net of refunds.
++             */
++            $position = OrderFinancialPosition::collectibleExact($tenantId, $order);
+ 
+-            if (Money::compare($projected, $totalAmount) > 0) {
+-                $balance = Money::money(Money::sub($totalAmount, $received));
+-
+-                throw HttpException::conflict(
+-                    'This payment of ' . Money::money($amount) . ' would exceed the remaining balance of '
+-                    . $balance . '.');
++            if (Money::compare($amount, $position['outstanding']) > 0) {
++                throw HttpException::conflict(Money::compare($position['outstanding'], '0') === 0
++                    ? 'Nothing is outstanding on this order — this payment of ' . Money::money($amount) . ' cannot be accepted.'
++                    : 'This payment of ' . Money::money($amount) . ' would exceed the remaining balance of '
++                        . $position['outstanding'] . '.');
+             }
+ 
+             $id = Uuid::v4();
+@@ -156,7 +165,7 @@
+                 'created_at' => Clock::utc(),
+             ]);
+ 
+-            self::syncOrderCache($tenantId, $orderId, $totalAmount);
++            self::syncOrderCache($tenantId, $orderId, $position['basis']);
+ 
+             Audit::record('created', 'payment', $id, sprintf(
+                 'Recorded %s payment of %s for order %s',
+@@ -216,7 +225,7 @@
+                 ['id' => $paymentId, 't' => $tenantId]
+             );
+ 
+-            self::syncOrderCache($tenantId, (string) $order['id'], (string) $order['total_amount']);
++            self::syncOrderCache($tenantId, (string) $order['id'], OrderFinancialPosition::collectibleExact($tenantId, $order)['basis']);
+ 
+             Audit::record('reversed', 'payment', $paymentId, sprintf(
+                 'Reversed %s payment of %s for order %s: %s',
+@@ -235,11 +244,23 @@
+         $totalAmount = (string) $order['total_amount'];
+         $received = self::validReceived($tenantId, $orderId);
+ 
++        // 2026-09-26 — `balance` and `outstanding` are both the collectible
++        // amount create() enforces (OrderFinancialPosition::collectibleExact),
++        // so the Add-payment button, its dialog limit and the server can never
++        // disagree — including for an older frontend that only reads `balance`.
++        // `billingTotal` is the basis that figure starts from: the issued
++        // invoice once invoiced, the order total before.
++        $position = OrderFinancialPosition::collectibleExact($tenantId, $order);
++
+         return [
+             'orderTotal' => Money::toFloat($totalAmount),
++            'billingTotal' => Money::toFloat($position['basis']),
++            'invoiced' => $position['invoiced'],
+             'received' => Money::toFloat($received),
+-            'balance' => Money::toFloat(Money::money(Money::sub($totalAmount, $received))),
+-            'paymentStatus' => self::statusFor($received, $totalAmount),
++            'balance' => Money::toFloat($position['outstanding']),
++            'paymentStatus' => self::statusFor($received, $position['basis']),
++            'outstanding' => Money::toFloat($position['outstanding']),
++            'refundDue' => Money::toFloat($position['refundDue']),
+         ];
+     }
+ 
+@@ -260,8 +281,13 @@
+ 
+     // -----------------------------------------------------------------
+ 
+-    /** Recompute orders.paid_amount/payment_status from payments and write them — the cache, never the truth. */
+-    private static function syncOrderCache(string $tenantId, string $orderId, string $totalAmount): void
++    /**
++     * Recompute orders.paid_amount/payment_status from payments and write them — the cache, never the truth.
++     * `$basis` is the billing basis (issued invoice total once invoiced, order total before — see
++     * OrderFinancialPosition::collectibleExact()). payment_status stays cash-vs-bill only and is NOT
++     * credit-note-aware (PAYMENT_STATUS_COUNT_POLICY, unchanged).
++     */
++    private static function syncOrderCache(string $tenantId, string $orderId, string $basis): void
+     {
+         $received = self::validReceived($tenantId, $orderId);
+ 
+@@ -269,7 +295,7 @@
+             'orders',
+             [
+                 'paid_amount' => $received,
+-                'payment_status' => self::statusFor($received, $totalAmount),
++                'payment_status' => self::statusFor($received, $basis),
+             ],
+             'id = :id AND tenant_id = :t',
+             ['id' => $orderId, 't' => $tenantId]

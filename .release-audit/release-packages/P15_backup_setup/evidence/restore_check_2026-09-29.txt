@@ -1,0 +1,34 @@
+P15 FIRST OFF-SERVER RECOVERY CHECK — owner's Mac, 2026-09-29 (restore_check.sh; passwords typed from the password manager; env-only rclone config)
+
+=== restore report (verbatim, ~/sadms-restore-reports/restore_20260929T044027Z.txt, sha256 fe075d9552f05acb…)
+SADMS off-server restore test 20260929T044027Z
+remote: sadmscrypt:   image: mariadb:11.8   host: Hiteshs-MacBook-Air.local
+set: daily/2026-09-27
+checksums: OK for 1 manifest(s); delivery-proof archive file counts match
+database: restored sadms_db_20260927_213001.sql.gz — 60 tables (= tables defined in the dump)
+  orders: 1052 rows
+  order_items: 2412 rows
+  invoices: 875 rows
+  payments: 4 rows
+  delivery_events: 10 rows
+  schema_migrations: 27 rows
+  retailers: 1040 rows
+uploads: 1030 files restored; verified state of 2026-09-28 records 1030
+uploads: every path and size matches the last verified mirror
+uploads: content SHA-256 verified for 1030 of 1030 files (the rest changed during that sync and are verified next run)
+RESULT: PASS
+recorded control/restore_ok.txt on the remote (dates and counts only — no customer data)
+
+If this is the FIRST passing test (with uploads checked), pruning may be enabled on the server with:
+  echo 'restore_20260929T044027Z PASS set=2026-09-27' > ~/sadms-backup/etc/PRUNE_ENABLED && chmod 600 ~/sadms-backup/etc/PRUNE_ENABLED
+report: /Users/hiteshkulkarni/sadms-restore-reports/restore_20260929T044027Z.txt
+
+=== independent verification by Claude, 2026-09-29
+- control/restore_ok.txt on the Drive: date=2026-09-29 set=2026-09-27 tables=60 uploads_checked=yes report=restore_20260929T044027Z result=PASS
+- Row counts counted directly in the server's original dump sadms_db_20260927_213001.sql.gz: orders 1052, order_items 2412, invoices 875, payments 4, delivery_events 10, schema_migrations 27, retailers 1040 — identical to the restored database.
+- Table count: the dump defines 60 CREATE TABLE statements; 60 restored.
+- Photos: 1030/1030 content SHA-256 verified after download+decrypt (report); server-side re-check 1030/1030 source hashes + cryptcheck 0 differences (2026-09-28 20:35Z).
+- Older-photo recovery: server selftest st20260929T034203Z PASS on the real Drive (A v1 replaced + B deleted, both recovered byte-for-byte); owner reports the Mac-side version_recovery_test (same id) PASS on screen for both checks — that step prints to the screen only, not into the report file.
+- No work folders or restore containers left on the Mac.
+
+Deletion remains disabled: PRUNE_ENABLED NOT created (owner approval pending).

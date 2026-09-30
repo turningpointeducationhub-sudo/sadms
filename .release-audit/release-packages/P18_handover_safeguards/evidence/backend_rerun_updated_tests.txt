@@ -1,0 +1,4 @@
+ok    test_delivery6e3b.php                                14 passed, 0 failed
+ok    test_document_credit_note.php                        33 passed, 0 failed
+----
+files: 2  passed: 2  failed: 0  assertions passed: 47

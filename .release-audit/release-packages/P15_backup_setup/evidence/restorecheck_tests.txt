@@ -1,0 +1,15 @@
+run_restorecheck_tests.sh — 2026-09-29 (incl. older-photo step)
+rclone: rclone v1.75.1
+PASS: R1 recorded passwords open the backup; restore + older-photo steps run and pass
+PASS: R1 passwords never on screen (incl. an accidental paste at the Enter pause)
+PASS: R1 client secret and token never on screen
+PASS: R1 restore used an isolated, empty config (not ~/.config/rclone); passwords only in env
+PASS: R1 nothing left on disk afterwards (work folder removed)
+PASS: R1 reminds the owner that cleanup stays off
+PASS: R1b missing/failed older-photo check -> overall NOT passed
+PASS: R2 wrong password stops before any restore
+PASS: R2 wrong/right passwords never on screen
+PASS: R3 identical passwords refused after 3 tries
+PASS: R4 short pastes refused; not echoed
+PASS: R2-R4 nothing left on disk
+12 passed, 0 failed

@@ -1,0 +1,123 @@
+--- P1_company_settings/files/src/Domain/DocumentBuilder.php	2026-09-22 14:39:50
++++ P9_document_history/files/src/Domain/DocumentBuilder.php	2026-09-23 11:14:22
+@@ -47,10 +47,15 @@
+  * etc. exactly as before. Only the underlying rendering engine changed.
+  *
+  * The public API:
+- *   - DocumentBuilder::taxInvoice($order, $items, $invoice, $tenant, $retailer, $address): string
++ *   - DocumentBuilder::taxInvoice($order, $items, $invoice, $tenant, $retailer, $address, $legacyNote = null): string
+  *   - DocumentBuilder::purchaseOrder($order, $items, $tenant, $retailer, $address): string
+  *   - DocumentBuilder::deliveryChallan($order, $items, $tenant, $retailer, $address): string
++ *   - DocumentBuilder::creditNote($creditNote, $items, $tenant, $retailer, $address, $legacyNote = null): string
+  *
++ * $legacyNote (document history, 2026-09-22) — set only by DocumentController, only when the seller snapshot
++ * behind this reprint is a LEGACY_BASELINE_CAPTURED row; printed as its own line in the footer. See
++ * DocumentController::legacyNote() and DocumentSellerSnapshot::captureLegacyBaseline()'s own docblocks.
++ *
+  * Every field required by Rule 46 of the CGST Rules is still present. The
+  * styling moved to HTML/CSS; the content did not.
+  */
+@@ -79,6 +84,9 @@
+     private string $documentSubtitle = '';
+     private array $tenant = [];
+     private bool $showPricing = true;
++    // Document history (2026-09-22) — set only for a reprint whose seller snapshot is a LEGACY_BASELINE_CAPTURED
++    // row (DocumentController::legacyNote()); null for every other document (nothing to disclose).
++    private ?string $legacyNote = null;
+ 
+     /**
+      * UTF-8-safe HTML escape — replaces the old clean() which used
+@@ -168,12 +176,13 @@
+         $this->mpdf->SetDisplayMode('default');
+     }
+ 
+-    public function configure(string $title, array $tenant, bool $showPricing = true, string $subtitle = ''): void
++    public function configure(string $title, array $tenant, bool $showPricing = true, string $subtitle = '', ?string $legacyNote = null): void
+     {
+         $this->documentTitle = $title;
+         $this->documentSubtitle = $subtitle;
+         $this->tenant = $tenant;
+         $this->showPricing = $showPricing;
++        $this->legacyNote = $legacyNote;
+     }
+ 
+     // -----------------------------------------------------------------
+@@ -214,10 +223,18 @@
+             : '';
+ 
+         // Phase 8 — company logo (uploaded through the approved uploader) and, when it
+-        // differs from the printed company name, the legal name. Both come from the
+-        // tenant record AT RENDER TIME (there is no per-document snapshot), so a
+-        // reprint of an older document shows the details saved today.
+-        $logoUri = \App\Support\CompanyLogo::dataUri($this->tenant['logo_url'] ?? null);
++        // differs from the printed company name, the legal name.
++        //
++        // Document history (2026-09-22): for an invoice/credit note, $this->tenant is normally a FROZEN
++        // seller snapshot (DocumentSellerSnapshot::find()), not the live tenants row — `logo_data_uri` is
++        // then already the exact, pre-rendered content captured at issuance, used verbatim, never re-derived
++        // from a path (see DocumentSellerSnapshot's own docblock for why a path alone is not "immutable").
++        // The purchase order and delivery challan (and any invoice/credit note issued before this table
++        // existed, with no snapshot row) pass the LIVE tenant row instead — no `logo_data_uri` key at all —
++        // so this falls back to the original, unchanged behaviour: derive it from `logo_url` at render time.
++        $logoUri = array_key_exists('logo_data_uri', $this->tenant)
++            ? $this->tenant['logo_data_uri']
++            : \App\Support\CompanyLogo::dataUri($this->tenant['logo_url'] ?? null);
+         $logoCell = $logoUri !== null
+             ? '<td style="width:26mm;vertical-align:top;padding-right:3mm;"><img src="' . $logoUri . '" style="height:14mm;"></td>'
+             : '';
+@@ -263,8 +280,15 @@
+ 
+     private function footerHtml(): string
+     {
++        // Document history (2026-09-22) — a reconstructed-legacy reprint says so, in its own line, ABOVE the
++        // ordinary computer-generated-document line, never silently folded into it.
++        $legacyHtml = $this->legacyNote !== null
++            ? '<div style="margin-bottom:2px;">' . self::esc($this->legacyNote) . '</div>'
++            : '';
++
+         return sprintf(
+             '<div style="margin-top:10px;border-top:0.2mm solid rgb(%s);padding-top:3px;font-family:helvetica;font-size:8.5px;color:rgb(%s);">
++                %s
+                 <table width="100%%" style="border-collapse:collapse;">
+                     <tr>
+                         <td width="50%%">Computer-generated document.</td>
+@@ -273,7 +297,8 @@
+                 </table>
+             </div>',
+             implode(',', self::HAIRLINE),
+-            implode(',', self::MUTED)
++            implode(',', self::MUTED),
++            $legacyHtml
+         );
+     }
+ 
+@@ -466,12 +491,12 @@
+     // =================================================================
+     // Tax invoice — Rule 46 of the CGST Rules
+     // =================================================================
+-    public static function taxInvoice(array $order, array $items, array $invoice, array $tenant, array $retailer, ?array $address): string
++    public static function taxInvoice(array $order, array $items, array $invoice, array $tenant, array $retailer, ?array $address, ?string $legacyNote = null): string
+     {
+         self::bootMpdf();
+ 
+         $pdf = new self();
+-        $pdf->configure('Tax Invoice', $tenant, true, (string) $invoice['invoice_number']);
++        $pdf->configure('Tax Invoice', $tenant, true, (string) $invoice['invoice_number'], $legacyNote);
+ 
+         $interState = (int) $invoice['is_inter_state'] === 1;
+ 
+@@ -803,12 +828,12 @@
+      * cumulative Model-C monetary allocation and the always-zero round-off
+      * invariants, which this method must never re-derive or second-guess.
+      */
+-    public static function creditNote(array $creditNote, array $items, array $tenant, array $retailer, ?array $address): string
++    public static function creditNote(array $creditNote, array $items, array $tenant, array $retailer, ?array $address, ?string $legacyNote = null): string
+     {
+         self::bootMpdf();
+ 
+         $pdf = new self();
+-        $pdf->configure('Credit Note', $tenant, true, (string) $creditNote['credit_note_number']);
++        $pdf->configure('Credit Note', $tenant, true, (string) $creditNote['credit_note_number'], $legacyNote);
+ 
+         $interState = (int) $creditNote['is_inter_state'] === 1;
+ 

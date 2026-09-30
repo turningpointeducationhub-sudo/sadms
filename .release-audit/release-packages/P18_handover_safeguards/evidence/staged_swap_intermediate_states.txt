@@ -1,0 +1,9 @@
+STATE 0 baseline | 57 passed, 51 failed | http500=0 setup_fail=0 fatal=0 | c5aaa4d0 028b64d3 7415f493 3a12001a 02dc5ad9 c086ae55 
+STATE 1 +OrderStatus.php | 57 passed, 51 failed | http500=0 setup_fail=0 fatal=0 | c5aaa4d0 028b64d3 7415f493 b2e9d5a5 02dc5ad9 c086ae55 
+STATE 2 +OrderService.php | 66 passed, 42 failed | http500=0 setup_fail=0 fatal=0 | c5aaa4d0 028b64d3 1c03dc7d b2e9d5a5 02dc5ad9 c086ae55 
+STATE 3 +Auth.php | 66 passed, 42 failed | http500=0 setup_fail=0 fatal=0 | c5aaa4d0 028b64d3 1c03dc7d b2e9d5a5 3b4a98b8 c086ae55 
+STATE 4 +OrderFilter.php | 66 passed, 42 failed | http500=0 setup_fail=0 fatal=0 | c5aaa4d0 028b64d3 1c03dc7d b2e9d5a5 3b4a98b8 5c832e18 
+STATE 5 +OrderController.php | 71 passed, 37 failed | http500=0 setup_fail=0 fatal=0 | c5aaa4d0 a5b993be 1c03dc7d b2e9d5a5 3b4a98b8 5c832e18 
+STATE 6 +routes.php | 108 passed, 0 failed | http500=0 setup_fail=0 fatal=0 | ebdbf802 a5b993be 1c03dc7d b2e9d5a5 3b4a98b8 5c832e18 
+STATE NEG controller-first | 54 passed, 54 failed | http500=6 setup_fail=0 fatal=0 | c5aaa4d0 a5b993be 7415f493 3a12001a 02dc5ad9 c086ae55 
+DONE

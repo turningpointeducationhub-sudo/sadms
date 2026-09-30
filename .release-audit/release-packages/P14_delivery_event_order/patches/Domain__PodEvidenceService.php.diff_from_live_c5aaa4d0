@@ -1,0 +1,20 @@
+--- src/Domain/PodEvidenceService.php	2026-09-24 15:28:43
++++ src/Domain/PodEvidenceService.php	2026-09-27 18:09:37
+@@ -831,7 +831,7 @@
+                FROM delivery_events de
+                LEFT JOIN drivers d ON d.id = de.recorded_by_driver_id
+               WHERE de.tenant_id = :t AND de.vehicle_plan_id = :p AND de.order_id = :o
+-              ORDER BY de.created_at ASC',
++              ORDER BY de.created_at ASC, de.order_event_seq ASC, de.id ASC',
+             ['t' => $tenantId, 'p' => $planId, 'o' => $orderId]
+         );
+ 
+@@ -894,7 +894,7 @@
+                LEFT JOIN drivers d ON d.id = de.recorded_by_driver_id
+                LEFT JOIN vehicle_plans vp ON vp.id = de.vehicle_plan_id
+               WHERE de.tenant_id = :t AND de.order_id = :o
+-              ORDER BY de.created_at ASC',
++              ORDER BY de.created_at ASC, de.order_event_seq ASC, de.id ASC',
+             ['t' => $tenantId, 'o' => $orderId]
+         );
+ 

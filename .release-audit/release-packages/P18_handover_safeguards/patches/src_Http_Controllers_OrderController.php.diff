@@ -1,0 +1,17 @@
+--- a/apps/api-php/src/Http/Controllers/OrderController.php
++++ b/apps/api-php/src/Http/Controllers/OrderController.php
+@@ -149,7 +149,13 @@
+ 
+         // The UI asks which buttons to show rather than keeping its own copy
+         // of the state machine.
+-        $presented['allowedTransitions'] = OrderStatus::allowedFrom($order['status']);
++        // Only what this role may actually request (2026-09-29 handover findings OBS-10/OBS-2), so the screen never
++        // offers a button the server will refuse. The server re-checks everything in OrderService::transition().
++        $allowed = OrderStatus::allowedFor(Auth::role(), (string) $order['status'], ($order['invoice_number'] ?? null) !== null);
++        if (in_array('DELIVERED', $allowed, true) && OrderService::hasItemLevelDelivery(Auth::tenantId(), (string) $order['id'])) {
++            $allowed = array_values(array_diff($allowed, ['DELIVERED']));
++        }
++        $presented['allowedTransitions'] = $allowed;
+         $presented['items'] = array_map([$this, 'camel'], $order['items']);
+         // The timeline reads `entry.changedBy.name`, so the joined name has to
+         // arrive nested rather than as a flat `changedByName` beside it.

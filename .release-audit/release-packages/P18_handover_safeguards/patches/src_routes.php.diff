@@ -1,0 +1,54 @@
+--- a/apps/api-php/src/routes.php
++++ b/apps/api-php/src/routes.php
+@@ -286,12 +286,15 @@
+ // The literal /queue/pending is declared BEFORE /{id}; registered the other
+ // way round, the parameter swallows it and returns "invalid identifier".
+ $orders = new OrderController();
++// Order-data reads are for the three roles that own orders. DRIVER is deliberately absent (2026-09-29 handover
++// finding OBS-1): a driver reaches only the orders on its own trips, through the /driver routes above.
++$orderReaders = ['SUPER_ADMIN', 'SALES_EXECUTIVE', 'RETAILER'];
+ $router->get('/orders/queue/pending', [$orders, 'pendingQueue'], ['SUPER_ADMIN']);
+-$router->get('/orders', [$orders, 'index'], ['*']);
+-$router->get('/orders/{id}', [$orders, 'show'], ['*']);
++$router->get('/orders', [$orders, 'index'], $orderReaders);
++$router->get('/orders/{id}', [$orders, 'show'], $orderReaders);
+ $router->post('/orders', [$orders, 'store'], ['*']);
+ $router->post('/orders/{id}/status', [$orders, 'transition'], ['*']);
+-$router->get('/orders/{id}/invoice', [$orders, 'invoice'], ['*']);
++$router->get('/orders/{id}/invoice', [$orders, 'invoice'], $orderReaders);
+ 
+ // ---- Order-specific rate change requests -------------------------------
+ // A Sales Executive proposes a different rate for one line of their own
+@@ -311,7 +314,7 @@
+ // or Retailer to their own order, the same rule /orders/{id} already uses.
+ // A Retailer may never add or reverse a payment in V1.
+ $payments = new PaymentController();
+-$router->get('/orders/{orderId}/payments', [$payments, 'forOrder'], ['*']);
++$router->get('/orders/{orderId}/payments', [$payments, 'forOrder'], $orderReaders);
+ $router->post('/orders/{orderId}/payments', [$payments, 'store'], ['SUPER_ADMIN', 'SALES_EXECUTIVE']);
+ $router->get('/payments', [$payments, 'index'], ['SUPER_ADMIN', 'SALES_EXECUTIVE']);
+ $router->post('/payments/{paymentId}/reverse', [$payments, 'reverse'], ['SUPER_ADMIN']);
+@@ -364,8 +367,8 @@
+ // Open to all roles; the engine scopes rows by role inside the query, so a
+ // retailer calling this sees only their own shop.
+ $reports = new ReportController();
+-$router->get('/reports/dimensions', [$reports, 'dimensions'], ['*']);
+-$router->get('/reports/sales', [$reports, 'sales'], ['*']);
++$router->get('/reports/dimensions', [$reports, 'dimensions'], $orderReaders);
++$router->get('/reports/sales', [$reports, 'sales'], $orderReaders);
+ $router->get('/reports/sales/export.csv', [$reports, 'exportCsv'], ['SUPER_ADMIN', 'SALES_EXECUTIVE']);
+ 
+ // A flat, one-row-per-order report — deliberately not a thirteenth
+@@ -407,9 +410,9 @@
+ 
+ // ---- Printable documents ----------------------------------------------
+ $documents = new DocumentController();
+-$router->get('/documents/orders/{id}/invoice.pdf', [$documents, 'invoice'], ['*']);
+-$router->get('/documents/orders/{id}/purchase-order.pdf', [$documents, 'purchaseOrder'], ['*']);
+-$router->get('/documents/orders/{id}/challan.pdf', [$documents, 'challan'], ['*']);
++$router->get('/documents/orders/{id}/invoice.pdf', [$documents, 'invoice'], $orderReaders);
++$router->get('/documents/orders/{id}/purchase-order.pdf', [$documents, 'purchaseOrder'], $orderReaders);
++$router->get('/documents/orders/{id}/challan.pdf', [$documents, 'challan'], $orderReaders);
+ 
+ // ---- Uploads ----------------------------------------------------------
+ // Delivery is not routed here: Apache serves /uploads as static files, and

@@ -1,0 +1,14 @@
+{
+    "name": "sfa/api-php-excel-export",
+    "description": "Isolated Composer scope for the Order Summary detailed Excel export only. The rest of this API deliberately has no Composer dependency (see src/autoload.php) — this file exists solely to bring in phpoffice/phpspreadsheet for OrderExportController, and is not used by the hand-rolled PSR-4 autoloader the rest of the app runs on.",
+    "require": {
+        "php": "^8.2",
+        "phpoffice/phpspreadsheet": "^5.9"
+    },
+    "config": {
+        "platform": {
+            "php": "8.2.33"
+        },
+        "sort-packages": true
+    }
+}

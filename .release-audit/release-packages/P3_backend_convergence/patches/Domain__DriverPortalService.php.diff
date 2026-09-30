@@ -1,0 +1,615 @@
+--- production/src/Domain/DriverPortalService.php
++++ package/src/Domain/DriverPortalService.php
+@@ -8,6 +8,10 @@
+ use App\Core\HttpException;
+ use App\Support\Money;
+ use App\Support\Uuid;
++
++// Vehicle Planning Phase 7E3C2 — VehiclePlanSnapshotReadService lives in
++// this same App\Domain namespace, so it is referenced below by its bare
++// class name; no `use` import is needed.
+ 
+ /**
+  * Driver Portal read model — Vehicle Planning Phase 5D.
+@@ -225,15 +229,19 @@
+             throw HttpException::notFound('Vehicle plan');
+         }
+ 
+-        // Active member orders only — a released (removed_at IS NOT NULL)
++        // Active member orders only — a removed (removed_at IS NOT NULL)
+         // row was taken off this plan and must not appear on the driver's
+-        // route, exactly like the Admin side. o.status/o.delivered_at are
++        // route, exactly like the Admin side. (Vehicle Planning Phase
++        // 7E3C2 — worded "removed", not "released", to avoid confusion
++        // with Phase 7E3B's distinct released_for_replan_at state, which
++        // this WHERE clause does NOT filter on and correctly keeps
++        // visible.) o.status/o.delivered_at are
+         // read here (Vehicle Planning Phase 6A) purely to DISPLAY the
+         // order's own current, already-authoritative status — nothing in
+         // this file ever writes to orders, and this read introduces no
+         // second, competing status of its own.
+         $orders = Database::select(
+-            'SELECT vpo.order_id, vpo.vehicle_plan_stop_id,
++            'SELECT vpo.id AS vehicle_plan_order_id, vpo.order_id, vpo.vehicle_plan_stop_id,
+                     o.order_number, o.status, o.delivered_at,
+                     o.total_amount, o.total_quantity, o.total_weight_kg, o.total_volume_ltr
+                FROM vehicle_plan_orders vpo
+@@ -243,7 +251,27 @@
+         );
+ 
+         $orderIds = array_column($orders, 'order_id');
+-        $itemsByOrder = self::itemsByOrder($orderIds);
++
++        // Vehicle Planning Phase 7E3F — membership id per order, threaded
++        // from the SAME query above (never a second lookup), so
++        // itemsByOrder() can attach this-trip fields in its own batched
++        // queries below rather than resolving membership per order.
++        $membershipIdByOrderId = [];
++        foreach ($orders as $row) {
++            $membershipIdByOrderId[$row['order_id']] = $row['vehicle_plan_order_id'];
++        }
++
++        $itemsByOrder = self::itemsByOrder($orderIds, $planId, $tenantId, $membershipIdByOrderId);
++
++        // Vehicle Planning Phase 7E3C2 — one shared, plan-scoped totals
++        // lookup for the whole request (never per-stop/per-order/per-item),
++        // reusing VehiclePlanSnapshotReadService::totalsByOrderForPlan()
++        // verbatim (already the exact right shape from Phase 7E3C1 — no
++        // service extension needed for this Driver read path). Passed into
++        // presentStop() below so a released-for-replan historical plan's
++        // stop-level quantity/weight/volume stay correctly frozen to this
++        // trip's own snapshot, exactly like the Admin side.
++        $tripTotalsByOrder = VehiclePlanSnapshotReadService::totalsByOrderForPlan($planId, $tenantId);
+ 
+         $ordersByStop = [];
+         foreach ($orders as $row) {
+@@ -271,7 +299,7 @@
+ 
+         $stops = array_map(
+             static fn (array $stop): array => self::presentStop(
+-                $stop, $ordersByStop[$stop['id']] ?? [], $itemsByOrder, $events, $plan['status']
++                $stop, $ordersByStop[$stop['id']] ?? [], $itemsByOrder, $events, $plan['status'], $tripTotalsByOrder
+             ),
+             $stopRows
+         );
+@@ -329,8 +357,19 @@
+      * @param array<int,array<string,mixed>> $memberOrders
+      * @param array<string,list<array<string,mixed>>> $itemsByOrder
+      * @param array{arrivedByStop:array<string,string>,latestEventByOrder:array<string,array<string,mixed>>} $events
+-     */
+-    private static function presentStop(array $stop, array $memberOrders, array $itemsByOrder, array $events, string $planStatus): array
++     * @param array<string,array{totalQuantity:string,totalWeightKg:string,totalVolumeLtr:string}> $tripTotalsByOrder
++     *        Vehicle Planning Phase 7E3C2 — precomputed once by planDetail()
++     *        via VehiclePlanSnapshotReadService::totalsByOrderForPlan(),
++     *        never queried here. `value` stays sourced from
++     *        `$o['total_amount']` (the original order amount, never
++     *        prorated); `quantity`/`weightKg`/`volumeLtr` now come from this
++     *        map instead of `$o['total_quantity']`/`total_weight_kg`/
++     *        `total_volume_ltr` — an order with no entry here (should not
++     *        occur; every membership row has either a snapshot or a legacy
++     *        order_items fallback) defaults to '0', the same nullable-
++     *        aggregate convention this class already uses elsewhere.
++     */
++    private static function presentStop(array $stop, array $memberOrders, array $itemsByOrder, array $events, string $planStatus, array $tripTotalsByOrder = []): array
+     {
+         $latitude = $stop['latitude'] !== null ? (float) $stop['latitude'] : null;
+         $longitude = $stop['longitude'] !== null ? (float) $stop['longitude'] : null;
+@@ -341,9 +380,10 @@
+         $volumeLtr = '0';
+         foreach ($memberOrders as $o) {
+             $value = Money::add($value, (string) $o['total_amount']);
+-            $quantity = Money::add($quantity, (string) $o['total_quantity']);
+-            $weightKg = Money::add($weightKg, (string) $o['total_weight_kg']);
+-            $volumeLtr = Money::add($volumeLtr, (string) $o['total_volume_ltr']);
++            $orderTotals = $tripTotalsByOrder[$o['order_id']] ?? ['totalQuantity' => '0', 'totalWeightKg' => '0', 'totalVolumeLtr' => '0'];
++            $quantity = Money::add($quantity, $orderTotals['totalQuantity']);
++            $weightKg = Money::add($weightKg, $orderTotals['totalWeightKg']);
++            $volumeLtr = Money::add($volumeLtr, $orderTotals['totalVolumeLtr']);
+         }
+ 
+         return [
+@@ -511,10 +551,25 @@
+      * Read-only throughout — no write, no lock, nothing here changes any
+      * Phase 7C write-path behavior.
+      *
++     * Vehicle Planning Phase 7E3F — `quantity`/`cumulativeDeliveredQty`/
++     * `remainingQty` above keep their EXACT pre-existing global (delivered-
++     * only, not closure-aware) meaning and formula, unchanged — this is a
++     * DISPLAY convention only, deliberately left alone so the currently-
++     * deployed Driver UI's existing reading of these fields never shifts.
++     * Five new additive fields (`thisTripPlannedQty`/`thisTripDeliveredQty`/
++     * `thisTripRejectedQty`/`thisTripConsumedQty`/`thisTripRemainingQty`)
++     * are computed via two more batched queries for the WHOLE plan (never
++     * per order/item): membership snapshot rows, and same-plan delivered+
++     * rejected totals. The write path's own actual validation authority
++     * (writeQuantityAwareDelivery()) is separately switched to the
++     * closure-aware DeliveryItemProgressService::forOrderItems() — that
++     * change is NOT mirrored into this read-only display formula.
++     *
+      * @param list<string> $orderIds
++     * @param array<string,string> $membershipIdByOrderId order_id => vehicle_plan_order_id, for THIS plan (never re-queried here)
+      * @return array<string,list<array<string,mixed>>> order_id => items
+      */
+-    private static function itemsByOrder(array $orderIds): array
++    private static function itemsByOrder(array $orderIds, string $planId, string $tenantId, array $membershipIdByOrderId): array
+     {
+         if ($orderIds === []) {
+             return [];
+@@ -543,11 +598,66 @@
+             }
+         }
+ 
++        // Vehicle Planning Phase 7E3F — snapshot rows for every membership
++        // on this plan, ONE batched query regardless of stop/order/item
++        // count. A membership present here (any row) is snapshot-backed;
++        // one absent entirely is legacy (falls back to order_items.quantity
++        // per item, the same membership-level rule the write path uses).
++        $membershipIds = array_values(array_unique(array_values($membershipIdByOrderId)));
++        $snapshotBackedMembershipIds = [];
++        $plannedByMembershipItem = [];
++        if ($membershipIds !== []) {
++            $membershipPlaceholders = implode(',', array_fill(0, count($membershipIds), '?'));
++            $snapshotRows = Database::select(
++                "SELECT vehicle_plan_order_id, order_item_id, planned_qty
++                   FROM vehicle_plan_order_items
++                  WHERE tenant_id = ? AND vehicle_plan_order_id IN ($membershipPlaceholders)",
++                array_merge([$tenantId], $membershipIds)
++            );
++            foreach ($snapshotRows as $row) {
++                $snapshotBackedMembershipIds[$row['vehicle_plan_order_id']] = true;
++                $plannedByMembershipItem[$row['vehicle_plan_order_id']][$row['order_item_id']] = (string) $row['planned_qty'];
++            }
++        }
++
++        // Vehicle Planning Phase 7E3F — same-plan delivered+rejected
++        // totals, ONE batched query for the whole plan (vehicle_plan_id
++        // scoping alone already excludes every other plan's events —
++        // Plan A's delivery never pollutes Plan B's trip counters here).
++        $tripDeliveredById = [];
++        $tripRejectedById = [];
++        if ($itemIds !== []) {
++            $tripRows = Database::select(
++                'SELECT dei.order_item_id,
++                        COALESCE(SUM(dei.delivered_qty), 0) AS delivered,
++                        COALESCE(SUM(dei.rejected_qty), 0) AS rejected
++                   FROM delivery_event_items dei
++                   JOIN delivery_events de ON de.id = dei.delivery_event_id
++                  WHERE de.vehicle_plan_id = ? AND dei.tenant_id = ?
++                  GROUP BY dei.order_item_id',
++                [$planId, $tenantId]
++            );
++            foreach ($tripRows as $row) {
++                $tripDeliveredById[$row['order_item_id']] = (string) $row['delivered'];
++                $tripRejectedById[$row['order_item_id']] = (string) $row['rejected'];
++            }
++        }
++
+         $out = [];
+         foreach ($items as $item) {
+             $ordered = (string) $item['quantity'];
+             $delivered = $cumulativeById[$item['id']] ?? '0';
+             $remaining = Money::compare($ordered, $delivered) > 0 ? Money::sub($ordered, $delivered) : '0';
++
++            $membershipId = $membershipIdByOrderId[$item['order_id']] ?? null;
++            $isSnapshotBacked = $membershipId !== null && isset($snapshotBackedMembershipIds[$membershipId]);
++            $tripPlanned = $isSnapshotBacked
++                ? ($plannedByMembershipItem[$membershipId][$item['id']] ?? '0')
++                : $ordered;
++            $tripDelivered = $tripDeliveredById[$item['id']] ?? '0';
++            $tripRejected = $tripRejectedById[$item['id']] ?? '0';
++            $tripConsumed = Money::add($tripDelivered, $tripRejected);
++            $tripRemaining = Money::compare($tripPlanned, $tripConsumed) > 0 ? Money::sub($tripPlanned, $tripConsumed) : '0';
+ 
+             $out[$item['order_id']][] = [
+                 'orderItemId' => $item['id'],
+@@ -557,6 +667,11 @@
+                 'quantity' => Money::toFloat($ordered),
+                 'cumulativeDeliveredQty' => Money::toFloat($delivered),
+                 'remainingQty' => Money::toFloat($remaining),
++                'thisTripPlannedQty' => Money::toFloat($tripPlanned),
++                'thisTripDeliveredQty' => Money::toFloat($tripDelivered),
++                'thisTripRejectedQty' => Money::toFloat($tripRejected),
++                'thisTripConsumedQty' => Money::toFloat($tripConsumed),
++                'thisTripRemainingQty' => Money::toFloat($tripRemaining),
+             ];
+         }
+ 
+@@ -803,7 +918,7 @@
+                 // committed (found by its own idempotency key), so its own
+                 // id is returned as-is. Vehicle Planning Phase 6E1.
+                 return $items !== null
+-                    ? self::presentQuantityAwareOutcome($orderId, 'DISPATCHED', $existingByKey['id'])
++                    ? self::presentQuantityAwareOutcome($planId, $orderId, 'DISPATCHED', $existingByKey['id'])
+                     : self::presentSingleOrderOutcome($orderId, 'DISPATCHED', $existingByKey['id']);
+             }
+ 
+@@ -827,7 +942,7 @@
+             // asserting lookup instead of this response ever fabricating one.
+             if ($status === 'DELIVERED') {
+                 return $items !== null
+-                    ? self::presentQuantityAwareOutcome($orderId, 'DISPATCHED', null)
++                    ? self::presentQuantityAwareOutcome($planId, $orderId, 'DISPATCHED', null)
+                     : self::presentSingleOrderOutcome($orderId, 'DISPATCHED', null);
+             }
+ 
+@@ -925,6 +1040,28 @@
+      * canonicalized (orderItemId-ascending, numeric quantities normalized)
+      * by assertAndNormalizeItemsPayload() before the retry loop began.
+      *
++     * Vehicle Planning Phase 7E3F — DUAL CAP. Every submitted item must now
++     * satisfy BOTH:
++     *   (a) requestedQty <= globalRemainingQty — now CLOSURE-AWARE, sourced
++     *       from DeliveryItemProgressService::forOrderItems() (the shared,
++     *       tenant-safe, 3-fixed-query primitive), replacing the ad hoc
++     *       delivered-only SUM this method used before this phase.
++     *   (b) requestedQty <= thisTripRemainingQty — NEW: planned (from this
++     *       membership's vehicle_plan_order_items snapshot, or the
++     *       membership-level legacy fallback) minus this-plan-only
++     *       delivered+rejected consumption. A rejected unit is not globally
++     *       "delivered", but it HAS consumed physical capacity from this
++     *       trip's planned load — see thisTripConsumedQty below.
++     * Both checks are independent; effectively `allowed = min(global, trip)`.
++     *
++     * The pre-existing DELIVERED-transition trigger below (`$isFullyResolved`)
++     * deliberately keeps using `$cumulativeBefore` sourced from
++     * `$globalProgress[...]['deliveredQty']` — the SAME delivered-only
++     * formula as before this phase, never `remainingQty` — so a closure
++     * that shrinks `remainingQty` to zero can never, by itself, trigger a
++     * DELIVERED transition (section 36/45 of this phase's own task: closure
++     * is a permanent-shortfall concept, never "goods delivered").
++     *
+      * @param list<array{orderItemId:string,deliveredQty:string,rejectedQty:string,reason:?string}> $items
+      */
+     private static function writeQuantityAwareDelivery(
+@@ -944,31 +1081,40 @@
+         foreach ($orderItems as $oi) {
+             $orderItemsById[$oi['id']] = $oi;
+         }
+-
+-        // Fresh cumulative delivered_qty per order_item, read now, inside
+-        // the already-held order-row lock — the one read this whole
+-        // design's concurrency safety depends on (Phase 7C pre-
+-        // implementation audit, section 11): a second concurrent attempt
+-        // blocks on the order-row lock until this transaction commits,
+-        // then re-reads and sees these exact committed values.
++        $orderItemIds = array_column($orderItems, 'id');
++
++        // ---- Vehicle Planning Phase 7E3F — VALIDATE-ALL-FIRST loads ----
++        // Every read below happens inside the already-held order-row lock
++        // (the same lock this whole design's concurrency safety has always
++        // depended on — Phase 7C audit section 11) and BEFORE any write, so
++        // a second concurrent attempt blocks on that lock until this
++        // transaction commits, then re-reads and sees these exact
++        // committed values fresh.
++
++        // (a) GLOBAL — closure-aware, via the shared primitive. Exactly 3
++        // fixed batched queries internally, never one per item.
++        $globalProgress = DeliveryItemProgressService::forOrderItems($orderItemIds, $tenantId);
++
++        // Delivered-only cumulative (NOT remainingQty) — feeds ONLY the
++        // pre-existing DELIVERED-transition trigger below, unaffected by
++        // closures. See this method's own doc comment above.
+         $cumulativeBefore = [];
+-        if ($orderItems !== []) {
+-            $ids = array_column($orderItems, 'id');
+-            $placeholders = implode(',', array_fill(0, count($ids), '?'));
+-            $rows = Database::select(
+-                "SELECT order_item_id, COALESCE(SUM(delivered_qty), 0) AS delivered
+-                   FROM delivery_event_items WHERE order_item_id IN ($placeholders) GROUP BY order_item_id",
+-                $ids
+-            );
+-            foreach ($rows as $row) {
+-                $cumulativeBefore[$row['order_item_id']] = (string) $row['delivered'];
+-            }
+-        }
+         foreach ($orderItems as $oi) {
+-            $cumulativeBefore[$oi['id']] ??= '0';
+-        }
+-
++            $cumulativeBefore[$oi['id']] = $globalProgress[$oi['id']]['deliveredQty'] ?? '0';
++        }
+         $cumulativeAfter = $cumulativeBefore;
++
++        // (b) TRIP — this membership's planned qty (snapshot or
++        // membership-level legacy fallback), narrow corruption guard, then
++        // this-plan-only delivered+rejected consumption.
++        $membershipId = $order['_vehicle_plan_order_id'];
++        $tripPlanned = self::tripPlannedForMembership($membershipId, $tenantId, $orderItems);
++        if (!$tripPlanned['snapshotBacked']) {
++            self::assertNotCorruptReplanMembership($membershipId, $orderId, $status, $tenantId);
++        }
++        $plannedByItemId = $tripPlanned['plannedByItemId'];
++        $tripProgress = self::tripProgressForItems($planId, $tenantId, $orderItemIds);
++
+         $itemDeltas = [];
+         $totalDeliveredThisAttempt = '0';
+ 
+@@ -981,20 +1127,34 @@
+             }
+ 
+             $orderedQty = (string) $orderItem['quantity'];
++            $requested = Money::add($submitted['deliveredQty'], $submitted['rejectedQty']);
++
++            // (a) GLOBAL cap — never trust the client's own remainingQty,
++            // recomputed fresh, under lock, every single time. Closure-aware.
++            $globalRemaining = $globalProgress[$orderItemId]['remainingQty'] ?? '0';
++            if (Money::compare($requested, $globalRemaining) > 0) {
++                throw HttpException::businessRule('items',
++                    'Order item ' . $orderItemId . ': requested ' . $requested . ' exceeds remaining ' . $globalRemaining . ' for the order.');
++            }
++
++            // (b) TRIP cap — independent of (a). thisTripConsumedQty already
++            // includes prior rejected_qty from THIS plan's own earlier
++            // attempts (section 13 — a rejected unit still consumed
++            // physical capacity from this trip's planned load).
++            $tripPlannedQty = $plannedByItemId[$orderItemId] ?? '0';
++            $tripConsumedBefore = Money::add(
++                $tripProgress[$orderItemId]['delivered'] ?? '0',
++                $tripProgress[$orderItemId]['rejected'] ?? '0'
++            );
++            $tripRemaining = Money::compare($tripPlannedQty, $tripConsumedBefore) > 0
++                ? Money::sub($tripPlannedQty, $tripConsumedBefore)
++                : '0';
++            if (Money::compare($requested, $tripRemaining) > 0) {
++                throw HttpException::businessRule('items',
++                    'Order item ' . $orderItemId . ': requested ' . $requested . ' exceeds remaining ' . $tripRemaining . ' for this trip.');
++            }
++
+             $before = $cumulativeBefore[$orderItemId];
+-            $remaining = Money::sub($orderedQty, $before);
+-
+-            $requested = Money::add($submitted['deliveredQty'], $submitted['rejectedQty']);
+-
+-            // Never trust the client's own remainingQty — recomputed fresh,
+-            // under lock, every single time. This is the one check the
+-            // whole cumulative-correctness design (Phase 7C audit section
+-            // 4/11) depends on.
+-            if (Money::compare($requested, $remaining) > 0) {
+-                throw HttpException::businessRule('items',
+-                    'Order item ' . $orderItemId . ': requested ' . $requested . ' exceeds remaining ' . $remaining . '.');
+-            }
+-
+             $after = Money::add($before, $submitted['deliveredQty']);
+             $cumulativeAfter[$orderItemId] = $after;
+             $totalDeliveredThisAttempt = Money::add($totalDeliveredThisAttempt, $submitted['deliveredQty']);
+@@ -1109,7 +1269,122 @@
+             'Driver recorded a quantity-aware delivery attempt (' . $eventType . ')'
+         );
+ 
+-        return self::presentQuantityAwareOutcome($orderId, 'DISPATCHED', $eventId);
++        return self::presentQuantityAwareOutcome($planId, $orderId, 'DISPATCHED', $eventId);
++    }
++
++    /**
++     * Vehicle Planning Phase 7E3F — this membership's planned qty per order
++     * item, membership-level rule (matches the established Phase 7E3C
++     * convention exactly): ZERO `vehicle_plan_order_items` rows for the
++     * WHOLE membership -> every item falls back to `order_items.quantity`
++     * (LEGACY, preserves pre-7E2C behavior). >=1 snapshot row -> SNAPSHOT-
++     * BACKED: every item uses ONLY its own snapshot row, missing -> '0' —
++     * NEVER `COALESCE(planned_qty, order_items.quantity)` on a
++     * snapshot-backed membership. One batched query, never per item.
++     *
++     * @param list<array{id:string,quantity:string}> $orderItems
++     * @return array{plannedByItemId:array<string,string>,snapshotBacked:bool}
++     */
++    private static function tripPlannedForMembership(string $membershipId, string $tenantId, array $orderItems): array
++    {
++        $rows = Database::select(
++            'SELECT order_item_id, planned_qty FROM vehicle_plan_order_items
++              WHERE vehicle_plan_order_id = :m AND tenant_id = :t',
++            ['m' => $membershipId, 't' => $tenantId]
++        );
++
++        if ($rows === []) {
++            $planned = [];
++            foreach ($orderItems as $oi) {
++                $planned[$oi['id']] = (string) $oi['quantity'];
++            }
++
++            return ['plannedByItemId' => $planned, 'snapshotBacked' => false];
++        }
++
++        $planned = [];
++        foreach ($orderItems as $oi) {
++            $planned[$oi['id']] = '0';
++        }
++        foreach ($rows as $row) {
++            $planned[$row['order_item_id']] = (string) $row['planned_qty'];
++        }
++
++        return ['plannedByItemId' => $planned, 'snapshotBacked' => true];
++    }
++
++    /**
++     * Vehicle Planning Phase 7E3F — narrow corruption guard, NOT a full
++     * FIRST_TIME/REPLAN classification (that logic lives only inside
++     * VehiclePlanService, untouched by this phase, and is never duplicated
++     * here). Fires ONLY when ALL of:
++     *   - the current active membership has ZERO snapshot rows (checked by
++     *     the caller before this is invoked — never re-queried here), AND
++     *   - the order is OUT_FOR_DELIVERY, AND
++     *   - a DIFFERENT historical membership for the same order/tenant
++     *     already exists with released_for_replan_at set.
++     * That combination means this order was legitimately released for
++     * re-plan at some point, yet its CURRENT active membership was somehow
++     * never given a snapshot — the one state Phase 7E3D/7E3E1's own write
++     * paths should already make unreachable (every legitimate re-plan
++     * membership gets a snapshot at add time via addOrderToPlan()). A
++     * first-time legacy membership (pre-7E2C, order never released) never
++     * matches this condition — no released_for_replan_at row exists for it
++     * at all — so its legacy fallback stays exactly as before this phase.
++     */
++    private static function assertNotCorruptReplanMembership(string $membershipId, string $orderId, string $orderStatus, string $tenantId): void
++    {
++        if ($orderStatus !== 'OUT_FOR_DELIVERY') {
++            return;
++        }
++
++        $hasReleasedHistory = Database::scalar(
++            'SELECT 1 FROM vehicle_plan_orders
++              WHERE tenant_id = :t AND order_id = :o AND id <> :m AND released_for_replan_at IS NOT NULL
++              LIMIT 1',
++            ['t' => $tenantId, 'o' => $orderId, 'm' => $membershipId]
++        );
++
++        if ($hasReleasedHistory !== null) {
++            throw HttpException::businessRule('items',
++                "This order's current trip assignment is missing its planned-quantity snapshot and cannot be actioned. Please contact support.");
++        }
++    }
++
++    /**
++     * Vehicle Planning Phase 7E3F — same-plan-only delivered+rejected
++     * totals per order item, ONE batched query regardless of item count.
++     * `vehicle_plan_id` scoping alone already excludes every OTHER plan's
++     * events — a previous Plan A's delivery/rejection never counts toward
++     * a later Plan B's (or Plan C's, across a repeated re-plan chain) trip
++     * consumption; only events actually recorded against THIS plan do.
++     *
++     * @param list<string> $orderItemIds
++     * @return array<string,array{delivered:string,rejected:string}>
++     */
++    private static function tripProgressForItems(string $planId, string $tenantId, array $orderItemIds): array
++    {
++        if ($orderItemIds === []) {
++            return [];
++        }
++
++        $rows = Database::select(
++            'SELECT dei.order_item_id,
++                    COALESCE(SUM(dei.delivered_qty), 0) AS delivered,
++                    COALESCE(SUM(dei.rejected_qty), 0) AS rejected
++               FROM delivery_event_items dei
++               JOIN delivery_events de ON de.id = dei.delivery_event_id
++              WHERE de.vehicle_plan_id = :p AND dei.tenant_id = :t
++              GROUP BY dei.order_item_id',
++            ['p' => $planId, 't' => $tenantId]
++        );
++
++        $out = [];
++        foreach ($rows as $row) {
++            $out[$row['order_item_id']] = ['delivered' => (string) $row['delivered'], 'rejected' => (string) $row['rejected']];
++        }
++
++        return $out;
+     }
+ 
+     /**
+@@ -1204,20 +1479,64 @@
+      * remaining-quantity logic a second time — both read fresh, within
+      * this same still-open transaction, exactly like
+      * presentSingleOrderOutcome() itself already does.
+-     */
+-    private static function presentQuantityAwareOutcome(string $orderId, string $planStatus, ?string $eventId): array
++     *
++     * Vehicle Planning Phase 7E3F — five additive `thisTrip*` fields per
++     * item, resolved FRESH here (never passed in from a caller) so this
++     * response is correct regardless of which of the three call sites
++     * reached it: a brand-new write (values include the event just
++     * inserted, since this still runs inside that same open transaction),
++     * an idempotent-key replay, or an already-DELIVERED short-circuit —
++     * mirrors presentSingleOrderOutcome()'s own "re-read fresh, never trust
++     * in-memory state" rule. `quantity`/`cumulativeDeliveredQty`/
++     * `remainingQty` above (`orderedQty`/`cumulativeDeliveredQty`/
++     * `remainingQty` in this response) keep their exact pre-existing
++     * meaning, untouched.
++     */
++    private static function presentQuantityAwareOutcome(string $planId, string $orderId, string $planStatus, ?string $eventId): array
+     {
+         $base = self::presentSingleOrderOutcome($orderId, $planStatus, $eventId);
++        $tenantId = Auth::tenantId();
+ 
+         $progress = DeliveryItemProgressService::itemProgressForOrder($orderId);
+ 
++        $membershipId = Database::scalar(
++            'SELECT id FROM vehicle_plan_orders
++              WHERE vehicle_plan_id = :p AND order_id = :o AND removed_at IS NULL AND active_order_id = :o2',
++            ['p' => $planId, 'o' => $orderId, 'o2' => $orderId]
++        );
++
++        $orderItemsForTrip = array_map(
++            static fn (array $row): array => ['id' => $row['order_item_id'], 'quantity' => $row['ordered_qty']],
++            $progress
++        );
++        $orderItemIds = array_column($orderItemsForTrip, 'id');
++
++        $plannedByItemId = $membershipId !== null
++            ? self::tripPlannedForMembership((string) $membershipId, $tenantId, $orderItemsForTrip)['plannedByItemId']
++            : array_fill_keys($orderItemIds, '0');
++        $tripProgress = self::tripProgressForItems($planId, $tenantId, $orderItemIds);
++
+         $base['deliveryProgress'] = DeliveryItemProgressService::deliveryProgress($orderId);
+-        $base['items'] = array_map(static fn (array $row): array => [
+-            'orderItemId' => $row['order_item_id'],
+-            'orderedQty' => Money::toFloat($row['ordered_qty']),
+-            'cumulativeDeliveredQty' => Money::toFloat($row['delivered_qty']),
+-            'remainingQty' => Money::toFloat($row['remaining_qty']),
+-        ], $progress);
++        $base['items'] = array_map(static function (array $row) use ($plannedByItemId, $tripProgress): array {
++            $itemId = $row['order_item_id'];
++            $tripPlanned = $plannedByItemId[$itemId] ?? '0';
++            $tripDelivered = $tripProgress[$itemId]['delivered'] ?? '0';
++            $tripRejected = $tripProgress[$itemId]['rejected'] ?? '0';
++            $tripConsumed = Money::add($tripDelivered, $tripRejected);
++            $tripRemaining = Money::compare($tripPlanned, $tripConsumed) > 0 ? Money::sub($tripPlanned, $tripConsumed) : '0';
++
++            return [
++                'orderItemId' => $itemId,
++                'orderedQty' => Money::toFloat($row['ordered_qty']),
++                'cumulativeDeliveredQty' => Money::toFloat($row['delivered_qty']),
++                'remainingQty' => Money::toFloat($row['remaining_qty']),
++                'thisTripPlannedQty' => Money::toFloat($tripPlanned),
++                'thisTripDeliveredQty' => Money::toFloat($tripDelivered),
++                'thisTripRejectedQty' => Money::toFloat($tripRejected),
++                'thisTripConsumedQty' => Money::toFloat($tripConsumed),
++                'thisTripRemainingQty' => Money::toFloat($tripRemaining),
++            ];
++        }, $progress);
+ 
+         return $base;
+     }
+@@ -1438,17 +1757,28 @@
+      * on the SAME order — another delivery attempt, or an Admin using the
+      * generic status endpoint — serializes correctly.
+      *
+-     * Returns the locked order row with one extra, non-orders-table key,
+-     * `_vehicle_plan_stop_id`, threaded through from vehicle_plan_orders
+-     * for the caller's own delivery_events insert (that column does not
+-     * exist on `orders` itself).
++     * Vehicle Planning Phase 7E3F — additionally requires
++     * `active_order_id = order_id`, not merely `removed_at IS NULL`:
++     * operational write ownership, not just historical visibility, mirroring
++     * the Admin side's own three-state membership rule (Phase 7E3A). Proven
++     * a no-op for every currently-reachable state (a RELEASED_POST_COMPLETION
++     * row — removed_at NULL, active_order_id NULL — only ever exists on a
++     * COMPLETED source plan, which lockOwnedDispatchedPlan() already refuses
++     * before this method ever runs), so this is pure defense-in-depth, not a
++     * behavior change for any real scenario.
++     *
++     * Returns the locked order row with two extra, non-orders-table keys:
++     * `_vehicle_plan_stop_id` (unchanged, for the caller's own
++     * delivery_events insert) and `_vehicle_plan_order_id` (Phase 7E3F —
++     * the membership id, threaded through from this SAME query rather than
++     * a second lookup, for the trip-cap helpers below).
+      */
+     private static function lockActivePlanOrder(string $planId, string $orderId, string $tenantId): array
+     {
+         $membership = Database::selectOne(
+-            'SELECT vehicle_plan_stop_id FROM vehicle_plan_orders
+-              WHERE vehicle_plan_id = :p AND order_id = :o AND removed_at IS NULL',
+-            ['p' => $planId, 'o' => $orderId]
++            'SELECT id, vehicle_plan_stop_id FROM vehicle_plan_orders
++              WHERE vehicle_plan_id = :p AND order_id = :o AND removed_at IS NULL AND active_order_id = :o2',
++            ['p' => $planId, 'o' => $orderId, 'o2' => $orderId]
+         );
+ 
+         if ($membership === null) {
+@@ -1469,6 +1799,7 @@
+         }
+ 
+         $order['_vehicle_plan_stop_id'] = $membership['vehicle_plan_stop_id'];
++        $order['_vehicle_plan_order_id'] = $membership['id'];
+ 
+         return $order;
+     }

@@ -1,0 +1,22 @@
+2026/09/28 15:18:30 NOTICE: Config file "/Users/hiteshkulkarni/.config/rclone/rclone.conf" not found - using defaults
+2026/09/28 15:18:30 NOTICE: Make sure your Redirect URL is set to "http://127.0.0.1:53682/" in your custom config.
+2026/09/28 15:18:30 NOTICE: Please go to the following link: http://127.0.0.1:53682/auth?state=Ow07JcoBFy0ik0Av8NJwDQ
+2026/09/28 15:18:30 NOTICE: Log in and authorize rclone for access
+2026/09/28 15:18:30 NOTICE: Waiting for code...
+2026/09/28 15:18:30 NOTICE: Got code
+Error: failed to get token: oauth2: "invalid_client" "The OAuth client was not found."
+Usage:
+  rclone authorize <backendname> [base64_json_blob | client_id client_secret] [flags]
+
+Flags:
+      --auth-no-open-browser   Do not automatically open auth link in default browser
+  -h, --help                   help for authorize
+      --template string        The path to a custom Go template for generating HTML responses
+
+Use "rclone [command] --help" for more information about a command.
+Use "rclone help flags" for to see the global flags.
+Use "rclone help backends" for a list of supported services.
+
+2026/09/28 15:18:30 NOTICE: Fatal error: failed to get token: oauth2: "invalid_client" "The OAuth client was not found."
+2026/09/28 15:20:00 DEBUG : client 123456789012-abcdefghijklmnopqrstuvwxyz012345.apps.googleusercontent.com secret GOCSPX-TestSecretValue-0123456789abcd token ya29.a0FAKEACCESSTOKEN refresh 1//0gFAKEREFRESHTOKEN
+2026/09/28 15:20:00 DEBUG : https://oauth2.googleapis.com/token?code=4/0FAKEAUTHCODEabcdefghijklmnopqrstuvwxyz&client_secret=GOCSPX-TestSecretValue-0123456789abcd

@@ -1,0 +1,27 @@
+== Driver: nine restricted routes must be refused ==
+PASS  driver GET /orders                                         403
+PASS  driver GET /orders/{id}                                    403
+PASS  driver GET /orders/{id}/invoice                            403
+PASS  driver GET /documents/orders/{id}/invoice.pdf              403
+PASS  driver GET /documents/orders/{id}/purchase-order.pdf       403
+PASS  driver GET /documents/orders/{id}/challan.pdf              403
+PASS  driver GET /orders/{id}/payments                           403
+PASS  driver GET /reports/sales                                  403
+PASS  driver GET /reports/dimensions                             403
+== Driver: assigned-trip workflow still available ==
+PASS  driver GET /auth/me                                        200
+PASS  driver GET /notifications                                  200
+PASS  driver GET /driver/vehicle-plans (own trips list)          200
+PASS  driver GET /driver/vehicle-plans/{own plan}                200
+== Super Admin: access unchanged ==
+PASS  admin GET /orders                                          200
+PASS  admin GET /orders/{id}                                     200
+PASS  admin GET /orders/{id}/payments                            200
+PASS  admin GET /documents/orders/{id}/challan.pdf               200
+PASS  admin GET /documents/orders/{id}/purchase-order.pdf        200
+PASS  admin GET /reports/sales                                   200
+PASS  admin GET /reports/dimensions                              200
+PASS  admin GET /vehicle-plans                                   200
+PASS  admin GET /documents/orders/{id}/invoice.pdf               200
+PASS  admin GET /orders/{id}/invoice                             200
+---- 23 passed, 0 failed  (sessions remain signed in; sign out in the app if wanted)

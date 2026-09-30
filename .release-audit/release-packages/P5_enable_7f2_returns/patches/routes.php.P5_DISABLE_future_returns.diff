@@ -1,0 +1,9 @@
+--- src/routes.php (P5 live)
++++ src/routes.php (P5 disabled)
+@@ -216,4 +216,4 @@
+ // mutation, no order status change.
+-$router->post('/orders/{id}/delivery-reconciliation/returns', [new DeliveryReturnController(), 'receiveReturn'], ['SUPER_ADMIN']);
+-\App\Support\Capabilities::enable(\App\Support\Capabilities::RECEIVE_RETURN);
++// P5 DISABLED (future return recording stopped; recorded returns and stock movements untouched): $router->post('/orders/{id}/delivery-reconciliation/returns', [new DeliveryReturnController(), 'receiveReturn'], ['SUPER_ADMIN']);
++// P5 DISABLED (future return recording stopped; recorded returns and stock movements untouched): \App\Support\Capabilities::enable(\App\Support\Capabilities::RECEIVE_RETURN);
+ // Vehicle Planning Phase 7G1 — read-only credit-note eligibility/history.

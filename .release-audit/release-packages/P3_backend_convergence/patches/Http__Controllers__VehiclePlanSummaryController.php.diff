@@ -1,0 +1,272 @@
+--- production/src/Http/Controllers/VehiclePlanSummaryController.php
++++ package/src/Http/Controllers/VehiclePlanSummaryController.php
+@@ -13,6 +13,7 @@
+ use App\Core\Request;
+ use App\Core\Response;
+ use App\Core\Validator;
++use App\Domain\VehiclePlanSnapshotReadService;
+ use App\Support\Clock;
+ use App\Support\Money;
+ use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
+@@ -99,13 +100,25 @@
+         $plans = $this->planRows($filter);
+         $this->guardPlanCount(count($plans));
+ 
++        $tenantId = Auth::tenantId();
+         $planIds = array_column($plans, 'id');
+         $aggregates = $this->aggregatesByPlan($planIds);
+         $stopCounts = $this->stopCountsByPlan($planIds);
+         $items = $this->itemDetailRows($filter);
+ 
++        // Vehicle Planning Phase 7E3C3 — additive-only "Planned This Trip"
++        // columns. Both new figures are computed via
++        // VehiclePlanSnapshotReadService, the single shared authority for the
++        // legacy/snapshot membership fallback rule (established 7E3C1,
++        // already reused by Admin/Driver in 7E3C2) — never reimplemented
++        // here. aggregatesByPlan()/itemDetailRows() above are untouched and
++        // keep producing the ORIGINAL totals/values this report has always
++        // shown.
++        $plannedTotals = VehiclePlanSnapshotReadService::totalsForPlans($planIds, $tenantId);
++        $items = $this->withPlannedItemValues($items, $tenantId);
++
+         $spreadsheet = new Spreadsheet();
+-        self::buildSummarySheet($spreadsheet, $plans, $aggregates, $stopCounts, $filter['from'], $filter['to']);
++        self::buildSummarySheet($spreadsheet, $plans, $aggregates, $plannedTotals, $stopCounts, $filter['from'], $filter['to']);
+         self::buildOrderDetailSheet($spreadsheet, $items);
+         $spreadsheet->setActiveSheetIndex(0);
+ 
+@@ -127,9 +140,16 @@
+         $planIds = array_column($plans, 'id');
+         $aggregates = $this->aggregatesByPlan($planIds);
+         $stopCounts = $this->stopCountsByPlan($planIds);
++        // Vehicle Planning Phase 7E3C3 — additive planned-trip totals, one
++        // shared batched query, never rebuilt independently here. See
++        // buildWorkbook()'s own identical call for the full reasoning.
++        $plannedTotals = VehiclePlanSnapshotReadService::totalsForPlans($planIds, Auth::tenantId());
+ 
+         $rows = [];
+-        $totals = ['plans' => 0, 'orders' => 0, 'stops' => 0, 'quantity' => 0.0, 'weightKg' => 0.0];
++        $totals = [
++            'plans' => 0, 'orders' => 0, 'stops' => 0, 'quantity' => 0.0, 'weightKg' => 0.0,
++            'plannedTripQuantity' => 0.0, 'plannedTripWeightKg' => 0.0,
++        ];
+ 
+         foreach ($plans as $plan) {
+             $agg = $aggregates[$plan['id']] ?? null;
+@@ -138,11 +158,21 @@
+             $weightKg = Money::toFloat((string) ($agg['total_weight_kg'] ?? '0'));
+             $stopCount = (int) ($stopCounts[$plan['id']] ?? 0);
+ 
++            // A plan absent here has zero active memberships — the same
++            // nullable-aggregate convention $agg above already relies on
++            // (a plan with no active orders is likewise absent from
++            // $aggregates), not a sign of a missing/buggy planned total.
++            $planned = $plannedTotals[$plan['id']] ?? ['totalQuantity' => '0', 'totalWeightKg' => '0', 'totalVolumeLtr' => '0'];
++            $plannedTripQuantity = Money::toFloat($planned['totalQuantity']);
++            $plannedTripWeightKg = Money::toFloat($planned['totalWeightKg']);
++
+             $totals['plans']++;
+             $totals['orders'] += $orderCount;
+             $totals['stops'] += $stopCount;
+             $totals['quantity'] += $quantity;
+             $totals['weightKg'] += $weightKg;
++            $totals['plannedTripQuantity'] += $plannedTripQuantity;
++            $totals['plannedTripWeightKg'] += $plannedTripWeightKg;
+ 
+             $rows[] = [
+                 'planId' => $plan['id'],
+@@ -158,6 +188,8 @@
+                 'orderCount' => $orderCount,
+                 'totalQuantity' => $quantity,
+                 'totalWeightKg' => $weightKg,
++                'plannedTripQuantity' => $plannedTripQuantity,
++                'plannedTripWeightKg' => $plannedTripWeightKg,
+                 'dispatchedAt' => $plan['dispatched_at'],
+                 'completedAt' => $plan['completed_at'],
+             ];
+@@ -305,6 +337,18 @@
+      * One order-item row per line, across every active membership in the
+      * filtered plans — a single query, not one per plan/order/item.
+      *
++     * Vehicle Planning Phase 7E3C3 — additionally carries `vehicle_plan_order_id`
++     * and the item's own possibly-null snapshot values (`vpoi_planned_qty`/
++     * `vpoi_planned_weight_kg`) via one added LEFT JOIN, keyed by the
++     * UNIQUE(vehicle_plan_order_id, order_item_id) constraint on
++     * vehicle_plan_order_items — so this LEFT JOIN can never multiply a row.
++     * This does NOT decide the final planned value on its own (a NULL here
++     * is ambiguous between "legacy membership" and "snapshot-backed
++     * membership that omitted this exact item") — withPlannedItemValues()
++     * resolves that ambiguity afterwards via
++     * VehiclePlanSnapshotReadService::membershipsWithSnapshots(), the
++     * single shared per-membership fallback authority.
++     *
+      * @return list<array<string,mixed>>
+      */
+     private function itemDetailRows(array $filter): array
+@@ -313,29 +357,77 @@
+             'SELECT vp.plan_number, vp.plan_date, vp.status AS plan_status,
+                     vp.vehicle_registration_number, vp.driver_name,
+                     vps.sequence_no AS stop_sequence,
++                    vpo.id AS vehicle_plan_order_id,
+                     vpo.retailer_name, vpo.retailer_code, r.phone AS retailer_phone,
+                     vpo.area_name, vpo.delivery_address,
+                     o.order_number, o.status AS order_status, o.total_amount,
+-                    oi.product_name, oi.sku, oi.unit_code, oi.quantity, oi.weight_kg
++                    oi.product_name, oi.sku, oi.unit_code, oi.quantity, oi.weight_kg,
++                    vpoi.planned_qty AS vpoi_planned_qty, vpoi.planned_weight_kg AS vpoi_planned_weight_kg
+                FROM vehicle_plan_orders vpo
+                JOIN vehicle_plans vp ON vp.id = vpo.vehicle_plan_id
+                JOIN orders o ON o.id = vpo.order_id
+                JOIN order_items oi ON oi.order_id = o.id
+                JOIN retailers r ON r.id = vpo.retailer_id
+                LEFT JOIN vehicle_plan_stops vps ON vps.id = vpo.vehicle_plan_stop_id
++               LEFT JOIN vehicle_plan_order_items vpoi ON vpoi.vehicle_plan_order_id = vpo.id AND vpoi.order_item_id = oi.id
+               WHERE ' . implode(' AND ', $filter['where']) . " AND vpo.removed_at IS NULL
+               ORDER BY vp.plan_date ASC, vp.plan_number ASC, vpo.sequence_no ASC, oi.id ASC",
+             $filter['params']
+         );
+     }
+ 
++    /**
++     * Resolves each item-detail row's `planned_qty`/`planned_weight_kg` —
++     * Vehicle Planning Phase 7E3C3's Option B rule, decided once per
++     * membership via one batched call to
++     * VehiclePlanSnapshotReadService::membershipsWithSnapshots() (never per
++     * row, never rebuilt independently here):
++     *
++     *   membership has NO snapshot rows (legacy): planned = this row's own
++     *   original oi.quantity/oi.weight_kg — never blank.
++     *
++     *   membership HAS snapshot rows: planned = this row's own
++     *   vpoi_planned_qty/vpoi_planned_weight_kg (already LEFT JOINed in by
++     *   itemDetailRows()) if present, else '0' — an omitted item is never
++     *   backfilled from its own original quantity once its membership is
++     *   known snapshot-backed; the original order_item row itself is still
++     *   returned untouched (Option B: every original row is preserved).
++     *
++     * @param list<array<string,mixed>> $items
++     * @return list<array<string,mixed>> same rows plus 'planned_qty'/'planned_weight_kg' string keys
++     */
++    private function withPlannedItemValues(array $items, string $tenantId): array
++    {
++        $membershipIds = array_values(array_unique(array_column($items, 'vehicle_plan_order_id')));
++        $hasSnapshot = VehiclePlanSnapshotReadService::membershipsWithSnapshots($membershipIds, $tenantId);
++
++        foreach ($items as &$item) {
++            if ($hasSnapshot[$item['vehicle_plan_order_id']] ?? false) {
++                $item['planned_qty'] = $item['vpoi_planned_qty'] ?? '0';
++                $item['planned_weight_kg'] = $item['vpoi_planned_weight_kg'] ?? '0';
++            } else {
++                $item['planned_qty'] = $item['quantity'];
++                $item['planned_weight_kg'] = $item['weight_kg'];
++            }
++        }
++        unset($item);
++
++        return $items;
++    }
++
+     // -----------------------------------------------------------------
+     // Workbook assembly
+     // -----------------------------------------------------------------
+ 
+-    /** @param list<array<string,mixed>> $plans */
++    /**
++     * @param list<array<string,mixed>> $plans
++     * @param array<string,array{totalQuantity:string,totalWeightKg:string,totalVolumeLtr:string}> $plannedTotals
++     *        Vehicle Planning Phase 7E3C3 — VehiclePlanSnapshotReadService::totalsForPlans()'s
++     *        own return shape, keyed by plan id; a plan absent here has zero
++     *        active memberships (same convention $aggregates already uses).
++     */
+     private static function buildSummarySheet(
+-        Spreadsheet $spreadsheet, array $plans, array $aggregates, array $stopCounts, string $from, string $to
++        Spreadsheet $spreadsheet, array $plans, array $aggregates, array $plannedTotals, array $stopCounts, string $from, string $to
+     ): void {
+         $sheet = $spreadsheet->getActiveSheet();
+         $sheet->setTitle('Vehicle Plan Summary');
+@@ -344,6 +436,9 @@
+             'Sr No', 'Vehicle Plan No', 'Plan Date', 'Status', 'Vehicle Number', 'Vehicle Type',
+             'Driver Name', 'Driver Mobile', 'Starting Godown', 'Total Stops', 'Total Orders',
+             'Total Ordered Quantity', 'Total Weight (KG)', 'Dispatched At', 'Completed At',
++            // Vehicle Planning Phase 7E3C3 — additive only, appended after
++            // every pre-existing column; nothing above this line changed.
++            'Planned This Trip Quantity', 'Planned This Trip Weight (KG)',
+         ];
+         $lastCol = count($headers);
+ 
+@@ -386,15 +481,29 @@
+             $sheet->setCellValue([14, $rowIndex], self::toIst($plan['dispatched_at'] ?? null) ?? '');
+             $sheet->setCellValue([15, $rowIndex], self::toIst($plan['completed_at'] ?? null) ?? '');
+ 
++            // Vehicle Planning Phase 7E3C3 — additive planned-trip columns.
++            // A plan absent from $plannedTotals has zero active memberships
++            // (same nullable-aggregate convention $agg above already uses).
++            $planned = $plannedTotals[$plan['id']] ?? ['totalQuantity' => '0', 'totalWeightKg' => '0', 'totalVolumeLtr' => '0'];
++            $sheet->setCellValue([16, $rowIndex], Money::toFloat($planned['totalQuantity']));
++            $sheet->setCellValue([17, $rowIndex], Money::toFloat($planned['totalWeightKg']));
++
+             $rowIndex++;
+         }
+ 
+         $lastDataRow = $rowIndex - 1;
+         if ($lastDataRow >= $headerRow + 1) {
+             $sheet->getStyle('L' . ($headerRow + 1) . ':M' . $lastDataRow)->getNumberFormat()->setFormatCode('#,##0.000');
+-        }
+-
+-        $widths = [8, 18, 14, 12, 16, 14, 20, 14, 20, 10, 10, 16, 16, 18, 18];
++            // Vehicle Planning Phase 7E3C3 — new columns 16-17 (P:Q), same
++            // number format as the existing quantity/weight columns above.
++            $sheet->getStyle('P' . ($headerRow + 1) . ':Q' . $lastDataRow)->getNumberFormat()->setFormatCode('#,##0.000');
++        }
++
++        $widths = [
++            8, 18, 14, 12, 16, 14, 20, 14, 20, 10, 10, 16, 16, 18, 18,
++            // Vehicle Planning Phase 7E3C3 — new columns only; no existing width changed.
++            20, 23,
++        ];
+         foreach ($widths as $i => $w) {
+             $sheet->getColumnDimensionByColumn($i + 1)->setWidth($w);
+         }
+@@ -416,6 +525,9 @@
+             'Stop Sequence', 'Retailer Name', 'Retailer Code', 'Retailer Mobile', 'Area / Address',
+             'Order No', 'Order Status', 'Product Name', 'SKU', 'Unit', 'Ordered Quantity',
+             'Item Weight (KG)', 'Order Total Amount',
++            // Vehicle Planning Phase 7E3C3 — additive only, appended after
++            // every pre-existing column; nothing above this line changed.
++            'Planned This Trip Quantity', 'Planned This Trip Weight (KG)',
+         ];
+         $lastCol = count($headers);
+ 
+@@ -455,6 +567,13 @@
+             $sheet->setCellValue([17, $rowIndex], Money::toFloat((string) $item['quantity']));
+             $sheet->setCellValue([18, $rowIndex], Money::toFloat((string) $item['weight_kg']));
+             $sheet->setCellValue([19, $rowIndex], Money::toFloat((string) $item['total_amount']));
++            // Vehicle Planning Phase 7E3C3 — planned_qty/planned_weight_kg
++            // are resolved once, up front, by withPlannedItemValues() (Option
++            // B: every original order_item row is preserved; an omitted
++            // item under a snapshot-backed membership reads 0 here, never
++            // its own original quantity).
++            $sheet->setCellValue([20, $rowIndex], Money::toFloat((string) $item['planned_qty']));
++            $sheet->setCellValue([21, $rowIndex], Money::toFloat((string) $item['planned_weight_kg']));
+ 
+             $rowIndex++;
+         }
+@@ -463,10 +582,17 @@
+         if ($lastDataRow >= 2) {
+             $sheet->getStyle('Q2:R' . $lastDataRow)->getNumberFormat()->setFormatCode('#,##0.000');
+             $sheet->getStyle('S2:S' . $lastDataRow)->getNumberFormat()->setFormatCode('#,##0.00');
++            // Vehicle Planning Phase 7E3C3 — new columns 20-21 (T:U), same
++            // number format as the existing quantity/weight columns above.
++            $sheet->getStyle('T2:U' . $lastDataRow)->getNumberFormat()->setFormatCode('#,##0.000');
+             $sheet->setAutoFilter($headerRange);
+         }
+ 
+-        $widths = [8, 18, 14, 12, 16, 20, 8, 22, 14, 14, 26, 16, 16, 24, 14, 10, 14, 14, 14];
++        $widths = [
++            8, 18, 14, 12, 16, 20, 8, 22, 14, 14, 26, 16, 16, 24, 14, 10, 14, 14, 14,
++            // Vehicle Planning Phase 7E3C3 — new columns only; no existing width changed.
++            20, 23,
++        ];
+         foreach ($widths as $i => $w) {
+             $sheet->getColumnDimensionByColumn($i + 1)->setWidth($w);
+         }

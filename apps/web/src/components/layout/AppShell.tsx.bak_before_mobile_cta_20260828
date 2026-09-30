@@ -1,0 +1,282 @@
+import type { UserRole } from '@sfa/shared';
+import {
+  Plus, Boxes, Building2, ChevronDown, LayoutDashboard, LogOut, MapPin,
+  BarChart3, Coins, Menu, Moon, Package, Percent, Phone, Ruler, ShoppingCart, Store, Sun, Tags, Target, Users, X,
+} from 'lucide-react';
+import * as React from 'react';
+import { NavLink, useNavigate, useLocation } from 'react-router-dom';
+import { NotificationBell } from '@/components/layout/NotificationBell';
+import { Badge, Button } from '@/components/ui';
+import { useRealtime } from '@/hooks/useRealtime';
+import { cn, initials } from '@/lib/utils';
+import { useAuth } from '@/store/auth';
+
+/**
+ * Application shell: sidebar, top bar, content area.
+ *
+ * Navigation is data-driven and filtered by role. That filtering is a
+ * convenience only — every route is independently guarded, and the API
+ * enforces permissions again server-side. Hiding a link is never the control.
+ */
+
+interface NavItem {
+  to: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  roles: UserRole[];
+  end?: boolean;
+}
+
+interface NavSection {
+  heading?: string;
+  items: NavItem[];
+}
+
+const ALL: UserRole[] = ['SUPER_ADMIN', 'SALES_EXECUTIVE', 'RETAILER'];
+const STAFF: UserRole[] = ['SUPER_ADMIN', 'SALES_EXECUTIVE'];
+const ADMIN: UserRole[] = ['SUPER_ADMIN'];
+
+const NAVIGATION: NavSection[] = [
+  {
+    items: [
+      { to: '/', label: 'Dashboard', icon: LayoutDashboard, roles: ALL, end: true },
+      { to: '/attendance', label: 'Attendance', icon: Phone, roles: STAFF, end: true },
+      { to: '/orders', label: 'Orders', icon: ShoppingCart, roles: ALL },
+    ],
+  },
+  {
+    heading: 'Masters',
+    items: [
+      { to: '/products', label: 'Products', icon: Package, roles: ALL },
+      { to: '/retailers', label: 'Retailers', icon: Store, roles: STAFF },
+      { to: '/sales-executives', label: 'Sales Executives', icon: Users, roles: ADMIN },
+    ],
+  },
+  {
+    heading: 'Catalogue setup',
+    items: [
+      { to: '/masters/categories', label: 'Categories', icon: Tags, roles: ADMIN },
+      { to: '/masters/brands', label: 'Brands', icon: Boxes, roles: ADMIN },
+      { to: '/masters/units', label: 'Units', icon: Ruler, roles: ADMIN },
+      { to: '/masters/tax-rates', label: 'GST Rates', icon: Percent, roles: ADMIN },
+    ],
+  },
+  {
+    heading: 'Field structure',
+    items: [
+      { to: '/masters/areas', label: 'Areas', icon: Building2, roles: ADMIN },
+      { to: '/masters/routes', label: 'Routes / Beats', icon: MapPin, roles: ADMIN },
+    ],
+  },
+  {
+    heading: 'Performance',
+    items: [
+      { to: '/reports', label: 'Sales Reports', icon: BarChart3, roles: STAFF },
+      { to: '/targets', label: 'Targets', icon: Target, roles: STAFF },
+      { to: '/incentives', label: 'Incentives', icon: Coins, roles: STAFF },
+    ],
+  },
+];
+
+function useTheme() {
+  const [isDark, setIsDark] = React.useState(() => document.documentElement.classList.contains('dark'));
+
+  const toggle = React.useCallback(() => {
+    setIsDark((previous) => {
+      const next = !previous;
+      document.documentElement.classList.toggle('dark', next);
+      localStorage.setItem('sfa-theme', next ? 'dark' : 'light');
+
+      return next;
+    });
+  }, []);
+
+  return { isDark, toggle };
+}
+
+export function AppShell({ children }: { children: React.ReactNode }) {
+  const user = useAuth((state) => state.user);
+  const logout = useAuth((state) => state.logout);
+  const { isDark, toggle } = useTheme();
+  // Opens the Server-Sent Events stream for the life of the session.
+  useRealtime();
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const [mobileOpen, setMobileOpen] = React.useState(false);
+  const [menuOpen, setMenuOpen] = React.useState(false);
+
+  // Close the mobile drawer on navigation, or it covers the page just opened.
+  React.useEffect(() => {
+    setMobileOpen(false);
+    setMenuOpen(false);
+  }, [location.pathname]);
+
+  const sections = React.useMemo(
+    () =>
+      NAVIGATION.map((section) => ({
+        ...section,
+        items: section.items.filter((item) => user && item.roles.includes(user.role)),
+      })).filter((section) => section.items.length > 0),
+    [user],
+  );
+
+  return (
+    <div className="flex min-h-screen bg-background">
+      {/* Backdrop for the mobile drawer */}
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/50 lg:hidden"
+          onClick={() => setMobileOpen(false)}
+          aria-hidden
+        />
+      )}
+
+      <aside
+        className={cn(
+          'fixed inset-y-0 left-0 z-50 flex w-64 flex-col bg-sidebar text-sidebar-foreground transition-transform lg:translate-x-0',
+          mobileOpen ? 'translate-x-0' : '-translate-x-full',
+        )}
+      >
+        <div className="flex h-14 shrink-0 items-center justify-between border-b border-white/10 px-4">
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold text-white">Distribution SFA</p>
+            <p className="truncate text-[11px] text-sidebar-muted">Order Management</p>
+          </div>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="text-sidebar-foreground hover:bg-white/10 lg:hidden"
+            onClick={() => setMobileOpen(false)}
+            aria-label="Close menu"
+          >
+            <X />
+          </Button>
+        </div>
+
+        <nav className="scrollbar-thin flex-1 overflow-y-auto px-2 py-3">
+          {sections.map((section, index) => (
+            <div key={section.heading ?? index} className="mb-1">
+              {section.heading && (
+                <p className="eyebrow px-3 pb-1.5 pt-4 text-[10px] text-sidebar-muted">
+                  {section.heading}
+                </p>
+              )}
+              {section.items.map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end={item.end}
+                  className={({ isActive }) =>
+                    cn(
+                      'mb-0.5 flex items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors',
+                      isActive
+                        ? 'bg-sidebar-accent font-medium text-white'
+                        : 'text-sidebar-foreground hover:bg-white/10 hover:text-white',
+                    )
+                  }
+                >
+                  <item.icon className="size-4 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </NavLink>
+              ))}
+            </div>
+          ))}
+        </nav>
+
+        <div className="shrink-0 border-t border-white/10 p-3">
+          <p className="text-[11px] text-sidebar-muted">
+            Signed in as <span className="font-medium text-white">{user?.name}</span>
+          </p>
+        </div>
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col lg:pl-64">
+        <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border bg-card/95 px-4 backdrop-blur">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="lg:hidden"
+            onClick={() => setMobileOpen(true)}
+            aria-label="Open menu"
+          >
+            <Menu />
+          </Button>
+
+          {/* Mobile-only New Order CTA for Sales Executive & Admin/Super Admin.
+              Desktop keeps its existing navigation; this is hidden at lg and up. */}
+          {user && ['SUPER_ADMIN', 'SALES_EXECUTIVE'].includes(user.role) && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="lg:hidden h-11 shrink-0 gap-1.5 px-2.5 text-xs"
+              onClick={() => navigate('/orders/new')}
+              aria-label="New order"
+            >
+              <Plus className="size-4 shrink-0" />
+              <span>New Order</span>
+            </Button>
+          )}
+
+          <div className="ml-auto flex items-center gap-1.5">
+            <Button variant="ghost" size="icon" onClick={toggle} aria-label="Toggle theme">
+              {isDark ? <Sun /> : <Moon />}
+            </Button>
+
+            <NotificationBell />
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setMenuOpen((open) => !open)}
+                className="flex items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-accent"
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+              >
+                <span className="grid size-8 shrink-0 place-items-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">
+                  {initials(user?.name)}
+                </span>
+                <span className="hidden min-w-0 sm:block">
+                  <span className="block truncate text-sm font-medium leading-tight">{user?.name}</span>
+                  <span className="block truncate text-[11px] leading-tight text-muted-foreground">
+                    {user?.role.replace('_', ' ').toLowerCase()}
+                  </span>
+                </span>
+                <ChevronDown className="size-4 text-muted-foreground" />
+              </button>
+
+              {menuOpen && (
+                <>
+                  <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} aria-hidden />
+                  <div
+                    role="menu"
+                    className="absolute right-0 z-50 mt-1 w-56 animate-fade-in rounded-md border border-border bg-popover p-1 shadow-lg"
+                  >
+                    <div className="border-b border-border px-3 py-2">
+                      <p className="truncate text-sm font-medium">{user?.name}</p>
+                      <p className="truncate text-xs text-muted-foreground">{user?.email}</p>
+                      <Badge tone="info" className="mt-1.5">
+                        {user?.role.replace(/_/g, ' ')}
+                      </Badge>
+                    </div>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => void logout()}
+                      className="mt-1 flex w-full items-center gap-2 rounded-sm px-3 py-2 text-sm text-destructive transition-colors hover:bg-destructive/10"
+                    >
+                      <LogOut className="size-4" />
+                      Sign out
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </header>
+
+        <main className="flex-1 p-4 lg:p-6">{children}</main>
+      </div>
+    </div>
+  );
+}

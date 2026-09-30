@@ -1,0 +1,12 @@
+PASS: W1 restore test passes (download, decrypt, checksums, DB restore, uploads listing)
+PASS: W1 photo contents verified by SHA-256 (all 120)
+PASS: W1 restore marker written with dates/counts only
+PASS: W1 no container or working folder left behind
+PASS: W1 database container is network-less
+PASS: W2 wrong key fails (nothing readable)
+PASS: W2 failed test does not overwrite the PASS marker
+PASS: W3 tampered off-site file is detected
+PASS: W4 content mismatch detected (FAIL naming the photo)
+PASS: W5 older restore point recovers replaced + deleted photo (sha256), current holds replacement only
+
+10 passed, 0 failed

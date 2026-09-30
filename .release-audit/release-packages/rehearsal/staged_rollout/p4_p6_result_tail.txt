@@ -1,0 +1,8 @@
+  end of A                                                 stock=  829.000 outstanding=  1590.00 status=DELIVERED
+A stock movements: [{"type":"SALE","quantity":"-30.000","remarks":"Dispatched against order"},{"type":"REJECTED_RETURN","quantity":"12.000","remarks":"Rejected quantity physically returned to warehouse"}]
+A invoices=1
+B: qty 50.000 delivered 30.000 rejected 20.000; stock 2993.000 -> 2943.000; status=OUT_FOR_DELIVERY
+OK   P4 close remaining on order B
+B after closure: status=OUT_FOR_DELIVERY stock=2943.000 closures=1
+OK   cancel order B AFTER closure
+B after cancel attempt: status=CANCELLED stock=2993.000

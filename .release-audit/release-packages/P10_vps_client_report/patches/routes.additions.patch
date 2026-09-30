@@ -1,0 +1,12 @@
+--- a/apps/api-php/src/routes.php	2026-09-23 17:29:27
++++ b/apps/api-php/src/routes.php	2026-09-23 17:29:27
+@@ -372,6 +372,9 @@
+ $vehiclePlanSummary = new VehiclePlanSummaryController();
+ $router->get('/reports/vehicle-plan-summary', [$vehiclePlanSummary, 'summary'], ['SUPER_ADMIN']);
+ $router->get('/reports/vehicle-plan-summary/export.xlsx', [$vehiclePlanSummary, 'export'], ['SUPER_ADMIN']);
++// Order Details: Client Report (one row per order) + Detailed Items, and the Client Report's own workbook.
++$router->get('/reports/vehicle-plan-summary/order-details', [$vehiclePlanSummary, 'orderDetails'], ['SUPER_ADMIN']);
++$router->get('/reports/vehicle-plan-summary/client-report.xlsx', [$vehiclePlanSummary, 'clientReportExport'], ['SUPER_ADMIN']);
+ 
+ // ---- Order Summary detailed export -------------------------------------
+ // SUPER_ADMIN only — a step above even the admin-and-executive-scoped

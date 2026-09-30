@@ -1,0 +1,39 @@
+# --- Dependencies and build output (re-creatable) ---
+node_modules/
+apps/web/dist/
+apps/api/dist/
+/build/
+*.tsbuildinfo
+apps/api-php/vendor/mpdf_staging/tmp/
+# NOTE: apps/api-php/vendor/ is intentionally TRACKED: mPDF 8.3.1 + fonts were vendored by hand (no lockfile).
+
+# --- Secrets and runtime configuration (never commit) ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+rclone.conf
+backup.conf
+!backup.conf.example
+
+# --- Customer data, uploads, backups, dumps, logs ---
+storage/
+uploads/
+!apps/api/storage/uploads/.gitkeep
+backups/
+*.sql.gz
+*.dump
+*.tar.gz
+*.zip
+*.log
+
+# --- Recovery-archive metadata (kept outside Git) ---
+ARCHIVE_MANIFEST.sha256
+
+# --- OS / editor ---
+.DS_Store
+._*
+.idea/
+.vscode/
+apps/api-php/vendor/mpdf_staging/vendor/mpdf/mpdf/tmp/

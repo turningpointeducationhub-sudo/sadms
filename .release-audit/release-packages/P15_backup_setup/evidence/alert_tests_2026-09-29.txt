@@ -1,0 +1,22 @@
+P15 ALERT DELIVERY TESTS — 2026-09-29 (ping URLs configured via configure_healthchecks.sh; never displayed)
+
+Test A — job failure alert on sadms-offsite: PASSED
+- 11:37:37Z  run_job.sh alerttest HC_OFFSITE_URL /usr/bin/false -> /start + /fail accepted (no ping warning); exit 1;
+             server alert e-mail handed to PHP mail() (no warning).
+- Owner confirmed: Healthchecks DOWN e-mail AND server "[SADMS backup] FAILED: alerttest" e-mail both arrived in the
+  Inbox at 17:07 IST (11:37Z).
+- 11:43:13Z  run_job.sh alerttest HC_OFFSITE_URL /usr/bin/true -> success ping accepted; exit 0.
+- Owner confirmed: Healthchecks UP e-mail arrived at 17:13 IST (11:43Z).
+- No backup data touched (job "alerttest" ran only false/true; heartbeat_offsite unchanged).
+- PRUNE_ENABLED absent; ~/.logs holds only the two existing hPanel job logs (cronjob_ixdpQGCBUD, cronjob_vaDCB6AQbE).
+
+Test B — missed-run alert on sadms-health: PASSED
+- Owner set sadms-health to Simple, period 1 min, grace 1 min.
+- 11:58:35Z  run_job.sh alerttest HC_HEALTH_URL /usr/bin/true -> /start + one success ping accepted; nothing sent after.
+- Owner confirmed the sadms-health DOWN e-mail arrived; its exact arrival time was NOT recorded (owner did not state it).
+- Owner restored Cron 30 23 * * *, UTC, grace 1 hour, and saved.
+- 12:09:23Z  run_job.sh alerttest HC_HEALTH_URL /usr/bin/true -> recovery ping accepted; exit 0.
+- Owner confirmed: Healthchecks UP e-mail for sadms-health arrived in the Inbox at 17:39 IST (12:09Z).
+- PRUNE_ENABLED absent; still only the two existing hPanel job logs.
+
+RESULT: both alert paths proven — job failure (Healthchecks + server e-mail) and job that never runs (Healthchecks alone).

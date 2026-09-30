@@ -1,0 +1,45 @@
+logins: all 6 synthetic users signed in through POST /auth/login
+setup: O1,O3 on plan assigned to drv1 (DISPATCHED); O2 (shop R2 / se2) dispatched by hand with a Rs100 payment; O4 DISPATCHED; O5 OUT_FOR_DELIVERY
+
+== OBS-1 Driver access to unrelated business data (drv1 is assigned only O1+O3; O2 is unrelated) ==
+OBSERVED 1.0    drv1 My Deliveries lists own plan (intended access)  [HTTP 200]
+OBSERVED 1.1    drv1 GET /orders returns all tenant orders incl. unrelated O2  [HTTP 200, 5 orders returned of 5]
+OBSERVED 1.2    drv1 GET /orders/{O2} (unrelated) full detail  [HTTP 200; fields incl. retailer, items, prices: yes]
+OBSERVED 1.3    drv1 GET /orders/{O2}/invoice  [HTTP 200]
+OBSERVED 1.4    drv1 GET /documents/orders/{O2}/invoice.pdf  [HTTP 200 application/pdf]
+OBSERVED 1.4    drv1 GET /documents/orders/{O2}/purchase-order.pdf  [HTTP 200 application/pdf]
+OBSERVED 1.4    drv1 GET /documents/orders/{O2}/challan.pdf  [HTTP 200 application/pdf]
+OBSERVED 1.5    drv1 GET /orders/{O2}/payments (unrelated payment visible)  [HTTP 200]
+OBSERVED 1.6    drv1 GET /reports/sales tenant-wide sales report  [HTTP 200]
+OBSERVED 1.7    drv1 GET /reports/dimensions  [HTTP 200]
+OBSERVED 1.8    drv2 (no plans at all) GET /orders/{O1} of another driver  [HTTP 200]
+OBSERVED 1.C    control: drv1 GET /payments refused  [HTTP 403]
+OBSERVED 1.C    control: drv1 GET /reports/payment-summary refused  [HTTP 403]
+OBSERVED 1.C    control: drv1 GET /retailers refused  [HTTP 403]
+OBSERVED 1.C    control: drv1 GET /dashboard/summary refused  [HTTP 403]
+OBSERVED 1.C    control: drv1 GET /products refused  [HTTP 403]
+OBSERVED 1.C    control: drv1 GET /orders/5a29289d-b316-499a-a17b-23c9b974c6c7/credit-notes refused  [HTTP 403]
+OBSERVED 1.C    control: drv1 GET /orders/5a29289d-b316-499a-a17b-23c9b974c6c7/delivery-reconciliation refused  [HTTP 403]
+OBSERVED 1.C    control: drv1 cannot change O2 status  [HTTP 403]
+OBSERVED 1.C    control: se1 GET /orders/{O2} (other executive) hidden  [HTTP 404]
+OBSERVED 1.C    control: retailer R1 GET other shop invoice.pdf hidden  [HTTP 404]
+
+== OBS-10 Executive/Retailer cancellation and displayed-but-refused actions ==
+OBSERVED 10.1   se1 sees allowedTransitions for own DISPATCHED O4 (UI renders these as buttons)  [allowedTransitions=["OUT_FOR_DELIVERY","CANCELLED"]]
+OBSERVED 10.2   se1 pressing the displayed forward action is refused  [HTTP 403 Your role cannot move an order to out for delivery.]
+OBSERVED 10.3   se1 CANCELS own DISPATCHED order O4  [HTTP 200; stock 975.000 -> 978.000; invoice rows kept: 1]
+OBSERVED 10.4   retailer CANCELS own OUT_FOR_DELIVERY order O5  [HTTP 200; status=CANCELLED]
+OBSERVED 10.C   control: se2 cannot cancel se1 order (scoped)  [HTTP 404]
+
+== OBS-2 Partial item-level delivery then manual Delivered ==
+OBSERVED 2.1    driver records 6 delivered / 4 rejected of 10 (Rs100/bag, 1 kg/bag)  [HTTP 200; {"status":"OUT_FOR_DELIVERY","targetKg":"6.000","targetRev":"600.000","outstandingR1":"600.00"}]
+OBSERVED 2.C    control: cancellation guard blocks cancel after partial delivery  [HTTP 409]
+OBSERVED 2.2    admin Order details offers Delivered for the partially delivered order  [allowedTransitions=["DELIVERED","CANCELLED"]]
+OBSERVED 2.3    admin manual Delivered accepted  [HTTP 200; {"status":"DELIVERED","targetKg":"16.000","targetRev":"1600.000","outstandingR1":"1600.00"}]
+OBSERVED 2.4    target WEIGHT_KG double-counted (expected 6 delivered kg)  [0.000 -> 6.000 -> 16.000]
+OBSERVED 2.5    target REVENUE double-counted (expected Rs600)  [0.000 -> 600.000 -> 1600.000]
+OBSERVED 2.6    retailers.outstanding_amount double-counted (expected Rs600)  [0.00 -> 600.00 -> 1600.00]
+OBSERVED 2.7    incentive (synthetic Rs1/kg rule) counts full ordered 10 kg once Delivered  [before manual Delivered: 0; after: 10 (HTTP 200)]
+OBSERVED 2.8    credit exposure uses item-level path (not double-counted)  [exposure(R1)="600.00" (O1 undelivered, O3 600 delivered, unpaid)]
+
+observed 35 of 35 checks

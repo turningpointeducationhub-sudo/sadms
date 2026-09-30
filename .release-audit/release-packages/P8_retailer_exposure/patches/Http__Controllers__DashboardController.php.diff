@@ -1,0 +1,36 @@
+--- production/src/Http/Controllers/DashboardController.php
++++ package/src/Http/Controllers/DashboardController.php
+@@ -8,6 +8,7 @@
+ use App\Core\Request;
+ use App\Core\Response;
+ use App\Domain\OrderStatus;
++use App\Domain\RetailerExposure;
+ use App\Domain\Stock;
+ 
+ /**
+@@ -199,6 +200,11 @@
+ 
+         $limit = (float) ($shop['credit_limit'] ?? 0);
+         $outstanding = (float) ($shop['outstanding_amount'] ?? 0);
++        // exposure (2026-09-22) — RetailerExposure's own docblock has the full calculation and why. Unlike
++        // $outstanding (a lifetime, never-decreasing total of delivered value), this is what the retailer
++        // actually still owes right now — 'available'/'usedPercent' below are computed from it, not from
++        // the raw column, so this card agrees with the credit-limit gate at OrderService::create().
++        $exposure = (float) (RetailerExposure::forRetailer(Auth::tenantId(), $retailerId)['exposure'] ?? $outstanding);
+ 
+         Response::json([
+             'shop' => [
+@@ -225,8 +231,11 @@
+             'credit' => [
+                 'limit' => $limit,
+                 'outstanding' => $outstanding,
+-                'available' => max(0, $limit - $outstanding),
+-                'usedPercent' => $limit > 0 ? round($outstanding / $limit * 100, 1) : 0,
++                // exposure: NEW key (2026-09-22) — its mere presence is what tells a build of this same
++                // page "this backend computes available/usedPercent correctly"; see RetailerDashboard.tsx.
++                'exposure' => $exposure,
++                'available' => max(0, $limit - $exposure),
++                'usedPercent' => $limit > 0 ? round($exposure / $limit * 100, 1) : 0,
+             ],
+             'recentOrders' => array_map(static fn (array $o): array => [
+                 'id' => $o['id'],

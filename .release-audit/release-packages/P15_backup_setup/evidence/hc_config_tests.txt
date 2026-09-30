@@ -1,0 +1,13 @@
+run_hc_config_tests.sh — 2026-09-29
+PASS: H1 both URLs saved exactly; loads as shell settings
+PASS: H1 every other setting unchanged; HC_PRUNE_URL stays empty
+PASS: H1 permissions 600; previous file kept as .bak_*
+PASS: H1 URLs never on screen; only non-secret results
+PASS: H2 re-run stops when URLs are already set; file unchanged
+PASS: H3 non-Healthchecks URL refused 3 times -> stop; nothing written; not echoed
+PASS: H4 same URL for both checks refused, then a separate one accepted
+PASS: H5 spaces around a pasted URL are trimmed
+
+8 passed, 0 failed
+
+Server dry run of the exact save block on a temp copy of the real backup.conf: both values set, other lines identical, perms 600, live file untouched.

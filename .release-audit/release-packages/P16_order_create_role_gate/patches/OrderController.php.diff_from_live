@@ -1,0 +1,16 @@
+--- src/Http/Controllers/OrderController.php (live b081a5ca…)
++++ src/Http/Controllers/OrderController.php (P16)
+@@ -168,6 +168,13 @@
+ 
+     public function store(Request $request): never
+     {
++        // POST /orders is registered for every authenticated role. Only the office, sales executives and retailers
++        // place orders; DRIVER (added with Vehicle Planning 5A, after this route was opened) delivers them. Without this
++        // a driver could order for any shop — OrderService books it to that shop's executive (sales, target, incentive).
++        if (!in_array(Auth::role(), ['SUPER_ADMIN', 'SALES_EXECUTIVE', 'RETAILER'], true)) {
++            throw HttpException::forbidden('Your role cannot place orders.');
++        }
++
+         $data = Validator::validate($request->all(), [
+             'retailerId' => 'required|uuid',
+             'notes' => 'nullable|string|max:1000',

@@ -1,0 +1,55 @@
+--- P1_company_settings/files/src/Http/Controllers/CompanyController.php	2026-09-22 14:39:50
++++ P9_document_history/files/src/Http/Controllers/CompanyController.php	2026-09-23 11:14:22
+@@ -9,6 +9,7 @@
+ use App\Core\Request;
+ use App\Core\Response;
+ use App\Core\Validator;
++use App\Domain\DocumentSellerSnapshot;
+ use App\Support\CompanyLogo;
+ use App\Support\Gst;
+ 
+@@ -95,6 +96,22 @@
+         $data = $this->normalize(Validator::validate($input, $provided));
+         $confirmedStateChange = ($input['confirmStateCodeChange'] ?? false) === true;
+         $tenantId = Auth::tenantId();
++
++        // Document history (2026-09-22, owner-authorized) — the self-verifying cutover gate. Refuses this
++        // save while ANY issued invoice or credit note lacks its own frozen seller-details snapshot, so a
++        // settings change can never retroactively alter what an already-issued document shows on reprint.
++        // This is a LIVE count against real data (DocumentSellerSnapshot::gapCounts()'s own docblock explains
++        // why), not a one-time flag — it stays correct even if the backfill is skipped, run out of order, or
++        // a writer is deployed late. See docs/OPERATIONS.md and scripts/backfill_document_seller_snapshots.php.
++        $gaps = DocumentSellerSnapshot::gapCounts($tenantId);
++        if ($gaps['invoices'] > 0 || $gaps['creditNotes'] > 0) {
++            throw HttpException::conflict(
++                'Company settings cannot be saved yet: ' . $gaps['invoices'] . ' invoice(s) and '
++                . $gaps['creditNotes'] . ' credit note(s) do not yet have a preserved seller-details snapshot. '
++                . 'Run the one-time legacy-baseline backfill first so every already-issued document is protected '
++                . 'before anything can change (scripts/backfill_document_seller_snapshots.php).'
++            );
++        }
+ 
+         $changes = Database::transaction(function () use ($data, $confirmedStateChange, $tenantId): array {
+             $existing = $this->load(true);
+@@ -260,9 +277,18 @@
+         }
+ 
+         $out['documentReadiness'] = ['ready' => $missing === [], 'missing' => $missing];
+-        // Documents read this row live; saving does not alter stored invoices
+-        // or credit notes, but it does change how they reprint.
+-        $out['reprintsUseCurrentDetails'] = true;
++
++        // Document history (2026-09-22) — replaces the old `reprintsUseCurrentDetails` (always true, matching
++        // the pre-this-feature behaviour). That is no longer accurate: an ALREADY-ISSUED invoice or credit
++        // note now reprints with the seller details it was actually issued with, frozen — never today's
++        // settings. Saving here only ever affects documents issued from this point on.
++        //
++        // pendingLegacySnapshots mirrors DocumentSellerSnapshot::gapCounts() exactly (the same live count the
++        // save gate itself checks) — a non-zero count here means a save attempt will be refused with a 409,
++        // so the screen can say so BEFORE the admin tries, not only after.
++        $gaps = DocumentSellerSnapshot::gapCounts($row['id']);
++        $out['historicalDocumentsProtected'] = $gaps['invoices'] === 0 && $gaps['creditNotes'] === 0;
++        $out['pendingLegacySnapshots'] = ['invoices' => $gaps['invoices'], 'creditNotes' => $gaps['creditNotes']];
+         $out['updatedAt'] = $row['updated_at'] ?? null;
+ 
+         return $out;

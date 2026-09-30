@@ -1,0 +1,14 @@
+--- a/apps/api-php/src/Core/Auth.php
++++ b/apps/api-php/src/Core/Auth.php
+@@ -97,7 +97,10 @@
+                 "AND {$alias}.retailer_id = :scope_retailer",
+                 ['scope_retailer' => self::retailerId() ?? '__none__'],
+             ],
+-            default => ['', []],
++            'SUPER_ADMIN' => ['', []],
++            // Any other role (DRIVER, or one added later) sees no orders through order-shaped queries unless a rule
++            // is added here deliberately — never the whole company by default (2026-09-29 handover finding OBS-1).
++            default => ['AND 1 = 0', []],
+         };
+     }
+ }

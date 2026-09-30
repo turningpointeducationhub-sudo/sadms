@@ -1,0 +1,18 @@
+# rclone configuration SHAPE — for reference only. Do NOT fill this file in by hand and never paste its real
+# contents anywhere: the real ~/sadms-backup/etc/rclone.conf is created interactively by the owner with
+#   RCLONE_CONFIG=~/sadms-backup/etc/rclone.conf ~/sadms-backup/bin/rclone config
+# (see SETUP_CHECKLIST.md). It then holds the Google access token and the two encryption passwords (rclone stores
+# them "obscured", which is NOT encryption — the file's protection is chmod 600 on the server).
+
+[gdrive]
+type = drive
+scope = drive.file                 # rclone can see ONLY the files it creates — not the rest of the Google Drive
+token = <created by the browser sign-in — never shared>
+
+[sadms-crypt]
+type = crypt
+remote = gdrive:SADMS-backups
+filename_encryption = standard     # file and folder names are encrypted too
+directory_name_encryption = true
+password = <owner's encryption password — typed during rclone config>
+password2 = <owner's salt password — typed during rclone config>

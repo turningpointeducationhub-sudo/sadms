@@ -1,0 +1,33 @@
+--- a/apps/api-php/src/Domain/OrderStatus.php
++++ b/apps/api-php/src/Domain/OrderStatus.php
+@@ -62,7 +62,8 @@
+             if (!in_array($to, $permitted, true)) {
+                 return false;
+             }
+-            if ($to === 'CANCELLED' && in_array($role, self::FIELD_ROLES, true)) {
++            // P19 proposal: the same boundary for every role, Super Admin included.
++            if ($to === 'CANCELLED') {
+                 return in_array($status, self::FIELD_CANCELLABLE_FROM, true) && !$hasInvoice;
+             }
+ 
+--- a/apps/api-php/src/Domain/OrderService.php
++++ b/apps/api-php/src/Domain/OrderService.php
+@@ -305,11 +305,15 @@
+              * so a dispatch committing between the controller's read and this point cannot slip through. Office
+              * (SUPER_ADMIN) cancellation is unchanged.
+              */
+-            if ($toStatus === 'CANCELLED' && Auth::check() && in_array(Auth::role(), OrderStatus::FIELD_ROLES, true)) {
++            if ($toStatus === 'CANCELLED' && Auth::check()) {
+                 $invoiced = Database::scalar('SELECT COUNT(*) FROM invoices WHERE order_id = :id', ['id' => $orderId]);
+                 if (!in_array($from, OrderStatus::FIELD_CANCELLABLE_FROM, true) || (int) $invoiced > 0) {
+-                    throw HttpException::forbidden(
+-                        'This order has already been dispatched or invoiced. Please ask the office to handle it.');
++                    // P19 proposal: no role may cancel once the stock has left or a tax invoice exists.
++                    throw HttpException::forbidden(Auth::isAdmin()
++                        ? 'This order has been dispatched or invoiced and can no longer be cancelled. Use Delivery '
++                          . 'Reconciliation: close the undelivered quantity and issue a credit note; correct stock that '
++                          . 'physically came back with a stock adjustment.'
++                        : 'This order has already been dispatched or invoiced. Please ask the office to handle it.');
+                 }
+             }
+ 

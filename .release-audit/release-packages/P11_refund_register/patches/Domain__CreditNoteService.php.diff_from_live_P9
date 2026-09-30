@@ -1,0 +1,62 @@
+--- src/Domain/CreditNoteService.php	2026-09-26 12:17:07
++++ src/Domain/CreditNoteService.php	2026-09-26 19:22:12
+@@ -124,12 +124,6 @@
+ 
+         [$creditNoteRows, $itemsByCreditNote] = self::creditNoteHistory($tenantId, $orderId);
+ 
+-        $paymentsReceived = (string) (Database::scalar(
+-            'SELECT COALESCE(SUM(amount), 0) FROM payments
+-              WHERE tenant_id = :t AND order_id = :o AND reversed_at IS NULL',
+-            ['t' => $tenantId, 'o' => $orderId]
+-        ) ?? '0');
+-
+         $activeCreditNoteAmount = '0';
+         foreach ($creditNoteRows as $cn) {
+             if ($cn['status'] === 'ISSUED') {
+@@ -137,23 +131,9 @@
+             }
+         }
+ 
+-        $financialPosition = null;
+-        if ($invoice !== null) {
+-            $grossInvoiceAmount = (string) $invoice['total_amount'];
+-            $netReceivableAmount = Money::sub($grossInvoiceAmount, $activeCreditNoteAmount);
+-            $rawOutstanding = Money::sub($netReceivableAmount, $paymentsReceived);
+-            $outstandingAmount = Money::compare($rawOutstanding, '0') > 0 ? $rawOutstanding : '0';
+-            $excessPaidAmount = Money::compare($rawOutstanding, '0') < 0 ? Money::sub($paymentsReceived, $netReceivableAmount) : '0';
+-
+-            $financialPosition = [
+-                'grossInvoiceAmount' => Money::toFloat($grossInvoiceAmount),
+-                'activeCreditNoteAmount' => Money::toFloat($activeCreditNoteAmount),
+-                'netReceivableAmount' => Money::toFloat($netReceivableAmount),
+-                'paymentsReceived' => Money::toFloat($paymentsReceived),
+-                'outstandingAmount' => Money::toFloat($outstandingAmount),
+-                'excessPaidAmount' => Money::toFloat($excessPaidAmount),
+-            ];
+-        }
++        $financialPosition = $invoice === null ? null : OrderFinancialPosition::compute(
++            $tenantId, $orderId, (string) $invoice['total_amount'], $activeCreditNoteAmount
++        );
+ 
+         $items = [];
+         $inconsistencies = [];
+@@ -285,6 +265,19 @@
+                 static fn (array $cn): array => self::presentCreditNote($cn, $itemsByCreditNote[$cn['id']] ?? []),
+                 $creditNoteRows
+             ),
++            // 2026-09-25 refund register — kept on the SAME read screen as
++            // financialPosition rather than a separate endpoint, since a
++            // refund is only ever meaningful next to the credit-note
++            // position that created the need for it. RefundService owns
++            // the query; CreditNoteService only embeds it.
++            'refunds' => RefundService::historyForOrder($tenantId, $orderId),
++            // 2026-09-26 — which refund mutations THIS deployment exposes
++            // (enabled only on the routes.php line that registers them). The
++            // screen offers "Record completed refund"/"Correct" only when
++            // recordRefund is true, so removing those route lines (the
++            // recovery kill switch) hides the actions while every balance
++            // above stays refund-aware.
++            'capabilities' => \App\Support\Capabilities::all(),
+         ];
+     }
+ 

@@ -1,0 +1,6 @@
+self-test st20260927T192304Z (restore point of 2026-11-15)
+ok: replaced photo recovered from the older restore point — sha256 6eeb7ef6958d9e86… matches version 1
+ok: deleted photo recovered from the older restore point — sha256 e05e56e1ca508c63… matches
+ok: current mirror holds the replacement (version 2)
+ok: deleted photo is absent from the current mirror
+RESULT: PASS

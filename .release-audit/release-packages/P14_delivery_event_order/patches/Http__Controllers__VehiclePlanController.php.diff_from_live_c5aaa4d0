@@ -1,0 +1,11 @@
+--- src/Http/Controllers/VehiclePlanController.php	2026-09-24 15:28:43
++++ src/Http/Controllers/VehiclePlanController.php	2026-09-27 18:09:37
+@@ -678,7 +678,7 @@
+         $eventRows = Database::select(
+             "SELECT order_id, event_type FROM delivery_events
+               WHERE vehicle_plan_id IN ($placeholders) AND order_id IS NOT NULL
+-              ORDER BY created_at ASC",
++              ORDER BY created_at ASC, order_event_seq ASC, id ASC",
+             $planIds
+         );
+         $latestEventByOrder = DeliveryProgressClassifier::latestEventByOrder($eventRows);

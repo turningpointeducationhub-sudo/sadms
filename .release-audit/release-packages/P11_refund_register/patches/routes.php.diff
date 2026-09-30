@@ -1,0 +1,28 @@
+--- src/routes.php (live e6718b3e)
++++ src/routes.php (live + P11)
+@@ -29,6 +29,7 @@
+ use App\Http\Controllers\OrderExportController;
+ use App\Http\Controllers\PaymentController;
+ use App\Http\Controllers\PaymentReportController;
++use App\Http\Controllers\RefundController;
+ use App\Http\Controllers\PodEvidenceController;
+ use App\Http\Controllers\ProductController;
+ use App\Http\Controllers\RateChangeRequestController;
+@@ -219,6 +220,17 @@
+ // immediately above, not the documents/ namespace. Read-only: no
+ // DocumentNumber consumption, no credit_notes/credit_note_items mutation.
+ $router->get('/orders/{id}/credit-notes/{creditNoteId}/document.pdf', [new DocumentController(), 'creditNote'], ['SUPER_ADMIN']);
++// 2026-09-25 refund register — owner policy: a completed, EXTERNAL cash/bank
++// payout, recorded after the fact. No payment gateway, no transfer
++// initiated by either route below. SUPER_ADMIN only. Writes only `refunds`
++// + `audit_logs` — never payments, orders.paid_amount, credit_notes, or
++// retailers.outstanding_amount. The screen shows "Record completed refund"
++// and "Correct" only while RECORD_REFUND is enabled here AND a refund is due.
++// RECOVERY KILL SWITCH: removing the three lines below disables refund
++// mutations only — every balance, limit and history view stays refund-aware.
++$router->post('/orders/{id}/refunds', [new RefundController(), 'record'], ['SUPER_ADMIN']);
++$router->post('/orders/{id}/refunds/{refundId}/correct', [new RefundController(), 'correct'], ['SUPER_ADMIN']);
++\App\Support\Capabilities::enable(\App\Support\Capabilities::RECORD_REFUND);
+ 
+ // ---- Retailers --------------------------------------------------------
+ $retailers = new RetailerController();

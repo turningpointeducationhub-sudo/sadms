@@ -1,0 +1,238 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * Blue/white enterprise palette, expressed as HSL channel triplets so Tailwind
+ * can apply opacity modifiers (bg-primary/10) to any of them.
+ *
+ * Both themes are defined here rather than only light, because a dashboard is
+ * something people leave open all day and dark mode is a genuine comfort
+ * feature, not decoration.
+ */
+@layer base {
+  :root {
+    --background: 210 20% 98%;
+    --foreground: 215 28% 17%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 215 28% 17%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 215 28% 17%;
+
+    /* Brighter/more saturated than the original 205 65% 34% — same hue
+       family as the rest of this palette (sidebar/accent stay at ~205-208),
+       just pushed to read unmistakably as "clear blue" rather than a muted
+       navy, per an explicit client request that action buttons be clearly
+       visible. White text stays comfortably high-contrast at this lightness
+       (darker than Tailwind's own blue-600 reference, which already passes
+       WCAG AA with white text). */
+    --primary: 205 85% 42%;
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 210 30% 95%;
+    --secondary-foreground: 215 28% 25%;
+
+    --muted: 210 25% 96%;
+    --muted-foreground: 215 15% 45%;
+
+    --accent: 205 60% 94%;
+    --accent-foreground: 205 65% 28%;
+
+    --destructive: 0 72% 45%;
+    --destructive-foreground: 0 0% 100%;
+
+    --success: 152 66% 30%;
+    --success-foreground: 0 0% 100%;
+
+    --warning: 32 90% 38%;
+    --warning-foreground: 0 0% 100%;
+
+    --border: 214 20% 88%;
+    --input: 214 20% 88%;
+    --ring: 205 85% 42%;
+
+    --sidebar: 208 55% 22%;
+    --sidebar-foreground: 205 30% 88%;
+    --sidebar-accent: 205 60% 34%;
+    --sidebar-muted: 205 20% 60%;
+
+    --radius: 0.5rem;
+  }
+
+  .dark {
+    --background: 215 30% 9%;
+    --foreground: 210 20% 92%;
+
+    --card: 215 28% 13%;
+    --card-foreground: 210 20% 92%;
+
+    --popover: 215 28% 13%;
+    --popover-foreground: 210 20% 92%;
+
+    --primary: 205 85% 58%;
+    --primary-foreground: 215 30% 10%;
+
+    --secondary: 215 25% 19%;
+    --secondary-foreground: 210 20% 88%;
+
+    --muted: 215 25% 17%;
+    --muted-foreground: 215 15% 62%;
+
+    --accent: 205 40% 22%;
+    --accent-foreground: 205 70% 80%;
+
+    --destructive: 0 62% 52%;
+    --destructive-foreground: 0 0% 100%;
+
+    --success: 152 50% 45%;
+    --success-foreground: 0 0% 100%;
+
+    --warning: 32 80% 55%;
+    --warning-foreground: 215 30% 10%;
+
+    --border: 215 22% 22%;
+    --input: 215 22% 24%;
+    --ring: 205 85% 55%;
+
+    --sidebar: 215 32% 11%;
+    --sidebar-foreground: 210 18% 82%;
+    --sidebar-accent: 205 55% 30%;
+    --sidebar-muted: 215 15% 50%;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html {
+    /*
+     * Inter's own optical-size axis. Lets the typeface tighten spacing and
+     * thin its strokes slightly as text gets larger, which is why a heading
+     * set in it reads as designed rather than as body text scaled up.
+     */
+    font-optical-sizing: auto;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+
+    /*
+     * Inter character variants, chosen for a screen full of codes and figures:
+     *   cv02  open-tailed 'l'      — 'l' vs '1' vs 'I' in SKUs and GSTINs
+     *   cv03  open '6'/'9'
+     *   cv04  straight-tailed 'y'
+     *   cv11  single-storey 'a'    — steadier at small sizes in dense tables
+     *   ss03  disambiguated forms
+     * `zero` slashes the zero, which matters when someone is reading an
+     * invoice number aloud down a phone line.
+     */
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11', 'ss03';
+    letter-spacing: -0.006em;
+    text-rendering: optimizeLegibility;
+  }
+
+  /*
+   * Headings tighten as they grow.
+   *
+   * Inter is drawn on a fairly wide default track, which reads well at 13px
+   * and loose at 26px. Negative tracking scaled to size is what separates a
+   * considered interface from one that simply picked a nice font.
+   */
+  h1, h2, h3, h4 {
+    letter-spacing: -0.021em;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11', 'ss03';
+  }
+
+  /* Tabular figures keep currency columns aligned as values change. */
+  .tabular {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: 'tnum', 'zero', 'cv02', 'cv03';
+    letter-spacing: -0.012em;
+  }
+
+  /*
+   * The display treatment for a headline metric.
+   *
+   * Semibold rather than bold: at 28px+ Inter's bold is heavy enough to shout,
+   * and an enterprise dashboard that shouts every figure has no way left to
+   * emphasise the one that matters.
+   */
+  .metric {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: 'tnum', 'zero';
+    font-weight: 600;
+    letter-spacing: -0.028em;
+    line-height: 1.1;
+  }
+
+  /* Small-caps-ish label used above every figure. */
+  .eyebrow {
+    font-size: 0.6875rem;
+    line-height: 1rem;
+    font-weight: 600;
+    letter-spacing: 0.055em;
+    text-transform: uppercase;
+  }
+
+  /* Codes, SKUs, invoice numbers — anything read character by character. */
+  .code {
+    font-variant-numeric: tabular-nums slashed-zero;
+    font-feature-settings: 'tnum', 'zero', 'ss03';
+    letter-spacing: 0.005em;
+  }
+}
+
+@layer base {
+  /*
+   * One visible focus ring for the whole product.
+   *
+   * :focus-visible rather than :focus, so a mouse click does not leave a ring
+   * behind but a Tab press always does — keyboard users are the ones who
+   * cannot see where they are without it.
+   */
+  :where(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+    border-radius: calc(var(--radius) - 2px);
+  }
+
+  /* Selection in the brand colour rather than the browser default blue. */
+  ::selection {
+    background: hsl(var(--primary) / 0.18);
+  }
+}
+
+@layer components {
+  .scrollbar-thin {
+    scrollbar-width: thin;
+    scrollbar-color: hsl(var(--border)) transparent;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar-thumb {
+    background-color: hsl(var(--border));
+    border-radius: 4px;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+/* Respect users who have asked the OS to reduce motion. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

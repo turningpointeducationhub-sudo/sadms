@@ -1,0 +1,14 @@
+--- src/Domain/CreditNoteService.php	2026-09-26 20:18:34
++++ src/Domain/CreditNoteService.php (P12)
+@@ -556,6 +556,11 @@
+             // reaches this line at all (the idempotency-key lookup above returns early, before any write).
+             DocumentSellerSnapshot::captureAtIssue($tenantId, 'CREDIT_NOTE', $creditNoteId);
+ 
++            // 2026-09-26 — a credit note lowers the net invoice, so the order's settlement status can change
++            // (PARTIAL → PAID / REFUND_DUE / CREDITED). Refreshed here, under the order lock taken above.
++            // Money records are untouched: this rewrites only the orders.paid_amount/payment_status cache.
++            PaymentService::refreshPaymentState($tenantId, $order);
++
+             Audit::record(
+                 'credit_note_issued', 'order', $orderId,
+                 'Credit note ' . $creditNoteNumber . ' issued against invoice ' . $invoice['invoice_number'],

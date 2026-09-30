@@ -1,0 +1,760 @@
+import { formatCurrency, formatNumber } from '@sfa/shared';
+
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
+import { ArrowLeft, Minus, Plus, Search, ShoppingCart, Trash2 } from 'lucide-react';
+
+import * as React from 'react';
+
+import { useNavigate } from 'react-router-dom';
+
+import { toast } from 'sonner';
+
+import {
+
+  Badge, Button, Card, CardContent, CardHeader, CardTitle, EmptyState, Field, Input,
+
+  LoadingBlock, PageHeader, Select,
+
+} from '@/components/ui';
+
+import { useDebounced } from '@/hooks/useListParams';
+
+import { useOptions } from '@/hooks/useOptions';
+
+import { apiList, apiPost, parseApiError } from '@/lib/api';
+
+import { useAuth } from '@/store/auth';
+
+
+
+interface ProductOption {
+
+  id: string;
+
+  sku: string;
+
+  name: string;
+
+  retailerPrice: number;
+
+  mrp: number;
+
+  weightKg: number;
+
+  volumeLtr: number;
+
+  stockQty: number;
+
+  minOrderQty: number;
+
+  isTaxInclusive: boolean;
+
+  unit: { code: string } | null;
+
+  taxRate: { rate: number } | null;
+
+}
+
+
+
+
+
+interface CartLine {
+
+  product: ProductOption;
+
+  quantity: number;
+
+}
+
+
+
+/**
+
+ * Order capture.
+
+ *
+
+ * Totals are computed client-side for immediate feedback, but the server
+
+ * recomputes everything on submit — prices, tax and stock are all re-read
+
+ * there. This preview is a convenience, never the source of truth; a stale
+
+ * price in the browser must not become the price on the invoice.
+
+ */
+
+export function NewOrderPage() {
+
+  const navigate = useNavigate();
+
+  const queryClient = useQueryClient();
+
+  const user = useAuth((state) => state.user);
+
+  const isRetailer = user?.role === 'RETAILER';
+
+
+
+  const [retailerId, setRetailerId] = React.useState(isRetailer ? (user?.retailerId ?? '') : '');
+
+  const [search, setSearch] = React.useState('');
+
+  const [notes, setNotes] = React.useState('');
+
+  const [lines, setLines] = React.useState<CartLine[]>([]);
+
+
+
+  const debouncedSearch = useDebounced(search);
+
+
+
+  // Complete list, not a page of it — a salesperson must be able to find any
+
+  // of their shops, including the 101st.
+
+  const retailers = useOptions('/retailers', { enabled: !isRetailer });
+
+
+
+  const products = useQuery({
+
+    queryKey: ['products', 'order-catalogue', debouncedSearch],
+
+    queryFn: () => apiList<ProductOption>('/products', {
+
+      perPage: 25, isActive: true, ...(debouncedSearch ? { search: debouncedSearch } : {}),
+
+    }),
+
+    staleTime: 30_000,
+
+  });
+
+
+
+  const placeOrder = useMutation({
+
+    mutationFn: () => apiPost<{ id: string; orderNumber: string }>('/orders', {
+
+      retailerId,
+
+      notes: notes || null,
+
+      items: lines.map((line) => ({ productId: line.product.id, quantity: line.quantity })),
+
+    }),
+
+    onSuccess: async (order) => {
+
+      toast.success(`Order ${order.orderNumber} placed.`);
+
+      await queryClient.invalidateQueries({ queryKey: ['orders'] });
+
+      await queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+
+      navigate(`/orders/${order.id}`);
+
+    },
+
+    onError: (error) => toast.error(parseApiError(error).message),
+
+  });
+
+
+
+  function addLine(product: ProductOption) {
+
+    setLines((current) => {
+
+      const existing = current.find((line) => line.product.id === product.id);
+
+
+
+      // Adding the same product twice increments rather than duplicating —
+
+      // the API rejects duplicate lines outright.
+
+      if (existing) {
+
+        return current.map((line) =>
+
+          line.product.id === product.id ? { ...line, quantity: line.quantity + 1 } : line,
+
+        );
+
+      }
+
+
+
+      return [...current, { product, quantity: Math.max(1, product.minOrderQty) }];
+
+    });
+
+  }
+
+
+
+  function setQuantity(productId: string, quantity: number) {
+
+    setLines((current) =>
+
+      current
+
+        .map((line) => (line.product.id === productId ? { ...line, quantity } : line))
+
+        .filter((line) => line.quantity > 0),
+
+    );
+
+  }
+
+
+
+  // Mirrors lib/gst.ts: an inclusive price has the tax backed OUT of it, not
+
+  // added on top.
+
+  const totals = lines.reduce(
+
+    (sum, line) => {
+
+      const gross = line.quantity * line.product.retailerPrice;
+
+      const rate = line.product.taxRate?.rate ?? 0;
+
+      const taxable = line.product.isTaxInclusive ? (gross * 100) / (100 + rate) : gross;
+
+      const tax = taxable * (rate / 100);
+
+
+
+      return {
+
+        gross: sum.gross + (line.product.isTaxInclusive ? gross : gross + tax),
+
+        taxable: sum.taxable + taxable,
+
+        tax: sum.tax + tax,
+
+        weight: sum.weight + line.quantity * line.product.weightKg,
+
+        volume: sum.volume + line.quantity * line.product.volumeLtr,
+
+        units: sum.units + line.quantity,
+
+      };
+
+    },
+
+    { gross: 0, taxable: 0, tax: 0, weight: 0, volume: 0, units: 0 },
+
+  );
+
+
+
+  const selectedRetailer = retailers.data?.find((row) => row.id === retailerId);
+
+  const creditLimit = Number(selectedRetailer?.creditLimit ?? 0);
+
+  const outstanding = Number(selectedRetailer?.outstandingAmount ?? 0);
+
+  const creditRemaining = selectedRetailer ? creditLimit - outstanding : null;
+
+  const overCredit =
+
+    selectedRetailer !== undefined && creditLimit > 0 && totals.gross > (creditRemaining ?? 0);
+
+
+
+  const canSubmit = Boolean(retailerId) && lines.length > 0 && !placeOrder.isPending;
+
+
+
+  return (
+
+    <>
+
+      <PageHeader
+
+        title="New order"
+
+        description="Prices, tax and stock are re-checked on the server when the order is placed."
+
+        actions={
+
+          <>
+
+            <Button variant="outline" onClick={() => navigate('/orders')}>
+
+              <ArrowLeft /> Back
+
+            </Button>
+
+            <Button disabled={!canSubmit} loading={placeOrder.isPending} onClick={() => placeOrder.mutate()}>
+
+              <ShoppingCart /> Place order
+
+            </Button>
+
+          </>
+
+        }
+
+      />
+
+
+
+      <div className="grid gap-4 xl:grid-cols-3">
+
+        {/* ---- Catalogue ---- */}
+
+        <div className="space-y-4 xl:col-span-2">
+
+          <Card>
+
+            <CardHeader>
+
+              <CardTitle>Catalogue</CardTitle>
+
+            </CardHeader>
+
+            <CardContent className="space-y-3">
+
+              <div className="relative">
+
+                <Search className="pointer-events-none absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
+
+                <Input
+
+                  className="pl-8"
+
+                  placeholder="Search by name, SKU or barcode…"
+
+                  value={search}
+
+                  onChange={(event) => setSearch(event.target.value)}
+
+                  aria-label="Search catalogue"
+
+                />
+
+              </div>
+
+
+
+              {products.isLoading ? (
+
+                <LoadingBlock />
+
+              ) : (products.data?.data.length ?? 0) === 0 ? (
+
+                <EmptyState title="No products match" description="Try a different search term." />
+
+              ) : (
+
+                <ul className="divide-y divide-border">
+
+                  {products.data?.data.map((product) => {
+
+                    const inCart = lines.find((line) => line.product.id === product.id);
+                    const outOfStock = product.stockQty <= 0;
+                    const currentQty = inCart ? inCart.quantity : 1;
+                    const minQty = Math.max(1, product.minOrderQty);
+                    const maxQty = product.stockQty > 0 ? product.stockQty : minQty;
+
+                    return (
+                      <li key={product.id} className="flex items-center gap-3 py-2.5">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium">{product.name}</p>
+                          <p className="truncate text-xs text-muted-foreground">
+                            {product.sku} · {formatCurrency(product.retailerPrice)} ·{' '}
+                            {formatNumber(product.weightKg, 3)} KG
+                            {product.taxRate && ` · GST ${product.taxRate.rate}%`}
+                          </p>
+                        </div>
+                        <div className="shrink-0 text-right">
+                          <p className={`text-xs ${outOfStock ? 'font-medium text-destructive' : 'text-muted-foreground'}`}>
+                            {outOfStock ? 'Out of stock' : `${formatNumber(product.stockQty)} in stock`}
+                          </p>
+                        </div>
+                        <div className="shrink-0 flex items-center gap-2">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={outOfStock || currentQty >= maxQty}
+                            aria-label="Decrease quantity"
+                            onClick={() => setLines((current) =>
+                              current.map((line) =>
+                                line.product.id === product.id
+                                  ? { ...line, quantity: Math.max(minQty, line.quantity - 1) }
+                                  : line,
+                              ),
+                            )}
+                          >
+                            <Minus />
+                          </Button>
+                          <Input
+                            type="number"
+                            className="h-7 w-16 text-center"
+                            value={currentQty}
+                            min={minQty}
+                            max={maxQty}
+                            onChange={(event) =>
+                              setLines((current) =>
+                                current.map((line) =>
+                                  line.product.id === product.id
+                                    ? { ...line, quantity: Math.max(minQty, Math.min(maxQty, Number(event.target.value))) }
+                                    : line,
+                                ),
+                              )}
+                            aria-label={`Quantity for ${product.name}`}
+                          />
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={outOfStock || currentQty >= maxQty}
+                            aria-label="Increase quantity"
+                            onClick={() => setLines((current) =>
+                              current.map((line) =>
+                                line.product.id === product.id
+                                  ? { ...line, quantity: Math.min(maxQty, line.quantity + 1) }
+                                  : line,
+                              ),
+                            )}
+                          >
+                            <Plus />
+                          </Button>
+                        </div>
+                        <Button
+                          size="sm"
+                          variant={inCart ? 'secondary' : 'outline'}
+                          disabled={outOfStock}
+                          onClick={() => addLine(product)}
+                        >
+                          <Plus /> {inCart ? `×${inCart.quantity}` : 'Add'}
+                        </Button>
+                      </li>
+                    );
+                  })}
+                  )}
+                </ul>
+
+              )}
+
+            </CardContent>
+
+          </Card>
+
+        </div>
+
+
+
+        {/* ---- Cart ---- */}
+
+        <div className="space-y-4">
+
+          <Card>
+
+            <CardHeader>
+
+              <CardTitle>Order details</CardTitle>
+
+            </CardHeader>
+
+            <CardContent className="space-y-3">
+
+              {!isRetailer && (
+
+                <Field label="Retailer" htmlFor="retailer" required>
+
+                  <Select
+
+                    id="retailer"
+
+                    value={retailerId}
+
+                    onChange={(event) => setRetailerId(event.target.value)}
+
+                  >
+
+                    <option value="">Select a shop…</option>
+
+                    {(retailers.data ?? []).map((row) => (
+
+                      <option key={row.id} value={row.id}>
+
+                        {row.label} ({row.sublabel})
+
+                      </option>
+
+                    ))}
+
+                  </Select>
+
+                </Field>
+
+              )}
+
+
+
+              {selectedRetailer && creditLimit > 0 && (
+
+                <div className={`rounded-md border p-2.5 text-xs ${
+
+                  overCredit ? 'border-destructive/40 bg-destructive/10 text-destructive'
+
+                    : 'border-border bg-muted/40 text-muted-foreground'
+
+                }`}>
+
+                  Credit remaining: <span className="font-medium">{formatCurrency(creditRemaining ?? 0)}</span>
+
+                  {overCredit && <p className="mt-0.5 font-medium">This order exceeds the credit limit and will be rejected.</p>}
+
+                </div>
+
+              )}
+
+
+
+              <Field label="Notes" htmlFor="notes">
+
+                <Input
+
+                  id="notes"
+
+                  value={notes}
+
+                  onChange={(event) => setNotes(event.target.value)}
+
+                  placeholder="Delivery instructions…"
+
+                  maxLength={1000}
+
+                />
+
+              </Field>
+
+            </CardContent>
+
+          </Card>
+
+
+
+          <Card>
+
+            <CardHeader>
+
+              <CardTitle>Cart ({lines.length})</CardTitle>
+
+            </CardHeader>
+
+            <CardContent className="p-0">
+
+              {lines.length === 0 ? (
+
+                <EmptyState
+
+                  icon={<ShoppingCart className="size-7" />}
+
+                  title="Cart is empty"
+
+                  description="Add products from the catalogue."
+
+                />
+
+              ) : (
+
+                <ul className="divide-y divide-border">
+
+                  {lines.map((line) => (
+
+                    <li key={line.product.id} className="px-4 py-2.5">
+
+                      <div className="flex items-start justify-between gap-2">
+
+                        <div className="min-w-0">
+
+                          <p className="truncate text-sm font-medium">{line.product.name}</p>
+
+                          <p className="text-xs text-muted-foreground">
+
+                            {formatCurrency(line.product.retailerPrice)} × {line.quantity}
+
+                          </p>
+
+                        </div>
+
+                        <span className="shrink-0 text-sm font-medium tabular">
+
+                          {formatCurrency(line.quantity * line.product.retailerPrice)}
+
+                        </span>
+
+                      </div>
+
+
+
+                      <div className="mt-1.5 flex items-center gap-1">
+
+                        <Button
+
+                          size="icon"
+
+                          variant="outline"
+
+                          className="size-7"
+
+                          aria-label="Decrease quantity"
+
+                          onClick={() => setQuantity(line.product.id, line.quantity - 1)}
+
+                        >
+
+                          <Minus />
+
+                        </Button>
+
+                        <Input
+
+                          type="number"
+
+                          className="h-7 w-16 text-center"
+
+                          value={line.quantity}
+
+                          min={1}
+
+                          max={line.product.stockQty}
+
+                          onChange={(event) => setQuantity(line.product.id, Number(event.target.value))}
+
+                          aria-label={`Quantity for ${line.product.name}`}
+
+                        />
+
+                        <Button
+
+                          size="icon"
+
+                          variant="outline"
+
+                          className="size-7"
+
+                          aria-label="Increase quantity"
+
+                          disabled={line.quantity >= line.product.stockQty}
+
+                          onClick={() => setQuantity(line.product.id, line.quantity + 1)}
+
+                        >
+
+                          <Plus />
+
+                        </Button>
+
+                        <Button
+
+                          size="icon"
+
+                          variant="ghost"
+
+                          className="ml-auto size-7 text-destructive"
+
+                          aria-label={`Remove ${line.product.name}`}
+
+                          onClick={() => setQuantity(line.product.id, 0)}
+
+                        >
+
+                          <Trash2 />
+
+                        </Button>
+
+                      </div>
+
+
+
+                      {line.quantity > line.product.stockQty && (
+
+                        <Badge tone="danger" className="mt-1.5">
+
+                          Only {formatNumber(line.product.stockQty)} in stock
+
+                        </Badge>
+
+                      )}
+
+                    </li>
+
+                  ))}
+
+                </ul>
+
+              )}
+
+            </CardContent>
+
+
+
+            {lines.length > 0 && (
+
+              <div className="space-y-1.5 border-t border-border p-4 text-sm">
+
+                <div className="flex justify-between text-muted-foreground">
+
+                  <span>Taxable value</span>
+
+                  <span className="tabular">{formatCurrency(totals.taxable)}</span>
+
+                </div>
+
+                <div className="flex justify-between text-muted-foreground">
+
+                  <span>GST</span>
+
+                  <span className="tabular">{formatCurrency(totals.tax)}</span>
+
+                </div>
+
+                <div className="flex justify-between border-t border-border pt-1.5 text-base font-semibold">
+
+                  <span>Total</span>
+
+                  <span className="tabular">{formatCurrency(totals.gross)}</span>
+
+                </div>
+
+                <div className="flex justify-between pt-1 text-xs text-muted-foreground">
+
+                  <span>{formatNumber(totals.units)} units</span>
+
+                  <span>
+
+                    {formatNumber(totals.weight, 3)} KG
+
+                    {totals.volume > 0 && ` · ${formatNumber(totals.volume, 2)} L`}
+
+                  </span>
+
+                </div>
+
+              </div>
+
+            )}
+
+          </Card>
+
+        </div>
+
+      </div>
+
+    </>
+
+  );
+
+}

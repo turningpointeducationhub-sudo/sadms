@@ -1,0 +1,90 @@
+--- production/src/Domain/OrderService.php
++++ package/src/Domain/OrderService.php
+@@ -175,9 +175,22 @@
+ 
+             // Credit limit, checked at capture rather than at dispatch: the
+             // time to refuse an order is while the rep is still in the shop.
++            //
++            // Checked against EXPOSURE (RetailerExposure::forRetailer(), 2026-09-22), never the raw
++            // retailers.outstanding_amount column directly: that column is a lifetime, never-decreasing
++            // total of delivered value (see addOutstanding()/creditDeliveredQuantities() below), so
++            // comparing IT to the limit meant a retailer who had fully paid every order they were ever
++            // delivered could still be refused a new one. Exposure = outstanding_amount minus this
++            // retailer's own active (non-reversed) payments, floored at zero — see that class's own
++            // docblock for why credit notes are deliberately NOT part of this subtraction.
+             $limit = (string) $retailer['credit_limit'];
+             if (Money::compare($limit, '0') > 0) {
+-                $projected = Money::add((string) $retailer['outstanding_amount'], $totals['total']);
++                // $retailer was already found above, in this same transaction, so this cannot be null.
++                $exposureRow = RetailerExposure::forRetailer($tenantId, $retailerId);
++                if ($exposureRow === null) {
++                    throw HttpException::notFound('Retailer');
++                }
++                $projected = Money::add($exposureRow['exposure'], $totals['total']);
+ 
+                 if (Money::compare($projected, $limit) > 0) {
+                     throw HttpException::businessRule('retailerId',
+@@ -351,6 +364,63 @@
+                 }
+             }
+ 
++            /*
++             * restoreStock() below always credits the FULL ordered quantity back — correct only when NOTHING has
++             * happened to the dispatched stock since. That stops being true the moment any of these exist for the
++             * order, because each already accounts for part of the ordered quantity outside restoreStock()'s
++             * all-or-nothing assumption:
++             *   - delivery_event_items.delivered_qty > 0 — some quantity is physically with the customer, not in
++             *     the warehouse to "restore".
++             *   - delivery_rejection_returns, unreversed — a rejected quantity was already resolved, either
++             *     physically restocked (RESTOCK — crediting it again here would double it) or destroyed/lost
++             *     (WRITTEN_OFF — it was never back in the warehouse to restore at all).
++             *   - partial_delivery_closures, unreversed — a remainder was formally written off as an undeliverable
++             *     shortfall (Close remaining quantity); it never came back either.
++             * Scoped to DISPATCHED/OUT_FOR_DELIVERY, the same "did stock actually leave" condition restoreStock()
++             * itself is guarded by below — for any earlier status none of these tables can hold a row for this
++             * order, so the extra reads would be pure overhead.
++             *
++             * The LEGACY delivery path (no `items` in the request — DriverPortalService::deliverOrder(), the only
++             * path every currently-deployed Driver app has ever used) cannot produce a state this blocks: it is
++             * all-or-nothing, moving DISPATCHED/OUT_FOR_DELIVERY straight to DELIVERED (a status
++             * OrderStatus::TRANSITIONS never allows into CANCELLED) in the very same transaction, or leaving a
++             * FAILED delivery_events row that writes no delivery_event_items at all. So a plain "reverse the
++             * dispatch, nothing has happened since" cancellation — the only kind that legacy path can ever leave
++             * behind — is exactly what this check leaves alone.
++             *
++             * Race safety: every writer of these three tables (this method, DriverPortalService::deliverOrder(),
++             * DeliveryReturnService::receiveReturn(), DeliveryReconciliationService::closeRemaining()) locks this
++             * SAME `orders` row (Database::lockRow(), above) before touching anything else, so a concurrent
++             * delivery/return/closure and a concurrent cancel always serialize on that lock — whichever commits
++             * first is what this check (and restoreStock() below) sees; there is no window where a genuinely
++             * concurrent request bypasses it.
++             */
++            if ($toStatus === 'CANCELLED' && in_array($from, ['DISPATCHED', 'OUT_FOR_DELIVERY'], true)) {
++                $deliveredQty = Database::scalar(
++                    'SELECT COALESCE(SUM(dei.delivered_qty), 0)
++                       FROM delivery_event_items dei
++                       JOIN delivery_events de ON de.id = dei.delivery_event_id
++                      WHERE de.tenant_id = :t AND de.order_id = :o',
++                    ['t' => $tenantId, 'o' => $orderId]
++                );
++                $returnCount = Database::scalar(
++                    'SELECT COUNT(*) FROM delivery_rejection_returns
++                      WHERE tenant_id = :t AND order_id = :o AND reversed_at IS NULL',
++                    ['t' => $tenantId, 'o' => $orderId]
++                );
++                $closureCount = Database::scalar(
++                    'SELECT COUNT(*) FROM partial_delivery_closures
++                      WHERE tenant_id = :t AND order_id = :o AND reversed_at IS NULL',
++                    ['t' => $tenantId, 'o' => $orderId]
++                );
++
++                if (Money::compare((string) $deliveredQty, '0') > 0 || (int) $returnCount > 0 || (int) $closureCount > 0) {
++                    throw HttpException::conflict(
++                        'Part of this order has already been delivered, returned or closed. Use Close remaining '
++                        . 'quantity or Receive return to resolve what is left, instead of cancelling the order.');
++                }
++            }
++
+             if ($toStatus === 'CANCELLED' || $toStatus === 'REJECTED') {
+                 $updates['cancelled_at'] = $now;
+                 $updates['cancel_reason'] = $remarks;

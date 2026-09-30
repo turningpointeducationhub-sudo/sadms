@@ -1,0 +1,9 @@
+--- src/routes.php (P4 live)
++++ src/routes.php (P4 disabled)
+@@ -208,4 +208,4 @@
+ // stock/invoice/payment/vehicle-plan mutation.
+-$router->post('/orders/{id}/delivery-reconciliation/close-remaining', [new DeliveryReconciliationController(), 'closeRemaining'], ['SUPER_ADMIN']);
+-\App\Support\Capabilities::enable(\App\Support\Capabilities::CLOSE_REMAINING);
++// P4 DISABLED (future closures stopped; existing closures untouched): $router->post('/orders/{id}/delivery-reconciliation/close-remaining', [new DeliveryReconciliationController(), 'closeRemaining'], ['SUPER_ADMIN']);
++// P4 DISABLED (future closures stopped; existing closures untouched): \App\Support\Capabilities::enable(\App\Support\Capabilities::CLOSE_REMAINING);
+ 

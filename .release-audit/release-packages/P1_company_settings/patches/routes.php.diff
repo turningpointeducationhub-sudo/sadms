@@ -1,0 +1,27 @@
+--- production/src/routes.php
++++ package/src/routes.php
+@@ -14,9 +14,10 @@
+ use App\Http\Controllers\AttendanceController;
+ use App\Http\Controllers\AuthController;
+ use App\Http\Controllers\BeatChangeRequestController;
+-use App\Http\Controllers\CreditNoteController;
+ use App\Http\Controllers\IncentiveController;
+ use App\Http\Controllers\MastersController;
++use App\Http\Controllers\CompanyController;
++use App\Http\Controllers\CreditNoteController;
+ use App\Http\Controllers\DashboardController;
+ use App\Http\Controllers\DeliveryReconciliationController;
+ use App\Http\Controllers\DocumentController;
+@@ -383,6 +384,12 @@
+ // ---- Uploads ----------------------------------------------------------
+ // Delivery is not routed here: Apache serves /uploads as static files, and
+ // public/uploads/.htaccess makes that directory non-executable.
++// Company settings — the seller identity printed on documents. SUPER_ADMIN
++// only, and always the caller's own tenant (no id in the path).
++$company = new CompanyController();
++$router->get('/company', [$company, 'show'], ['SUPER_ADMIN']);
++$router->patch('/company', [$company, 'update'], ['SUPER_ADMIN']);
++
+ $uploads = new UploadController();
+ $router->post('/files/images', [$uploads, 'store'], ['SUPER_ADMIN', 'SALES_EXECUTIVE']);
+ 

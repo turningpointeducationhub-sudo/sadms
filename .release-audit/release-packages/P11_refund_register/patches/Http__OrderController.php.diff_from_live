@@ -1,0 +1,59 @@
+--- src/Http/Controllers/OrderController.php	2026-09-26 20:11:18
++++ src/Http/Controllers/OrderController.php	2026-09-26 19:20:15
+@@ -11,6 +11,7 @@
+ use App\Core\Request;
+ use App\Core\Response;
+ use App\Core\Validator;
++use App\Domain\OrderFinancialPosition;
+ use App\Domain\OrderService;
+ use App\Domain\OrderStatus;
+ use App\Domain\PodEvidenceService;
+@@ -106,8 +107,10 @@
+             }
+         }
+ 
++        $positions = OrderFinancialPosition::collectibleForOrders(Auth::tenantId(), $rows);
++
+         Response::paginated(
+-            array_map(fn (array $row): array => $this->presentRow($row, $podStatusByOrder[$row['id']] ?? null), $rows),
++            array_map(fn (array $row): array => $this->presentRow($row, $podStatusByOrder[$row['id']] ?? null, $positions[$row['id']] ?? null), $rows),
+             $total, $query->page, $query->perPage
+         );
+     }
+@@ -272,7 +275,9 @@
+             ['t' => Auth::tenantId()]
+         );
+ 
+-        Response::json(array_map([$this, 'presentRow'], $rows));
++        $positions = OrderFinancialPosition::collectibleForOrders(Auth::tenantId(), $rows);
++
++        Response::json(array_map(fn (array $row): array => $this->presentRow($row, null, $positions[$row['id']] ?? null), $rows));
+     }
+ 
+     // -----------------------------------------------------------------
+@@ -323,7 +328,7 @@
+      *        per-row query. Null for any non-Admin caller, or omitted
+      *        entirely (never present in the response) rather than guessed.
+      */
+-    private function presentRow(array $row, ?string $podStatus = null): array
++    private function presentRow(array $row, ?string $podStatus = null, ?array $position = null): array
+     {
+         $out = Presenter::row(array_diff_key($row, ['items' => 1, 'statusHistory' => 1]));
+ 
+@@ -337,8 +342,15 @@
+          * way, no extra payments query per row (index() would otherwise be
+          * N+1 across a page of orders). paid_amount is itself a cache
+          * PaymentService keeps in sync, never read fresh from payments here.
++         *
++         * 2026-09-26 — balance is the COLLECTIBLE amount
++         * (OrderFinancialPosition: issued invoice total once invoiced, minus
++         * issued credit notes, net of refunds; order total before invoicing),
++         * the same figure PaymentService::create() enforces. Lists pass a
++         * batched position; a single row computes its own (3 small queries).
+          */
+-        $out['balance'] = Money::toFloat(Money::money(Money::sub((string) $row['total_amount'], (string) $row['paid_amount'])));
++        $position ??= OrderFinancialPosition::collectibleForOrders((string) $row['tenant_id'], [$row])[(string) $row['id']];
++        $out['balance'] = Money::toFloat($position['outstanding']);
+ 
+         // Shapes the React app already expects from the Node API.
+         $out['retailer'] = [

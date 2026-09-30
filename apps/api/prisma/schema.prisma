@@ -1,0 +1,1420 @@
+// =====================================================================
+// Sales Force Automation & Order Management System
+// =====================================================================
+//
+// DESIGN RULES followed throughout this schema:
+//
+//  1. MULTI-TENANCY. Every business table carries `tenantId`. Uniqueness is
+//     always scoped to the tenant (@@unique([tenantId, code]) rather than
+//     @@unique([code])), so two distributors can both have a product "SKU001".
+//     A Prisma extension in src/db/prisma.ts injects the tenant filter on
+//     every query, so a missing WHERE clause cannot leak another tenant's
+//     data.
+//
+//  2. MONEY IS DECIMAL, NEVER FLOAT. Float arithmetic silently loses paise;
+//     across thousands of invoice lines that becomes a real reconciliation
+//     problem. Decimal(14,2) for currency, Decimal(12,3) for weight in KG
+//     (grams matter when targets are measured in KG).
+//
+//  3. ORDERS SNAPSHOT THEIR PRICES. OrderItem stores the price, GST rate and
+//     weight as they were at the moment of ordering. If it referenced the
+//     product's current price instead, editing a price would silently rewrite
+//     history on every past invoice.
+//
+//  4. SOFT DELETE ON MASTERS. Master data is referenced by transactions, so a
+//     hard delete would orphan historical orders. `deletedAt` everywhere it
+//     matters.
+//
+//  5. INDEXES MATCH REAL QUERIES. Each @@index below exists because a specific
+//     screen or report issues that predicate — not speculatively.
+//
+// =====================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// =====================================================================
+// ENUMS
+// =====================================================================
+
+enum UserRole {
+  SUPER_ADMIN
+  SALES_EXECUTIVE
+  RETAILER
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+/// The order lifecycle. Transitions are enforced in the service layer
+/// (src/modules/orders/order.workflow.ts), not just by the UI — an API client
+/// must not be able to jump an order straight from PENDING to DELIVERED.
+enum OrderStatus {
+  PENDING
+  APPROVED
+  PACKED
+  DISPATCHED
+  OUT_FOR_DELIVERY
+  DELIVERED
+  CANCELLED
+  REJECTED
+}
+
+enum OrderSource {
+  SALES_EXECUTIVE
+  RETAILER_DIRECT
+  ADMIN
+}
+
+enum PaymentStatus {
+  UNPAID
+  PARTIAL
+  PAID
+  OVERDUE
+}
+
+enum PaymentMode {
+  CASH
+  CHEQUE
+  UPI
+  NEFT
+  RTGS
+  CREDIT
+}
+
+enum OfferType {
+  FLAT_DISCOUNT
+  PERCENT_DISCOUNT
+  BUY_X_GET_Y
+  FREE_SHIPPING
+  BUNDLE
+}
+
+enum OfferScope {
+  ALL
+  CATEGORY
+  BRAND
+  PRODUCT
+  RETAILER
+  RETAILER_GROUP
+}
+
+enum TargetPeriod {
+  DAILY
+  WEEKLY
+  MONTHLY
+  QUARTERLY
+  YEARLY
+}
+
+/// Targets in this business are set in KG, not rupees — the spec's example is
+/// 13,000 KG/month. Revenue and order-count metrics are supported too so the
+/// same engine covers future target types without a schema change.
+enum TargetMetric {
+  WEIGHT_KG
+  REVENUE
+  ORDER_COUNT
+  RETAILER_COUNT
+}
+
+enum IncentiveStatus {
+  PENDING
+  APPROVED
+  PAID
+  CANCELLED
+}
+
+/// What an incentive rule is calculated FROM.
+///
+/// TARGET_SLAB pays a flat amount for reaching a percentage of target — the
+/// classic "13,000 KG earns ₹15,000". The PER_* bases instead pay a rate on
+/// every unit actually sold, which is how product-level and category-level
+/// schemes work ("₹2 per KG on Amul lines"). A distributor almost always runs
+/// both at once, so they are rows of the same table rather than alternatives.
+enum IncentiveBasis {
+  TARGET_SLAB
+  PER_KG
+  PER_UNIT
+  PER_REVENUE
+  /// Pays a flat amount for every instance of `period` in which the metric
+  /// reaches `minQuantity`. With period=MONTHLY it pays once per qualifying
+  /// month ("13,000 KG earns Rs 15,000"); with period=DAILY it pays once per
+  /// qualifying day ("500 KG in a day earns Rs 500"), so four such days pay
+  /// Rs 2,000. Unlike TARGET_SLAB it needs no Target row — the bar is absolute
+  /// and lives on the rule itself.
+  THRESHOLD
+}
+
+/// Which sales a rule applies to. Narrower scopes let a principal fund a
+/// push on their own lines without changing the executive's overall target.
+enum IncentiveScope {
+  ALL
+  PRODUCT
+  CATEGORY
+  BRAND
+}
+
+enum StockMovementType {
+  PURCHASE
+  SALE
+  RETURN
+  ADJUSTMENT
+  DAMAGE
+  OPENING
+}
+
+enum NotificationType {
+  ORDER_PLACED
+  ORDER_APPROVED
+  ORDER_DISPATCHED
+  ORDER_DELIVERED
+  ORDER_CANCELLED
+  TARGET_ACHIEVED
+  LOW_STOCK
+  PAYMENT_DUE
+  GENERAL
+}
+
+enum DocumentType {
+  PURCHASE_ORDER
+  INVOICE
+  DELIVERY_CHALLAN
+  CREDIT_NOTE
+}
+
+// =====================================================================
+// TENANCY & SETTINGS
+// =====================================================================
+
+model Tenant {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String   @db.VarChar(160)
+  slug      String   @unique @db.VarChar(80)
+
+  legalName String?  @db.VarChar(200)
+  gstin     String?  @db.VarChar(15)
+  pan       String?  @db.VarChar(10)
+  /// GST state code. Decides intra-state (CGST+SGST) vs inter-state (IGST).
+  stateCode String   @default("27") @db.VarChar(2)
+
+  email     String?  @db.VarChar(191)
+  phone     String?  @db.VarChar(15)
+  addressLine1 String? @db.VarChar(191)
+  addressLine2 String? @db.VarChar(191)
+  city      String?  @db.VarChar(80)
+  pincode   String?  @db.VarChar(6)
+  logoUrl   String?  @db.VarChar(500)
+
+  currency  String   @default("INR") @db.VarChar(3)
+  timezone  String   @default("Asia/Kolkata") @db.VarChar(50)
+  isActive  Boolean  @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users            User[]
+  areas            Area[]
+  routes           Route[]
+  categories       Category[]
+  brands           Brand[]
+  units            Unit[]
+  taxRates         TaxRate[]
+  products         Product[]
+  priceLists       PriceList[]
+  salesExecutives  SalesExecutive[]
+  retailers        Retailer[]
+  orders           Order[]
+  invoices         Invoice[]
+  offers           Offer[]
+  banners          Banner[]
+  targets          Target[]
+  incentiveRules   IncentiveRule[]
+  incentiveLedger  IncentiveLedger[]
+  stockMovements   StockMovement[]
+  payments         Payment[]
+  notifications    Notification[]
+  auditLogs        AuditLog[]
+  numberSequences  NumberSequence[]
+  settings         Setting[]
+
+  @@map("tenants")
+}
+
+/// Free-form per-tenant configuration (invoice prefixes, feature flags,
+/// notification preferences). Kept as key/value so adding a setting does not
+/// need a migration.
+model Setting {
+  id       String @id @default(uuid()) @db.Uuid
+  tenantId String @db.Uuid
+  key      String @db.VarChar(80)
+  value    Json
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, key])
+  @@map("settings")
+}
+
+/// Gap-free document numbering (INV/2026-27/00001).
+/// Incremented inside the same transaction as the document it numbers, so two
+/// simultaneous invoices can never take the same number.
+model NumberSequence {
+  id           String @id @default(uuid()) @db.Uuid
+  tenantId     String @db.Uuid
+  documentType DocumentType
+  /// Indian financial year, e.g. "2026-27". Numbering restarts each year.
+  financialYear String @db.VarChar(9)
+  prefix       String @db.VarChar(20)
+  currentValue Int    @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, documentType, financialYear])
+  @@map("number_sequences")
+}
+
+// =====================================================================
+// AUTH & USERS
+// =====================================================================
+
+model User {
+  id       String @id @default(uuid()) @db.Uuid
+  tenantId String @db.Uuid
+
+  name         String     @db.VarChar(120)
+  email        String     @db.VarChar(191)
+  /// Mobile is a first-class login identifier: field staff sign in by phone
+  /// far more often than by email.
+  phone        String?    @db.VarChar(15)
+  passwordHash String     @db.VarChar(255)
+  role         UserRole
+  status       UserStatus @default(ACTIVE)
+
+  avatarUrl     String?   @db.VarChar(500)
+  lastLoginAt   DateTime?
+  emailVerifiedAt DateTime?
+  phoneVerifiedAt DateTime?
+  /// Forces a password change on next login (after an admin reset).
+  mustChangePassword Boolean @default(false)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  salesExecutive SalesExecutive?
+  retailer       Retailer?
+
+  refreshTokens       RefreshToken[]
+  passwordResetTokens PasswordResetToken[]
+  notifications       Notification[]
+  auditLogs           AuditLog[]
+  cart                Cart?
+
+  ordersPlaced          Order[]              @relation("OrderPlacedBy")
+  ordersApproved        Order[]              @relation("OrderApprovedBy")
+  orderStatusChanges    OrderStatusHistory[] @relation("StatusChangedBy")
+  stockMovementsCreated StockMovement[]      @relation("StockMovementBy")
+  paymentsRecorded      Payment[]            @relation("PaymentRecordedBy")
+
+  @@unique([tenantId, email])
+  @@unique([tenantId, phone])
+  @@index([tenantId, role, status])
+  @@index([tenantId, deletedAt])
+  @@map("users")
+}
+
+/// Refresh tokens are stored hashed and per-device, so a single stolen token
+/// can be revoked without signing the user out everywhere.
+model RefreshToken {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  tokenHash String   @unique @db.VarChar(255)
+  userAgent String?  @db.VarChar(255)
+  ipAddress String?  @db.VarChar(45)
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  tokenHash String    @unique @db.VarChar(255)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+/// Brute-force protection. A table rather than in-memory state, because an
+/// attacker simply reconnects and any per-process counter resets.
+model LoginAttempt {
+  id         String   @id @default(uuid()) @db.Uuid
+  identifier String   @db.VarChar(191)
+  ipAddress  String   @db.VarChar(45)
+  userAgent  String?  @db.VarChar(255)
+  successful Boolean  @default(false)
+  attemptedAt DateTime @default(now())
+
+  @@index([identifier, successful, attemptedAt])
+  @@index([ipAddress, successful, attemptedAt])
+  @@index([attemptedAt])
+  @@map("login_attempts")
+}
+
+model AuditLog {
+  id         String  @id @default(uuid()) @db.Uuid
+  tenantId   String  @db.Uuid
+  userId     String? @db.Uuid
+
+  action     String  @db.VarChar(60)
+  entityType String  @db.VarChar(60)
+  entityId   String? @db.VarChar(64)
+  description String? @db.VarChar(500)
+  /// Field-level diff: { field: [before, after] }
+  changes    Json?
+  ipAddress  String? @db.VarChar(45)
+  userAgent  String? @db.VarChar(255)
+
+  createdAt DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User?  @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, entityType, entityId])
+  @@index([tenantId, userId, createdAt])
+  @@index([tenantId, createdAt])
+  @@map("audit_logs")
+}
+
+// =====================================================================
+// FIELD STRUCTURE — AREA -> ROUTE -> RETAILER
+// =====================================================================
+
+model Area {
+  id       String @id @default(uuid()) @db.Uuid
+  tenantId String @db.Uuid
+
+  code      String  @db.VarChar(30)
+  name      String  @db.VarChar(120)
+  stateCode String  @db.VarChar(2)
+  city      String? @db.VarChar(80)
+  isActive  Boolean @default(true)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  routes             Route[]
+  salesExecutiveAreas SalesExecutiveArea[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, isActive, deletedAt])
+  @@map("areas")
+}
+
+/// A route (beat) is the set of shops covered on one journey.
+model Route {
+  id       String @id @default(uuid()) @db.Uuid
+  tenantId String @db.Uuid
+  areaId   String @db.Uuid
+
+  code     String  @db.VarChar(30)
+  name     String  @db.VarChar(120)
+  /// 1 = Monday … 7 = Sunday. Null when the beat is not on a fixed day.
+  visitDay Int?    @db.SmallInt
+  isActive Boolean @default(true)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  area   Area   @relation(fields: [areaId], references: [id], onDelete: Restrict)
+
+  retailers            Retailer[]
+  salesExecutiveRoutes SalesExecutiveRoute[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, areaId, isActive])
+  @@map("routes")
+}
+
+// =====================================================================
+// CATALOGUE MASTERS
+// =====================================================================
+
+model Category {
+  id       String  @id @default(uuid()) @db.Uuid
+  tenantId String  @db.Uuid
+  parentId String? @db.Uuid
+
+  code        String  @db.VarChar(30)
+  name        String  @db.VarChar(120)
+  description String? @db.VarChar(500)
+  imageUrl    String? @db.VarChar(500)
+  sortOrder   Int     @default(0)
+  isActive    Boolean @default(true)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  tenant   Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  parent   Category?  @relation("CategoryTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children Category[] @relation("CategoryTree")
+
+  products       Product[]
+  incentiveRules IncentiveRule[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, parentId])
+  @@index([tenantId, isActive, deletedAt])
+  @@map("categories")
+}
+
+model Brand {
+  id       String @id @default(uuid()) @db.Uuid
+  tenantId String @db.Uuid
+
+  code     String  @db.VarChar(30)
+  name     String  @db.VarChar(120)
+  company  String? @db.VarChar(160)
+  logoUrl  String? @db.VarChar(500)
+  isActive Boolean @default(true)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  products       Product[]
+  incentiveRules IncentiveRule[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, isActive, deletedAt])
+  @@map("brands")
+}
+
+model Unit {
+  id       String @id @default(uuid()) @db.Uuid
+  tenantId String @db.Uuid
+
+  code          String  @db.VarChar(10)
+  name          String  @db.VarChar(50)
+  /// KG and LTR allow fractional quantities; PCS does not.
+  decimalPlaces Int     @default(0) @db.SmallInt
+  isActive      Boolean @default(true)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  products Product[]
+
+  @@unique([tenantId, code])
+  @@map("units")
+}
+
+/// GST master. Rates are data, not a hardcoded enum, because the GST Council
+/// changes slabs and a rate change must not require a code deploy.
+model TaxRate {
+  id       String @id @default(uuid()) @db.Uuid
+  tenantId String @db.Uuid
+
+  name      String  @db.VarChar(50)
+  /// Total GST percentage, e.g. 18.00. Split into CGST/SGST at invoice time.
+  rate      Decimal @db.Decimal(5, 2)
+  cessRate  Decimal @default(0) @db.Decimal(5, 2)
+  isDefault Boolean @default(false)
+  isActive  Boolean @default(true)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  products Product[]
+
+  @@unique([tenantId, rate])
+  @@map("tax_rates")
+}
+
+model Product {
+  id         String  @id @default(uuid()) @db.Uuid
+  tenantId   String  @db.Uuid
+  categoryId String? @db.Uuid
+  brandId    String? @db.Uuid
+  unitId     String  @db.Uuid
+  taxRateId  String  @db.Uuid
+
+  sku         String  @db.VarChar(50)
+  name        String  @db.VarChar(200)
+  description String? @db.Text
+  imageUrl    String? @db.VarChar(500)
+  barcode     String? @db.VarChar(50)
+  hsnCode     String? @db.VarChar(8)
+
+  // -- Pricing. Four distinct levels; collapsing them is the most common
+  //    and most expensive mistake in a distribution system.
+  mrp             Decimal @db.Decimal(14, 2)
+  distributorPrice Decimal @db.Decimal(14, 2)
+  retailerPrice   Decimal @db.Decimal(14, 2)
+  purchasePrice   Decimal @default(0) @db.Decimal(14, 2)
+  /// True when MRP/retailerPrice already contain GST (standard for Indian FMCG).
+  isTaxInclusive  Boolean @default(true)
+
+  // -- Physical attributes. weightKg drives the KG-based target engine, so it
+  //    is required rather than optional.
+  weightKg   Decimal @default(0) @db.Decimal(12, 3)
+  volumeLtr  Decimal @default(0) @db.Decimal(12, 3)
+  packSize   Int     @default(1)
+
+  // -- Ordering & stock
+  minOrderQty  Int     @default(1)
+  stockQty     Decimal @default(0) @db.Decimal(14, 3)
+  reorderLevel Decimal @default(0) @db.Decimal(14, 3)
+  isActive     Boolean @default(true)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  category Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  brand    Brand?    @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  unit     Unit      @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  taxRate  TaxRate   @relation(fields: [taxRateId], references: [id], onDelete: Restrict)
+
+  priceListItems PriceListItem[]
+  cartItems      CartItem[]
+  orderItems     OrderItem[]
+  stockMovements StockMovement[]
+  offerProducts  OfferProduct[]
+  incentiveRules IncentiveRule[]
+
+  @@unique([tenantId, sku])
+  @@index([tenantId, categoryId, isActive])
+  @@index([tenantId, brandId, isActive])
+  @@index([tenantId, isActive, deletedAt])
+  @@index([tenantId, name])
+  @@index([tenantId, barcode])
+  @@map("products")
+}
+
+/// Named price lists let different retailer tiers (standard / wholesale /
+/// institutional) buy the same product at different prices without
+/// duplicating the product row.
+model PriceList {
+  id       String @id @default(uuid()) @db.Uuid
+  tenantId String @db.Uuid
+
+  code       String  @db.VarChar(30)
+  name       String  @db.VarChar(120)
+  isDefault  Boolean @default(false)
+  isActive   Boolean @default(true)
+  validFrom  DateTime?
+  validUntil DateTime?
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  items     PriceListItem[]
+  retailers Retailer[]
+
+  @@unique([tenantId, code])
+  @@map("price_lists")
+}
+
+model PriceListItem {
+  id          String @id @default(uuid()) @db.Uuid
+  priceListId String @db.Uuid
+  productId   String @db.Uuid
+
+  price          Decimal  @db.Decimal(14, 2)
+  discountPercent Decimal @default(0) @db.Decimal(5, 2)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  priceList PriceList @relation(fields: [priceListId], references: [id], onDelete: Cascade)
+  product   Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([priceListId, productId])
+  @@index([productId])
+  @@map("price_list_items")
+}
+
+// =====================================================================
+// SALES EXECUTIVES
+// =====================================================================
+
+/// Profile data for a user with role SALES_EXECUTIVE.
+///
+/// Kept separate from User rather than piling nullable columns onto it: a
+/// retailer login has no employee code or joining date, and a table full of
+/// columns that only apply to one role is how schemas rot.
+model SalesExecutive {
+  id       String @id @default(uuid()) @db.Uuid
+  tenantId String @db.Uuid
+  userId   String @unique @db.Uuid
+
+  employeeCode String    @db.VarChar(30)
+  joiningDate  DateTime?
+  designation  String?   @db.VarChar(80)
+  reportsToId  String?   @db.Uuid
+
+  isActive Boolean @default(true)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reportsTo SalesExecutive?  @relation("ExecutiveHierarchy", fields: [reportsToId], references: [id], onDelete: SetNull)
+  reports   SalesExecutive[] @relation("ExecutiveHierarchy")
+
+  areas           SalesExecutiveArea[]
+  routes          SalesExecutiveRoute[]
+  retailers       Retailer[]
+  orders          Order[]
+  targets         Target[]
+  incentiveLedger IncentiveLedger[]
+
+  @@unique([tenantId, employeeCode])
+  @@index([tenantId, isActive, deletedAt])
+  @@map("sales_executives")
+}
+
+/// Many-to-many: an executive can cover several areas, and an area can be
+/// shared. A single areaId column on SalesExecutive would have forced a
+/// denormalised workaround the first time coverage overlapped.
+model SalesExecutiveArea {
+  salesExecutiveId String @db.Uuid
+  areaId           String @db.Uuid
+  assignedAt       DateTime @default(now())
+
+  salesExecutive SalesExecutive @relation(fields: [salesExecutiveId], references: [id], onDelete: Cascade)
+  area           Area           @relation(fields: [areaId], references: [id], onDelete: Cascade)
+
+  @@id([salesExecutiveId, areaId])
+  @@index([areaId])
+  @@map("sales_executive_areas")
+}
+
+model SalesExecutiveRoute {
+  salesExecutiveId String @db.Uuid
+  routeId          String @db.Uuid
+  assignedAt       DateTime @default(now())
+
+  salesExecutive SalesExecutive @relation(fields: [salesExecutiveId], references: [id], onDelete: Cascade)
+  route          Route          @relation(fields: [routeId], references: [id], onDelete: Cascade)
+
+  @@id([salesExecutiveId, routeId])
+  @@index([routeId])
+  @@map("sales_executive_routes")
+}
+
+// =====================================================================
+// RETAILERS
+// =====================================================================
+
+model Retailer {
+  id               String  @id @default(uuid()) @db.Uuid
+  tenantId         String  @db.Uuid
+  /// Set only when direct ordering is enabled — most shops are serviced by an
+  /// executive and never log in themselves.
+  userId           String? @unique @db.Uuid
+  salesExecutiveId String? @db.Uuid
+  routeId          String? @db.Uuid
+  priceListId      String? @db.Uuid
+
+  code       String  @db.VarChar(30)
+  shopName   String  @db.VarChar(160)
+  ownerName  String? @db.VarChar(120)
+  phone      String  @db.VarChar(15)
+  altPhone   String? @db.VarChar(15)
+  email      String? @db.VarChar(191)
+  shopType   String? @db.VarChar(40)
+  imageUrl   String? @db.VarChar(500)
+
+  // -- Statutory
+  gstin        String? @db.VarChar(15)
+  pan          String? @db.VarChar(10)
+  fssaiNumber  String? @db.VarChar(20)
+
+  // -- Commercial terms
+  creditLimit     Decimal @default(0) @db.Decimal(14, 2)
+  creditDays      Int     @default(0)
+  outstandingAmount Decimal @default(0) @db.Decimal(14, 2)
+  openingBalance  Decimal @default(0) @db.Decimal(14, 2)
+  paymentTerms    String? @db.VarChar(120)
+
+  /// Master switch for the retailer self-service portal.
+  allowDirectOrdering Boolean @default(false)
+
+  onboardedOn DateTime?
+  isActive    Boolean   @default(true)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user           User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
+  salesExecutive SalesExecutive? @relation(fields: [salesExecutiveId], references: [id], onDelete: SetNull)
+  route          Route?          @relation(fields: [routeId], references: [id], onDelete: SetNull)
+  priceList      PriceList?      @relation(fields: [priceListId], references: [id], onDelete: SetNull)
+
+  addresses RetailerAddress[]
+  orders    Order[]
+  invoices  Invoice[]
+  payments  Payment[]
+  carts     Cart[]
+
+  @@unique([tenantId, code])
+  @@unique([tenantId, gstin])
+  @@index([tenantId, salesExecutiveId, isActive])
+  @@index([tenantId, routeId, isActive])
+  @@index([tenantId, isActive, deletedAt])
+  @@index([tenantId, shopName])
+  @@index([tenantId, phone])
+  @@map("retailers")
+}
+
+/// A shop's billing address and its delivery address are frequently different
+/// (godown vs storefront), and a large retailer may have several delivery
+/// points. Modelled as rows rather than columns for that reason.
+model RetailerAddress {
+  id         String @id @default(uuid()) @db.Uuid
+  retailerId String @db.Uuid
+
+  label        String  @default("Primary") @db.VarChar(60)
+  isBilling    Boolean @default(false)
+  isDelivery   Boolean @default(true)
+  isDefault    Boolean @default(false)
+
+  contactName  String? @db.VarChar(120)
+  contactPhone String? @db.VarChar(15)
+  addressLine1 String  @db.VarChar(191)
+  addressLine2 String? @db.VarChar(191)
+  landmark     String? @db.VarChar(120)
+  city         String  @db.VarChar(80)
+  district     String? @db.VarChar(80)
+  stateCode    String  @db.VarChar(2)
+  pincode      String  @db.VarChar(6)
+  latitude     Decimal? @db.Decimal(10, 7)
+  longitude    Decimal? @db.Decimal(10, 7)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  retailer Retailer @relation(fields: [retailerId], references: [id], onDelete: Cascade)
+
+  ordersBilling  Order[] @relation("OrderBillingAddress")
+  ordersDelivery Order[] @relation("OrderDeliveryAddress")
+
+  @@index([retailerId, isDefault])
+  @@map("retailer_addresses")
+}
+
+// =====================================================================
+// CART
+// =====================================================================
+
+/// A persistent cart, not browser state. A salesperson building an order in a
+/// shop with poor signal must not lose it, and the same cart should follow
+/// them from phone to desktop.
+model Cart {
+  id         String  @id @default(uuid()) @db.Uuid
+  tenantId   String  @db.Uuid
+  userId     String  @unique @db.Uuid
+  retailerId String? @db.Uuid
+
+  notes String? @db.VarChar(500)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  retailer Retailer? @relation(fields: [retailerId], references: [id], onDelete: SetNull)
+
+  items CartItem[]
+
+  @@index([tenantId, userId])
+  @@map("carts")
+}
+
+model CartItem {
+  id        String @id @default(uuid()) @db.Uuid
+  cartId    String @db.Uuid
+  productId String @db.Uuid
+
+  quantity  Decimal @db.Decimal(14, 3)
+  unitPrice Decimal @db.Decimal(14, 2)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  cart    Cart    @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([cartId, productId])
+  @@map("cart_items")
+}
+
+// =====================================================================
+// ORDERS
+// =====================================================================
+
+model Order {
+  id               String  @id @default(uuid()) @db.Uuid
+  tenantId         String  @db.Uuid
+  retailerId       String  @db.Uuid
+  salesExecutiveId String? @db.Uuid
+  placedByUserId   String  @db.Uuid
+  approvedByUserId String? @db.Uuid
+
+  billingAddressId  String? @db.Uuid
+  deliveryAddressId String? @db.Uuid
+
+  orderNumber String      @db.VarChar(40)
+  status      OrderStatus @default(PENDING)
+  source      OrderSource @default(SALES_EXECUTIVE)
+
+  orderDate     DateTime  @default(now())
+  expectedDate  DateTime?
+  approvedAt    DateTime?
+  dispatchedAt  DateTime?
+  deliveredAt   DateTime?
+  cancelledAt   DateTime?
+  cancelReason  String?   @db.VarChar(500)
+
+  // -- Money. Every component stored rather than derived, so a historical
+  //    order still reprints identically after tax rates or offers change.
+  subtotal       Decimal @default(0) @db.Decimal(14, 2)
+  discountAmount Decimal @default(0) @db.Decimal(14, 2)
+  taxableAmount  Decimal @default(0) @db.Decimal(14, 2)
+  cgstAmount     Decimal @default(0) @db.Decimal(14, 2)
+  sgstAmount     Decimal @default(0) @db.Decimal(14, 2)
+  igstAmount     Decimal @default(0) @db.Decimal(14, 2)
+  cessAmount     Decimal @default(0) @db.Decimal(14, 2)
+  roundOff       Decimal @default(0) @db.Decimal(6, 2)
+  totalAmount    Decimal @default(0) @db.Decimal(14, 2)
+
+  // -- Fulfilment metrics. Denormalised on purpose: the KG target engine and
+  //    the dashboard read these constantly, and re-aggregating order items on
+  //    every dashboard load does not survive contact with real volume.
+  totalWeightKg  Decimal @default(0) @db.Decimal(14, 3)
+  totalVolumeLtr Decimal @default(0) @db.Decimal(14, 3)
+  totalQuantity  Decimal @default(0) @db.Decimal(14, 3)
+  itemCount      Int     @default(0)
+
+  paymentStatus PaymentStatus @default(UNPAID)
+  paidAmount    Decimal       @default(0) @db.Decimal(14, 2)
+
+  notes String? @db.VarChar(1000)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  retailer        Retailer         @relation(fields: [retailerId], references: [id], onDelete: Restrict)
+  salesExecutive  SalesExecutive?  @relation(fields: [salesExecutiveId], references: [id], onDelete: SetNull)
+  placedBy        User             @relation("OrderPlacedBy", fields: [placedByUserId], references: [id], onDelete: Restrict)
+  approvedBy      User?            @relation("OrderApprovedBy", fields: [approvedByUserId], references: [id], onDelete: SetNull)
+  billingAddress  RetailerAddress? @relation("OrderBillingAddress", fields: [billingAddressId], references: [id], onDelete: SetNull)
+  deliveryAddress RetailerAddress? @relation("OrderDeliveryAddress", fields: [deliveryAddressId], references: [id], onDelete: SetNull)
+
+  items          OrderItem[]
+  statusHistory  OrderStatusHistory[]
+  invoice        Invoice?
+  payments       Payment[]
+  stockMovements StockMovement[]
+
+  @@unique([tenantId, orderNumber])
+  @@index([tenantId, status, orderDate])
+  @@index([tenantId, retailerId, orderDate])
+  @@index([tenantId, salesExecutiveId, orderDate])
+  @@index([tenantId, orderDate])
+  @@index([tenantId, paymentStatus])
+  // The dashboard counts POs by *when they were approved*, which is a different
+  // question from when they were ordered — an order placed on the 31st and
+  // approved on the 1st belongs to the new month's approval figure.
+  @@index([tenantId, approvedAt])
+  @@map("orders")
+}
+
+/// Line items snapshot everything about the product at order time.
+/// Without this, changing a price or a GST rate would silently rewrite the
+/// value of every historical invoice.
+model OrderItem {
+  id        String @id @default(uuid()) @db.Uuid
+  orderId   String @db.Uuid
+  productId String @db.Uuid
+
+  // -- Snapshot fields
+  productName String  @db.VarChar(200)
+  sku         String  @db.VarChar(50)
+  hsnCode     String? @db.VarChar(8)
+  unitCode    String  @db.VarChar(10)
+
+  quantity  Decimal @db.Decimal(14, 3)
+  unitPrice Decimal @db.Decimal(14, 2)
+  mrp       Decimal @db.Decimal(14, 2)
+
+  discountPercent Decimal @default(0) @db.Decimal(5, 2)
+  discountAmount  Decimal @default(0) @db.Decimal(14, 2)
+
+  taxRate       Decimal @db.Decimal(5, 2)
+  cessRate      Decimal @default(0) @db.Decimal(5, 2)
+  taxableAmount Decimal @db.Decimal(14, 2)
+  cgstAmount    Decimal @default(0) @db.Decimal(14, 2)
+  sgstAmount    Decimal @default(0) @db.Decimal(14, 2)
+  igstAmount    Decimal @default(0) @db.Decimal(14, 2)
+  cessAmount    Decimal @default(0) @db.Decimal(14, 2)
+  lineTotal     Decimal @db.Decimal(14, 2)
+
+  weightKg  Decimal @default(0) @db.Decimal(14, 3)
+  volumeLtr Decimal @default(0) @db.Decimal(14, 3)
+
+  /// Set when the line was added free by a Buy X Get Y scheme.
+  isFreeItem Boolean @default(false)
+  offerId    String? @db.Uuid
+
+  createdAt DateTime @default(now())
+
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  offer   Offer?  @relation(fields: [offerId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@index([productId])
+  @@map("order_items")
+}
+
+/// Append-only status timeline. Gives the retailer's tracking screen its
+/// history and gives an audit a defensible record of who moved what, when.
+model OrderStatusHistory {
+  id      String @id @default(uuid()) @db.Uuid
+  orderId String @db.Uuid
+  changedByUserId String? @db.Uuid
+
+  fromStatus OrderStatus?
+  toStatus   OrderStatus
+  remarks    String?      @db.VarChar(500)
+
+  createdAt DateTime @default(now())
+
+  order     Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  changedBy User? @relation("StatusChangedBy", fields: [changedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([orderId, createdAt])
+  @@map("order_status_history")
+}
+
+// =====================================================================
+// INVOICING & PAYMENTS
+// =====================================================================
+
+model Invoice {
+  id         String @id @default(uuid()) @db.Uuid
+  tenantId   String @db.Uuid
+  orderId    String @unique @db.Uuid
+  retailerId String @db.Uuid
+
+  invoiceNumber String   @db.VarChar(40)
+  invoiceDate   DateTime @default(now())
+  dueDate       DateTime?
+
+  /// Intra-state supply gets CGST+SGST; inter-state gets IGST. Decided by
+  /// comparing the tenant's state code with the delivery address's.
+  isInterState Boolean @default(false)
+  placeOfSupply String @db.VarChar(2)
+
+  subtotal       Decimal @db.Decimal(14, 2)
+  discountAmount Decimal @default(0) @db.Decimal(14, 2)
+  taxableAmount  Decimal @db.Decimal(14, 2)
+  cgstAmount     Decimal @default(0) @db.Decimal(14, 2)
+  sgstAmount     Decimal @default(0) @db.Decimal(14, 2)
+  igstAmount     Decimal @default(0) @db.Decimal(14, 2)
+  cessAmount     Decimal @default(0) @db.Decimal(14, 2)
+  roundOff       Decimal @default(0) @db.Decimal(6, 2)
+  totalAmount    Decimal @db.Decimal(14, 2)
+
+  paymentStatus PaymentStatus @default(UNPAID)
+  paidAmount    Decimal       @default(0) @db.Decimal(14, 2)
+
+  pdfUrl String? @db.VarChar(500)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  order    Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  retailer Retailer @relation(fields: [retailerId], references: [id], onDelete: Restrict)
+
+  payments Payment[]
+
+  @@unique([tenantId, invoiceNumber])
+  @@index([tenantId, retailerId, invoiceDate])
+  @@index([tenantId, paymentStatus, dueDate])
+  @@map("invoices")
+}
+
+model Payment {
+  id         String  @id @default(uuid()) @db.Uuid
+  tenantId   String  @db.Uuid
+  retailerId String  @db.Uuid
+  orderId    String? @db.Uuid
+  invoiceId  String? @db.Uuid
+  recordedByUserId String? @db.Uuid
+
+  paymentNumber String      @db.VarChar(40)
+  amount        Decimal     @db.Decimal(14, 2)
+  mode          PaymentMode @default(CASH)
+  referenceNo   String?     @db.VarChar(80)
+  paymentDate   DateTime    @default(now())
+  notes         String?     @db.VarChar(500)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  retailer   Retailer @relation(fields: [retailerId], references: [id], onDelete: Restrict)
+  order      Order?   @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  invoice    Invoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  recordedBy User?    @relation("PaymentRecordedBy", fields: [recordedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, paymentNumber])
+  @@index([tenantId, retailerId, paymentDate])
+  @@map("payments")
+}
+
+// =====================================================================
+// OFFERS, SCHEMES & BANNERS
+// =====================================================================
+
+model Offer {
+  id       String @id @default(uuid()) @db.Uuid
+  tenantId String @db.Uuid
+
+  code        String     @db.VarChar(30)
+  name        String     @db.VarChar(160)
+  description String?    @db.VarChar(1000)
+  type        OfferType
+  scope       OfferScope @default(ALL)
+  imageUrl    String?    @db.VarChar(500)
+
+  /// Percentage for PERCENT_DISCOUNT, rupees for FLAT_DISCOUNT.
+  discountValue Decimal @default(0) @db.Decimal(14, 2)
+  maxDiscount   Decimal? @db.Decimal(14, 2)
+  minOrderValue Decimal @default(0) @db.Decimal(14, 2)
+  minOrderQty   Decimal @default(0) @db.Decimal(14, 3)
+
+  // -- Buy X Get Y
+  buyQuantity     Decimal? @db.Decimal(14, 3)
+  getQuantity     Decimal? @db.Decimal(14, 3)
+  freeProductId   String?  @db.Uuid
+
+  validFrom  DateTime
+  validUntil DateTime
+  usageLimit Int?
+  usageCount Int      @default(0)
+  priority   Int      @default(0)
+  isActive   Boolean  @default(true)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  products   OfferProduct[]
+  orderItems OrderItem[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, isActive, validFrom, validUntil])
+  @@map("offers")
+}
+
+/// Which products/categories/brands an offer applies to. One join table
+/// rather than three parallel ones — the target type is a column.
+model OfferProduct {
+  id        String  @id @default(uuid()) @db.Uuid
+  offerId   String  @db.Uuid
+  productId String? @db.Uuid
+  categoryId String? @db.Uuid
+  brandId   String? @db.Uuid
+
+  offer   Offer    @relation(fields: [offerId], references: [id], onDelete: Cascade)
+  product Product? @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([offerId])
+  @@index([productId])
+  @@map("offer_products")
+}
+
+model Banner {
+  id       String @id @default(uuid()) @db.Uuid
+  tenantId String @db.Uuid
+
+  title     String  @db.VarChar(160)
+  subtitle  String? @db.VarChar(300)
+  imageUrl  String  @db.VarChar(500)
+  linkUrl   String? @db.VarChar(500)
+  /// Which portal shows it: RETAILER, SALES_EXECUTIVE, or BOTH.
+  audience  String  @default("BOTH") @db.VarChar(20)
+  sortOrder Int     @default(0)
+  validFrom DateTime?
+  validUntil DateTime?
+  isActive  Boolean @default(true)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, isActive, sortOrder])
+  @@map("banners")
+}
+
+// =====================================================================
+// TARGETS & INCENTIVES
+// =====================================================================
+
+/// A target assigned to one executive for one period.
+///
+/// `achievedValue` is maintained incrementally as orders are delivered rather
+/// than recomputed on every dashboard load — the dashboard is the most-hit
+/// endpoint in the system and must not run a full aggregate each time.
+model Target {
+  id               String @id @default(uuid()) @db.Uuid
+  tenantId         String @db.Uuid
+  salesExecutiveId String @db.Uuid
+
+  period      TargetPeriod
+  metric      TargetMetric @default(WEIGHT_KG)
+  periodStart DateTime     @db.Date
+  periodEnd   DateTime     @db.Date
+
+  /// e.g. 13000.000 KG for a month, 500.000 KG for a day.
+  targetValue   Decimal @db.Decimal(14, 3)
+  achievedValue Decimal @default(0) @db.Decimal(14, 3)
+
+  /// Payable on hitting 100%, e.g. ₹15,000 monthly or ₹500 daily.
+  incentiveAmount Decimal @default(0) @db.Decimal(14, 2)
+
+  notes String? @db.VarChar(500)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant         Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  salesExecutive SalesExecutive @relation(fields: [salesExecutiveId], references: [id], onDelete: Cascade)
+
+  incentiveLedger IncentiveLedger[]
+
+  @@unique([salesExecutiveId, period, metric, periodStart])
+  @@index([tenantId, period, periodStart])
+  @@index([tenantId, salesExecutiveId, periodStart])
+  @@map("targets")
+}
+
+/// Slab-based incentive rules.
+///
+/// The brief describes a flat rule (hit 13,000 KG, earn ₹15,000), which is
+/// modelled as a single 100%-threshold slab. Slabs are supported because
+/// distributors almost always move to graded incentives (90% -> ₹8k,
+/// 100% -> ₹15k, 110% -> ₹22k), and discovering that after go-live would
+/// otherwise mean a schema change.
+model IncentiveRule {
+  id       String @id @default(uuid()) @db.Uuid
+  tenantId String @db.Uuid
+
+  name   String       @db.VarChar(160)
+  period TargetPeriod
+  metric TargetMetric @default(WEIGHT_KG)
+
+  basis IncentiveBasis @default(TARGET_SLAB)
+  scope IncentiveScope @default(ALL)
+
+  // -- Scope targets. Exactly one is set when scope is not ALL.
+  productId  String? @db.Uuid
+  categoryId String? @db.Uuid
+  brandId    String? @db.Uuid
+
+  // -- TARGET_SLAB: achievement band, e.g. 100.00 to null (100% and above).
+  fromPercent Decimal  @default(0) @db.Decimal(6, 2)
+  toPercent   Decimal? @db.Decimal(6, 2)
+
+  /// Flat payout for a slab.
+  incentiveAmount Decimal @default(0) @db.Decimal(14, 2)
+
+  /// Rate for a PER_* basis. Four decimals because a per-KG rate is often
+  /// fractional (₹0.7500/KG) and rounding it to paise at the rate level
+  /// compounds across thousands of KG.
+  ratePerUnit Decimal @default(0) @db.Decimal(14, 4)
+
+  /// Floor below which the rule does not pay at all, in the basis's unit.
+  minQuantity Decimal @default(0) @db.Decimal(14, 3)
+  /// Optional ceiling on what one rule can pay in a period.
+  maxPayout   Decimal? @db.Decimal(14, 2)
+
+  /// Higher priority wins when two rules would otherwise both apply to the
+  /// same line; also the display order on the admin screen.
+  priority Int     @default(0)
+  isActive Boolean @default(true)
+
+  validFrom  DateTime?
+  validUntil DateTime?
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  product  Product?  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  category Category? @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  brand    Brand?    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, period, metric, isActive])
+  @@index([tenantId, basis, scope, isActive])
+  @@index([productId])
+  @@index([categoryId])
+  @@index([brandId])
+  @@map("incentive_rules")
+}
+
+/// Calculated incentive per executive per period. Written when a period
+/// closes, then approved and marked paid — so payouts have a paper trail
+/// rather than being recomputed on demand and quietly changing.
+model IncentiveLedger {
+  id               String @id @default(uuid()) @db.Uuid
+  tenantId         String @db.Uuid
+  salesExecutiveId String @db.Uuid
+  targetId         String? @db.Uuid
+
+  period      TargetPeriod
+  periodStart DateTime     @db.Date
+  periodEnd   DateTime     @db.Date
+
+  targetValue      Decimal @db.Decimal(14, 3)
+  achievedValue    Decimal @db.Decimal(14, 3)
+  achievementPercent Decimal @db.Decimal(6, 2)
+  incentiveAmount  Decimal @db.Decimal(14, 2)
+
+  status   IncentiveStatus @default(PENDING)
+  paidAt   DateTime?
+  remarks  String?         @db.VarChar(500)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant         Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  salesExecutive SalesExecutive @relation(fields: [salesExecutiveId], references: [id], onDelete: Cascade)
+  target         Target?        @relation(fields: [targetId], references: [id], onDelete: SetNull)
+
+  @@unique([salesExecutiveId, period, periodStart])
+  @@index([tenantId, status, periodStart])
+  @@map("incentive_ledger")
+}
+
+// =====================================================================
+// STOCK
+// =====================================================================
+
+/// Append-only stock ledger. Product.stockQty is the running balance; this is
+/// the history that explains it. Without the ledger, an unexplained stock
+/// figure can never be reconciled.
+model StockMovement {
+  id        String @id @default(uuid()) @db.Uuid
+  tenantId  String @db.Uuid
+  productId String @db.Uuid
+  orderId   String? @db.Uuid
+  createdByUserId String? @db.Uuid
+
+  type          StockMovementType
+  /// Positive for inward, negative for outward.
+  quantity      Decimal           @db.Decimal(14, 3)
+  balanceAfter  Decimal           @db.Decimal(14, 3)
+  reference     String?           @db.VarChar(80)
+  remarks       String?           @db.VarChar(500)
+
+  createdAt DateTime @default(now())
+
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  order     Order?   @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  createdBy User?    @relation("StockMovementBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, productId, createdAt])
+  @@index([tenantId, type, createdAt])
+  @@map("stock_movements")
+}
+
+// =====================================================================
+// NOTIFICATIONS
+// =====================================================================
+
+/// Backs both the bell icon and the Server-Sent Events stream that pushes
+/// order-status changes to whoever is watching.
+model Notification {
+  id       String @id @default(uuid()) @db.Uuid
+  tenantId String @db.Uuid
+  userId   String @db.Uuid
+
+  type    NotificationType
+  title   String           @db.VarChar(160)
+  message String           @db.VarChar(500)
+  /// Deep link into the app, e.g. /orders/<id>
+  linkUrl String?          @db.VarChar(300)
+  data    Json?
+  readAt  DateTime?
+
+  createdAt DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt, createdAt])
+  @@index([tenantId, createdAt])
+  @@map("notifications")
+}

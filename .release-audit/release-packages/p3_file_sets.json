@@ -1,0 +1,22 @@
+{
+ "replace": [
+  "Domain/DeliveryItemProgressService.php",
+  "Domain/DeliveryReconciliationService.php",
+  "Domain/DriverPortalService.php",
+  "Domain/OrderService.php",
+  "Domain/PodEvidenceService.php",
+  "Domain/Stock.php",
+  "Domain/VehiclePlanService.php",
+  "Http/Controllers/DeliveryReconciliationController.php",
+  "Http/Controllers/VehiclePlanController.php",
+  "Http/Controllers/VehiclePlanSummaryController.php"
+ ],
+ "new": [
+  "Domain/DeliveryReturnService.php",
+  "Domain/RemainingQuantityService.php",
+  "Domain/RetailerExposure.php",
+  "Domain/VehiclePlanSnapshotReadService.php",
+  "Http/Controllers/DeliveryReturnController.php",
+  "Support/Capabilities.php"
+ ]
+}
