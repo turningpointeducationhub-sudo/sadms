@@ -510,7 +510,9 @@ final class DocumentBuilder
 
         $invoiceDetails = [
             ['Invoice no', (string) $invoice['invoice_number']],
-            ['Date', date('d M Y', strtotime((string) $invoice['invoice_date']))],
+            // business_date: the India date frozen at issue (InvoiceIssueSnapshot). Absent only on legacy
+            // invoices, which keep the date they have always printed.
+            ['Date', date('d M Y', strtotime((string) ($invoice['business_date'] ?? $invoice['invoice_date'])))],
             ['Salesperson', (string) ($order['executive_name'] ?? '-')],
             ['Order no', (string) $order['order_number']],
             ['Place of supply', (string) ($invoice['place_of_supply'] ?? '-')],

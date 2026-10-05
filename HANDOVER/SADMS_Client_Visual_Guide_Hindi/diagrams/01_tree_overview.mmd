@@ -1,0 +1,33 @@
+%%{init: {"flowchart": {"nodeSpacing": 14, "rankSpacing": 30, "padding": 8, "diagramPadding": 4}}}%%
+%% SADMS — पूरा एप्लिकेशन ट्री (सारांश)। मेनू नाम स्क्रीन जैसे ही अंग्रेज़ी में।
+%% ~~~ = अदृश्य कड़ी (केवल बॉक्सों को एक के नीचे एक रखने के लिए)
+flowchart TD
+  ROOT(["<b>SADMS</b> — बिक्री, ऑर्डर और डिलीवरी प्रबंधन"])
+  subgraph G1["रोज़ का काम"]
+    direction TB
+    HOME["<b>शुरुआत</b><br/>Dashboard · Attendance<br/>My Beat Today · My Deliveries"]
+    ORD["<b>ऑर्डर</b><br/>New Order · Orders / Order History<br/>Rate change request<br/>Bill / Challan / Invoice"]
+    DEL["<b>Delivery</b><br/>Vehicle Plans<br/>Vehicle Plan Summary<br/>Delivery Reconciliation"]
+    HOME ~~~ ORD ~~~ DEL
+  end
+  subgraph G2["सेटअप (Super Admin)"]
+    direction TB
+    MAS["<b>Masters</b><br/>Products · Retailers<br/>Sales Executives · Vehicles<br/>Drivers · Godowns"]
+    CAT["<b>Catalogue setup</b><br/>Categories · Brands<br/>Units · GST Rates"]
+    FLD["<b>Field structure</b><br/>Areas · Routes / Beats<br/>Company Settings"]
+    MAS ~~~ CAT ~~~ FLD
+  end
+  subgraph G3["हिसाब, रिपोर्ट और सर्वर"]
+    direction TB
+    MON["<b>पैसा</b> (ऑर्डर पेज पर)<br/>Payment summary<br/>Cheque cleared / bounced<br/>Credit note · Refund"]
+    PER["<b>Performance</b><br/>Sales Reports · Order Summary<br/>CA / Tally Export<br/>Payment / Collection Summary<br/>Targets · Incentives"]
+    SRV["<b>अपने-आप (सर्वर)</b><br/>रोज़ बैकअप · Google Drive प्रति<br/>स्वास्थ्य-जाँच<br/>Attendance दिन-समाप्ति"]
+    MON ~~~ PER ~~~ SRV
+  end
+  ROOT --> G1
+  ROOT --> G2
+  ROOT --> G3
+  classDef hub fill:#1f4e8c,color:#ffffff,stroke:#1f4e8c
+  classDef auto fill:#f3f5f8,stroke:#8d9ab0,stroke-dasharray:4 3
+  class ROOT hub
+  class SRV auto

@@ -1,0 +1,21 @@
+%%{init: {"flowchart": {"nodeSpacing": 26, "rankSpacing": 34}}}%%
+%% सरल संरचना — फ़ोन/कंप्यूटर से बैकअप तक (समय IST)
+flowchart TD
+  U["फ़ोन / कंप्यूटर<br/>ब्राउज़र (Chrome आदि)"] -->|"HTTPS"| W
+  subgraph H["होस्टिंग सर्वर — Hostinger shared hosting"]
+    direction TB
+    W["वेब ऐप (स्क्रीन)<br/>React 18 + TypeScript · Vite build"]
+    A["API सर्वर — PHP 8.2<br/>लॉगिन-टोकन (JWT) + हर अनुरोध पर भूमिका-जाँच"]
+    DB[("डेटाबेस<br/>MariaDB 11.8")]
+    F[("फ़ाइलें<br/>डिलीवरी-प्रमाण, छवियाँ")]
+    G["PDF (mPDF) · Excel (PhpSpreadsheet)<br/>माँगने पर बनते हैं"]
+    B["रोज़ 03:00 सर्वर-बैकअप<br/>डेटाबेस + फ़ाइलें"]
+    W -->|"API अनुरोध"| A
+    A --> DB
+    A --> F
+    A -.-> G
+    DB ==> B
+    F ==> B
+  end
+  B ==>|"03:45 एन्क्रिप्टेड प्रति"| GD["Google Drive<br/>(ऑफ़-साइट)"]
+  B -.->|"05:00 स्वास्थ्य-जाँच"| HC["Healthchecks.io<br/>ईमेल अलर्ट"]

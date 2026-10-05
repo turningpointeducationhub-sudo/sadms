@@ -1,0 +1,32 @@
+%%{init: {"flowchart": {"nodeSpacing": 14, "rankSpacing": 30, "padding": 8, "diagramPadding": 4}}}%%
+%% शाखा 3 — पैसा, रिपोर्ट और फ़ील्ड-टीम
+flowchart TD
+  S(["<b>पैसा, रिपोर्ट व टीम शाखा</b>"])
+  subgraph PM["पैसा"]
+    direction TB
+    PM1["<b>Add payment / Reverse</b><br/>Cash · UPI · Cheque<br/>Bank transfer"]
+    PM2["<b>ड्राइवर संग्रह</b><br/>Cash · UPI · Cheque · Balance"]
+    PM3["<b>Credit note</b><br/>केवल बंद मात्रा पर"]
+    PM4["<b>Refund</b><br/>Record completed refund<br/>Correct refund"]
+    PM1 ~~~ PM2 ~~~ PM3 ~~~ PM4
+  end
+  subgraph RP["Performance (रिपोर्ट)"]
+    direction TB
+    RP1["Sales Reports · CSV"] ~~~ RP2["Order Summary · Excel"] ~~~ RP3["Payment / Collection<br/>Summary"] ~~~ RP4["CA / Tally Export<br/>Excel फ़ाइल"] ~~~ RP5["Vehicle Plan Summary"]
+  end
+  subgraph TM["फ़ील्ड-टीम"]
+    direction TB
+    TM1["<b>Attendance</b><br/>Punch in / out · सेल्फ़ी"]
+    TM2["<b>My Beat Today</b><br/>बीट-परिवर्तन अनुरोध"]
+    TM3["<b>Targets</b>"]
+    TM4["<b>Incentives</b><br/>योजना बनानी होगी"]
+    TM5["Dashboard · सूचनाएँ"]
+    TM1 ~~~ TM2 ~~~ TM3 ~~~ TM4 ~~~ TM5
+  end
+  S --> PM
+  S --> RP
+  S --> TM
+  classDef hub fill:#1f4e8c,color:#ffffff,stroke:#1f4e8c
+  classDef warn fill:#fff5e0,stroke:#9a5b00
+  class S hub
+  class TM4 warn

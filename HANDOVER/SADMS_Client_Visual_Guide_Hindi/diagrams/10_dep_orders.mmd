@@ -1,0 +1,18 @@
+%% निर्भरता 2 — ऑर्डर, दस्तावेज़ और डिलीवरी
+flowchart TD
+  NO["New Order (Pending)"] -->|"Approve"| AP["Approved"]
+  RR["Rate change request"] -.->|"लंबित हो तो Approve रुकता"| AP
+  AP -->|"Packed"| PK["Packed"]
+  PK -->|"Vehicle Plan + Dispatch Vehicle"| DS["Dispatched"]
+  DS ==>|"अपने-आप"| INV["Tax Invoice + snapshot"]
+  DS ==>|"अपने-आप"| STK["स्टॉक घटता"]
+  DS -->|"ड्राइवर की ट्रिप"| MD["My Deliveries"]
+  MD ==>|"Full"| DV["Delivered"]
+  MD ==>|"Partial"| OFD["Out for Delivery<br/>बाकी मात्रा खुली"]
+  MD ==>|"Cancel Delivery"| DS2["Dispatched ही रहता<br/>पूरी मात्रा Pending Return"]
+  OFD -->|"Complete Plan के बाद"| REC["Delivery Reconciliation"]
+  DS2 -->|"Complete Plan के बाद"| REC
+  REC ==>|"Release → नई ट्रिप"| MD
+  REC ==>|"Close Remaining"| CN["Credit note पात्र"]
+  NO -.-> PDF["Bill / Challan PDF"]
+  INV -.-> IPDF["Invoice PDF"]

@@ -26,6 +26,7 @@ require __DIR__ . '/src/Domain/RefundService.php';
 require_once __DIR__ . '/src/Support/CompanyLogo.php'; // Document history (2026-09-22) -- CreditNoteService::issue() now calls DocumentSellerSnapshot::captureAtIssue(), which needs this.
 require_once __DIR__ . '/src/Domain/DocumentSellerSnapshot.php';
 require_once __DIR__ . '/src/Domain/PaymentService.php';
+require_once __DIR__ . '/src/Domain/DeliveryCollectionService.php'; // P21b: PaymentService::create() reserves pending driver cheques.
 require __DIR__ . '/src/Http/Controllers/DeliveryReturnController.php';
 require __DIR__ . '/src/Http/Controllers/CreditNoteController.php';
 

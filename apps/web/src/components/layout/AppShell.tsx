@@ -7,6 +7,7 @@ import * as React from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { BeatChangeSheet } from '@/components/beat/BeatChangeSheet';
 import { NotificationBell } from '@/components/layout/NotificationBell';
+import { ToastDock } from '@/components/layout/ToastDock';
 import { Badge, Button } from '@/components/ui';
 import { useMyBeatToday, useRequestBeatChange } from '@/hooks/useMyBeatToday';
 import { useRealtime } from '@/hooks/useRealtime';
@@ -107,6 +108,7 @@ const NAVIGATION: NavSection[] = [
     items: [
       { to: '/reports', label: 'Sales Reports', icon: BarChart3, roles: STAFF },
       { to: '/order-summary', label: 'Order Summary', icon: PieChart, roles: ADMIN },
+      { to: '/ca-tally-export', label: 'CA / Tally Export', icon: FileSpreadsheet, roles: ADMIN },
       { to: '/payment-summary', label: 'Payment / Collection Summary', icon: Receipt, roles: STAFF },
       { to: '/targets', label: 'Targets', icon: Target, roles: STAFF },
       { to: '/incentives', label: 'Incentives', icon: Coins, roles: STAFF },
@@ -401,6 +403,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           </div>
         </header>
+
+        {/* Space the notifications occupy while they show — see ToastDock. */}
+        <ToastDock />
 
         {/* Very top of the Sales Executive mobile experience, on every page —
             see BeatTopBar's own doc comment for why it reuses My Beat Today's

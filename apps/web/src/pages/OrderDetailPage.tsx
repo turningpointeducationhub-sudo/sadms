@@ -17,6 +17,7 @@ import {
   Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import { CreditNoteSection } from '@/components/orders/CreditNoteSection';
+import { DeliveryOutcomesSection } from '@/components/orders/DeliveryOutcomesSection';
 import { DeliveryReconciliationSection } from '@/components/orders/DeliveryReconciliationSection';
 import { PaymentSection } from '@/components/orders/PaymentSection';
 import { ProofOfDeliverySection } from '@/components/orders/ProofOfDeliverySection';
@@ -424,6 +425,9 @@ export function OrderDetailPage() {
           </Card>
 
           <PaymentSection orderId={data.id} orderStatus={data.status} />
+
+          {/* P21 — driver outcomes + payment choice; renders only once a driver attempt exists. */}
+          {(isAdmin || isExecutive) && <DeliveryOutcomesSection orderId={data.id} canManageCheques={isAdmin} />}
 
           {isAdmin && (
             <ProofOfDeliverySection orderId={data.id} orderNumber={data.orderNumber} orderStatus={data.status} podStatus={data.podStatus} />

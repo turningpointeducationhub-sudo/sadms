@@ -1,0 +1,27 @@
+%%{init: {"flowchart": {"nodeSpacing": 14, "rankSpacing": 30, "padding": 8, "diagramPadding": 4}}}%%
+%% शाखा 1 — मास्टर और सेटअप (लिखना केवल Super Admin; SE अपनी बीट में दुकान जोड़ सकता है)
+flowchart TD
+  S(["<b>सेटअप शाखा</b>"])
+  subgraph MS["Masters"]
+    direction TB
+    P1["<b>Products</b><br/>Add stock · Rate<br/>Prices include GST"]
+    R1["<b>Retailers</b><br/>Beat · Salesperson<br/>Credit limit · portal login"]
+    E1["<b>Sales Executives</b><br/>लॉगिन · दिन-वार बीट"]
+    V1["<b>Vehicles</b>"]
+    D1["<b>Drivers</b><br/>लॉगिन वैकल्पिक"]
+    G1["<b>Godowns</b><br/>ट्रिप का शुरुआती स्थान"]
+    P1 ~~~ R1 ~~~ E1 ~~~ V1 ~~~ D1 ~~~ G1
+  end
+  subgraph CT["Catalogue setup"]
+    direction TB
+    C1["Categories"] ~~~ C2["Brands"] ~~~ C3["Units"] ~~~ C4["GST Rates"]
+  end
+  subgraph FS["Field structure"]
+    direction TB
+    A1["Areas"] ~~~ A2["Routes / Beats"] ~~~ CS["<b>Company Settings</b><br/>विक्रेता नाम, GSTIN, पता<br/>लोगो · UPI payment details"]
+  end
+  S --> MS
+  S --> CT
+  S --> FS
+  classDef hub fill:#1f4e8c,color:#ffffff,stroke:#1f4e8c
+  class S hub

@@ -19,6 +19,7 @@ require_once __DIR__ . '/src/Support/CompanyLogo.php'; // Document history (2026
 require_once __DIR__ . '/src/Domain/DocumentSellerSnapshot.php';
 require __DIR__ . '/src/Http/Controllers/CreditNoteController.php';
 require_once __DIR__ . '/src/Domain/PaymentService.php';
+require_once __DIR__ . '/src/Domain/DeliveryCollectionService.php'; // P21b: PaymentService::create() reserves pending driver cheques.
 require __DIR__ . '/src/Http/Controllers/PaymentController.php';
 
 use App\Core\Auth;

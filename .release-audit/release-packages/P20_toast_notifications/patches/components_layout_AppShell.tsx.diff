@@ -1,0 +1,20 @@
+--- src/components/layout/AppShell.tsx	2026-09-21 01:06:46
++++ src/components/layout/AppShell.tsx (P20)
+@@ -7,6 +7,7 @@
+ import { NavLink, useNavigate, useLocation } from 'react-router-dom';
+ import { BeatChangeSheet } from '@/components/beat/BeatChangeSheet';
+ import { NotificationBell } from '@/components/layout/NotificationBell';
++import { ToastDock } from '@/components/layout/ToastDock';
+ import { Badge, Button } from '@/components/ui';
+ import { useMyBeatToday, useRequestBeatChange } from '@/hooks/useMyBeatToday';
+ import { useRealtime } from '@/hooks/useRealtime';
+@@ -401,6 +402,9 @@
+             </div>
+           </div>
+         </header>
++
++        {/* Space the notifications occupy while they show — see ToastDock. */}
++        <ToastDock />
+ 
+         {/* Very top of the Sales Executive mobile experience, on every page —
+             see BeatTopBar's own doc comment for why it reuses My Beat Today's

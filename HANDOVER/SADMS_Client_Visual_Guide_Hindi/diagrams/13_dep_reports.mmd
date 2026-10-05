@@ -1,0 +1,12 @@
+%% निर्भरता 5 — रिपोर्ट और निर्यात (किस डेटा से कौन-सी रिपोर्ट)
+flowchart LR
+  O["ऑर्डर लाइनें<br/>Approved → Delivered"] ==> SR["Sales Reports · CSV"]
+  O ==> DB["Dashboard"]
+  OA["सभी ऑर्डर (हर स्टेटस)"] ==> OS["Order Summary · Excel"]
+  OA ==> OX["Orders Export CSV / Excel"]
+  P["Payments · Credit notes · Refunds"] ==> PS["Payment / Collection Summary"]
+  V["Vehicle Plans + डिलीवरी"] ==> VS["Vehicle Plan Summary<br/>Client Report · Excel"]
+  I["Invoices (+ snapshot)"] ==> CA["CA / Tally Export<br/>Excel फ़ाइल"]
+  CA -.->|"CA अपने Tally में import करता"| TL["Tally (SADMS से बाहर)"]
+  D["डिलीवरी"] ==> TG["Targets"]
+  DV["Delivered ऑर्डर"] ==> IN["Incentives"]

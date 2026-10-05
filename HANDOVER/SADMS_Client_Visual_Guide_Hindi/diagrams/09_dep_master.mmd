@@ -1,0 +1,17 @@
+%%{init: {"flowchart": {"nodeSpacing": 22, "rankSpacing": 60}}}%%
+%% निर्भरता 1 — मास्टर सेटअप और पहुँच
+%% ठोस तीर = पूर्व-शर्त · मोटा तीर = आगे का प्रभाव · बिंदुदार = वैकल्पिक
+flowchart TD
+  CAT["Catalogue setup<br/>GST Rates · Categories<br/>Brands · Units"] -->|"दर, GST, इकाई"| PRD["Products"]
+  AR["Areas"] -->|"क्षेत्र"| RB["Routes / Beats"]
+  RB -->|"दुकान की बीट"| RET["Retailers"]
+  RB -->|"दिन-वार बीट"| SE["Sales Executives"]
+  SE -->|"Salesperson"| RET
+  PRD ==>|"ऑर्डर में उत्पाद"| ORD["Orders"]
+  RET ==>|"ऑर्डर की दुकान"| ORD
+  ORD -->|"Approved / Packed ऑर्डर"| VP["Vehicle Plans"]
+  VD["Vehicles · Drivers"] -->|"गाड़ी, ड्राइवर"| VP
+  GD["Godowns"] -.->|"शुरुआती स्थान"| VP
+  VP -.->|"ड्राइवर-लॉगिन हो तो"| DL["My Deliveries"]
+  CS["Company Settings"] -.->|"विक्रेता विवरण, UPI"| DOC["Invoice · Credit note<br/>ड्राइवर UPI स्क्रीन"]
+  RET -.->|"portal login चालू हो"| RL["Retailer login"]

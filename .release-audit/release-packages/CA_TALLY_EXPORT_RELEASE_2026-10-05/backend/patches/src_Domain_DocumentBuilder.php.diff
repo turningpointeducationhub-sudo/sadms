@@ -1,0 +1,13 @@
+--- backend/baseline_prod_2026-10-04/src/Domain/DocumentBuilder.php	2026-10-04 16:18:02
++++ backend/files/src/Domain/DocumentBuilder.php	2026-10-04 13:57:22
+@@ -510,7 +510,9 @@
+ 
+         $invoiceDetails = [
+             ['Invoice no', (string) $invoice['invoice_number']],
+-            ['Date', date('d M Y', strtotime((string) $invoice['invoice_date']))],
++            // business_date: the India date frozen at issue (InvoiceIssueSnapshot). Absent only on legacy
++            // invoices, which keep the date they have always printed.
++            ['Date', date('d M Y', strtotime((string) ($invoice['business_date'] ?? $invoice['invoice_date'])))],
+             ['Salesperson', (string) ($order['executive_name'] ?? '-')],
+             ['Order no', (string) $order['order_number']],
+             ['Place of supply', (string) ($invoice['place_of_supply'] ?? '-')],

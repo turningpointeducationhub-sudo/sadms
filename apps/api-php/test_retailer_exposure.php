@@ -40,6 +40,7 @@ require __DIR__ . '/src/Domain/Stock.php';
 require __DIR__ . '/src/Domain/DeliveryReconciliationService.php';
 require_once __DIR__ . '/src/Domain/OrderFinancialPosition.php';
 require_once __DIR__ . '/src/Domain/PaymentService.php'; // 2026-09-26: CreditNoteService::issue() refreshes the settlement status.
+require_once __DIR__ . '/src/Domain/DeliveryCollectionService.php'; // P21b: PaymentService::create() reserves pending driver cheques.
 require __DIR__ . '/src/Domain/CreditNoteService.php';
 require_once __DIR__ . '/src/Domain/OrderFinancialPosition.php';
 require __DIR__ . '/src/Domain/RefundService.php';

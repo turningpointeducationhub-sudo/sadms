@@ -408,7 +408,9 @@ check('19. only the approved Driver Portal routes exist in the real routes.php',
     // Proof-of-Delivery foundation's authenticated view endpoint is
     // deliberately NOT under '/driver/' at all (both SUPER_ADMIN and
     // DRIVER reach it), so it never counts here.
-    assertSame(9, count($driverPortalLines), '2 GET (Phase 5D) + 4 POST delivery actions (Phase 6B) + 3 Proof-of-Delivery routes (Phase 6E1), nothing more');
+    // Updated for P21 (2026-10-02): +2 approved DRIVER-only routes — POST .../orders/{orderId}/delivery-quote (read-only)
+    // and POST .../orders/{orderId}/complete-delivery (the Delivered screen). Still a closed list: any other new route fails.
+    assertSame(11, count($driverPortalLines), '2 GET (Phase 5D) + 4 POST delivery actions (Phase 6B) + 3 Proof-of-Delivery routes (Phase 6E1) + 2 P21 routes, nothing more');
     foreach ($driverPortalLines as $line) {
         assertTrue(str_contains($line, "'DRIVER'"), "every Driver Portal route must stay DRIVER-only: $line");
     }

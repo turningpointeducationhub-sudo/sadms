@@ -1,0 +1,22 @@
+--- backend/baseline_prod_2026-10-04/src/Http/Controllers/DocumentController.php	2026-10-04 16:18:02
++++ backend/files/src/Http/Controllers/DocumentController.php	2026-10-04 13:57:22
+@@ -9,6 +9,7 @@
+ use App\Core\Request;
+ use App\Domain\DocumentBuilder;
+ use App\Domain\DocumentSellerSnapshot;
++use App\Domain\InvoiceIssueSnapshot;
+ 
+ final class DocumentController
+ {
+@@ -31,6 +32,11 @@
+         $snapshot = DocumentSellerSnapshot::find(Auth::tenantId(), 'INVOICE', $invoice['id']);
+         $tenant = $snapshot ?? $tenant;
+ 
++        // Buyer details and business date frozen at issue (2026-10-05). A legacy invoice with no snapshot keeps
++        // rendering exactly as before: live retailer/address and its original printed date.
++        [$retailer, $address, $invoice] = InvoiceIssueSnapshot::applyToDocument(
++            InvoiceIssueSnapshot::find(Auth::tenantId(), $invoice['id']), $retailer, $address, $invoice);
++
+         Audit::record('printed', 'invoice', $order['id'], 'Printed tax invoice ' . $invoice['invoice_number']);
+ 
+         $this->stream(

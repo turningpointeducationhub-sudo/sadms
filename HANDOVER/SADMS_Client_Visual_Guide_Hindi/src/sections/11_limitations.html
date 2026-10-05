@@ -1,0 +1,55 @@
+<h1 id="s11"><span class="num">11.</span> मौजूदा सीमाएँ और लंबित निर्णय</h1>
+<p>नीचे की हर बात <b>आज के उत्पादन कोड</b> की स्थिति है (05-10-2026)। "प्रस्ताव" लिखी चीज़ें उपलब्ध नहीं हैं। <b>अंतिम क्लाइंट-स्वीकृति अभी दर्ज नहीं है</b> — यह गाइड स्वीकृति-प्रमाण नहीं है।</p>
+
+<h2 id="s11-workflow">11.1 काम-काज की सीमाएँ (कोड के अनुसार)</h2>
+<table>
+<thead><tr><th style="width:135pt">सीमा</th><th>आज क्या होता है</th><th style="width:135pt">क्या करें / निर्णय</th></tr></thead>
+<tbody>
+<tr><th>बंद (Closed with Shortfall) ऑर्डर कभी Delivered नहीं</th><td>Close Remaining के बाद ऑर्डर <span class="st">Out for Delivery</span> रहता है; Delivered बटन मना; Incentive नहीं गिनता। <span class="tag test">परीक्षण</span> (E, F, J)</td><td>नीति-निर्णय: क्या ऐसे ऑर्डर को "पूरा" माना जाए / Incentive मिले? कोड-बदलाव चाहिए।</td></tr>
+<tr><th>पूरा मना हुआ ऑर्डर — स्क्रीन पर Release बटन नहीं</th><td>Cancel Delivery के बाद ऑर्डर Dispatched; ऑफ़िस Out for Delivery बटन के बाद भी बटन केवल PARTIAL में दिखता है। <span class="tag test">परीक्षण</span> (F, F2)</td><td>अभी: Close + Credit note। फिर भेजना हो तो डेवलपर; स्क्रीन-सुधार सुझाया।</td></tr>
+<tr><th>डिस्पैच के बाद ऑफ़िस-Cancel</th><td>अनुमति है; स्टॉक लौटता है पर Invoice बना रहता है, क्रेडिट नोट नहीं बनता। <span class="tag test">परीक्षण</span> (H)</td><td><span class="tag prop">प्रस्ताव P19</span> (डिस्पैच के बाद Super Admin Cancel रोकना) — <b>लागू नहीं</b>, क्लाइंट निर्णय लंबित।</td></tr>
+<tr><th>उसी ट्रिप पर दोबारा डिलीवरी नहीं</th><td>एक परिणाम दर्ज होने के बाद वही ट्रिप दोबारा नहीं। <span class="tag test">परीक्षण</span> (F3)</td><td>प्रक्रिया: ऑफ़िस को बताएँ; नई ट्रिप।</td></tr>
+<tr><th>Reject बटन नहीं</th><td>Rejected स्टेटस केवल API में। <span class="tag code">कोड</span></td><td>Cancel उपयोग करें।</td></tr>
+<tr><th>UPI बैंक से मिलान नहीं</th><td>ड्राइवर की UPI प्रविष्टि सीधे भुगतान बनती है। <span class="tag code">कोड</span></td><td>रोज़ बैंक-स्टेटमेंट से मिलान (10.1)।</td></tr>
+<tr><th>रिफंड के बाद भुगतान-रिवर्सल</th><td>बिना चेतावनी अनुमति। <span class="tag code">कोड</span></td><td>सावधानी; चेतावनी जोड़ना सुझाया।</td></tr>
+<tr><th>भुगतान दोहराव-कुंजी</th><td>एक ही अनुरोध-कुंजी अलग विवरण के साथ दोबारा आने पर पुराना परिणाम लौट सकता है (पुरानी तकनीकी खोज)। <span class="tag code">कोड</span></td><td>कम जोखिम; तकनीकी सुधार सुझाया।</td></tr>
+<tr><th>Retailer: किसी भी दुकान का रिकॉर्ड</th><td>ID जानने पर सर्वर दूसरी दुकान का रिकॉर्ड दे देता है (स्क्रीन पर नहीं)। <span class="tag code">कोड</span></td><td>Retailer लॉगिन चालू करने से पहले सुधार।</td></tr>
+<tr><th>रिपोर्ट शुद्ध नहीं</th><td>Sales Reports / Dashboard ऑर्डर-मूल्य दिखाते हैं — क्रेडिट नोट और न दी गई मात्रा नहीं घटती।</td><td>वसूली के लिए Payment / Collection Summary।</td></tr>
+<tr><th>पुराने Invoice का खरीदार-विवरण</th><td>4/5-10-2026 से पहले के Invoice पर खरीदार का वर्तमान रिकॉर्ड इस्तेमाल होता है।</td><td>दुकान-रिकॉर्ड बदलते समय सावधानी; CA को "legacy" चिह्न बताएँ।</td></tr>
+</tbody></table>
+
+<h2 id="s11-setup">11.2 अधूरा सेटअप (मालिक का काम)</h2>
+<table class="keep">
+<thead><tr><th style="width:150pt">विषय</th><th>स्थिति (05-10-2026)</th><th style="width:130pt">कौन</th></tr></thead>
+<tbody>
+<tr><th>Company GSTIN, PAN, पता</th><td>सेट नहीं — Invoice पर विक्रेता-विवरण अधूरा</td><td>मालिक / CA</td></tr>
+<tr><th>UPI payment details</th><td>सेट नहीं — ड्राइवर को "contact Admin"</td><td>मालिक</td></tr>
+<tr><th>Incentive योजना</th><td>कोई सक्रिय योजना नहीं</td><td>मालिक</td></tr>
+<tr><th>Targets</th><td>केवल 31-08-2026 तक; आगे की पंक्तियाँ नहीं</td><td>मालिक + डेवलपर</td></tr>
+<tr><th>Credit limit</th><td>1,086 में से किसी दुकान पर नहीं</td><td>मालिक (वैकल्पिक)</td></tr>
+<tr><th>पुराने ऑर्डरों का मिलान</th><td>839 Out for Delivery, 72 Dispatched, 49 Packed, 112 Approved, 60 Pending</td><td>मालिक का निर्णय + डेवलपर</td></tr>
+</tbody></table>
+
+<h2 id="s11-verify">11.3 लंबित जाँचें</h2>
+<table class="keep">
+<thead><tr><th style="width:190pt">जाँच</th><th>स्थिति</th></tr></thead>
+<tbody>
+<tr><th>P18 सुरक्षा-सुधार</th><td>लाइव; Driver व Super Admin की उत्पादन-जाँच पास (23 पास, 0 विफल)। Sales Executive जाँच <b>लंबित</b>; Retailer जाँच <b>नहीं हुई</b> (खाता निलंबित)।</td></tr>
+<tr><th>P21 ड्राइवर डिलीवरी-स्क्रीन (02-10-2026)</th><td>लाइव; अलग प्रति पर परीक्षण। उत्पादन में इस स्क्रीन से अभी तक कोई डिलीवरी-संग्रह दर्ज नहीं (गिनती 0), इसलिए असली उपयोग की पुष्टि <span class="tag unv">लंबित</span>।</td></tr>
+<tr><th>CA / Tally Export</th><td>लाइव; बैच B0001 बना; CA का परीक्षण-import <b>लंबित</b>।</td></tr>
+<tr><th>पहली नई डिस्पैच का snapshot / PDF</th><td><b>लंबित</b></td></tr>
+<tr><th>बैकअप restore-जाँच</th><td>29-09-2026 पास; अगली 29-10-2026 तक।</td></tr>
+<tr><th>Company Settings सहेजना</th><td>"Saving is not available yet" आता है या नहीं — <span class="tag unv">असत्यापित</span></td></tr>
+</tbody></table>
+
+<h2 id="s11-decisions">11.4 क्लाइंट के निर्णय जिनकी प्रतीक्षा है</h2>
+<ol>
+<li><b>P19</b> — क्या डिस्पैच / Invoice के बाद Super Admin का Cancel रोका जाए? <span class="tag prop">प्रस्ताव · लागू नहीं</span></li>
+<li>बंद (Closed with Shortfall) ऑर्डर: "पूरा" माना जाए? Incentive का नियम?</li>
+<li>पुराने 839 Out for Delivery ऑर्डर कैसे बंद हों (एक-एक, या तय नियम से)?</li>
+<li>Targets और Incentive योजना सितंबर-अक्टूबर से आगे कैसे चलें?</li>
+<li>Retailer लॉगिन चालू करना है या नहीं (पहले सुरक्षा-सुधार)।</li>
+<li>पुराने बैकअप की स्वचालित सफ़ाई (अभी जानबूझकर बंद) — कब और कितने दिन रखें।</li>
+<li>Login पेज का नया संकेत-पाठ "Enter your email or mobile number" — डेवलपर-प्रति में तैयार, <span class="tag local">केवल स्थानीय</span>, उत्पादन पर नहीं।</li>
+<li>Handover स्वामित्व और अंतिम स्वीकृति — <b>अभी पुष्टि नहीं</b>।</li>
+</ol>

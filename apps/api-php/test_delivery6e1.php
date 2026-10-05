@@ -716,7 +716,9 @@ check('36. routes.php registers exactly the 4 new Proof-of-Delivery routes, and 
     assertTrue(str_contains($routesFile, "/driver/evidence/{evidenceId}/finalize"), 'finalize route present');
     assertTrue(str_contains($routesFile, "/driver/vehicle-plans/{id}/orders/{orderId}/delivered-event"), 'resolver route present');
     assertTrue(str_contains($routesFile, "/evidence/{evidenceId}/view"), 'view route present');
-    assertSame(10, substr_count($routesFile, "'DRIVER'"), '6 pre-existing DRIVER routes (2 reads + 4 writes) + 3 new DRIVER-scoped POD routes + the shared view route\'s DRIVER entry = 10');
+    // Updated for P21 (2026-10-02): +2 approved DRIVER-only routes — POST .../orders/{orderId}/delivery-quote (read-only)
+    // and POST .../orders/{orderId}/complete-delivery (the Delivered screen). Still a closed list: any other new route fails.
+    assertSame(12, substr_count($routesFile, "'DRIVER'"), '6 pre-existing DRIVER routes (2 reads + 4 writes) + 3 new DRIVER-scoped POD routes + the shared view route\'s DRIVER entry + 2 P21 routes = 12');
 });
 
 echo "\n$pass passed, $fail failed\n";

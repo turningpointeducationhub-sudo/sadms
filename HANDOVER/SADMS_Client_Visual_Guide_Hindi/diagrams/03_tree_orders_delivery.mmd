@@ -1,0 +1,32 @@
+%%{init: {"flowchart": {"nodeSpacing": 14, "rankSpacing": 30, "padding": 8, "diagramPadding": 4}}}%%
+%% शाखा 2 — ऑर्डर, दस्तावेज़ और डिलीवरी
+flowchart TD
+  S(["<b>ऑर्डर व डिलीवरी शाखा</b>"])
+  subgraph O["ऑर्डर"]
+    direction TB
+    NO["<b>New Order</b><br/>दुकान · उत्पाद · मात्रा<br/>Submit Order"]
+    OL["<b>Orders / Order History</b><br/>सूची · फ़िल्टर · Export"]
+    RR["<b>Rate change request</b><br/>SE माँगता · Admin निर्णय"]
+    NO ~~~ OL ~~~ RR
+  end
+  subgraph OD["ऑर्डर का पेज (Order detail)"]
+    direction TB
+    B1["<b>स्टेटस बटन</b><br/>Approved · Packed · Dispatched<br/>Out for Delivery · Delivered · Cancel"]
+    B2["<b>दस्तावेज़</b><br/>Bill · Challan · Invoice<br/>Credit note PDF"]
+    B3["<b>Delivery outcomes</b><br/>Mark cleared · Mark bounced"]
+    B4["<b>Delivery Reconciliation</b><br/>Receive Rejected Return<br/>Close Remaining Quantity<br/>Release Remaining for Re-planning"]
+    B5["<b>Payment summary</b><br/>Credit note · Refund"]
+    B1 ~~~ B2 ~~~ B3 ~~~ B4 ~~~ B5
+  end
+  subgraph D["Delivery"]
+    direction TB
+    VP["<b>Vehicle Plans</b><br/>Save Draft · Mark as Planned<br/>Dispatch Vehicle<br/>Complete Plan"]
+    MD["<b>My Deliveries</b> (Driver)<br/>Arrived at This Stop<br/>Delivered: Full / Partial /<br/>Cancel Delivery"]
+    VS["<b>Vehicle Plan Summary</b><br/>Order Details · Client Report<br/>Excel"]
+    VP ~~~ MD ~~~ VS
+  end
+  S --> O
+  S --> OD
+  S --> D
+  classDef hub fill:#1f4e8c,color:#ffffff,stroke:#1f4e8c
+  class S hub

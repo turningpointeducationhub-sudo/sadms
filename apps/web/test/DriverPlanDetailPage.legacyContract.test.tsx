@@ -69,84 +69,43 @@ function setup(plan: unknown) {
   );
 }
 
-async function satisfyPodExceptions(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByLabelText(/i could not capture a delivery photo/i));
-  await user.type(screen.getByLabelText(/reason \(required\)/i), 'No camera available');
-  await user.click(screen.getByLabelText(/recipient unable to sign/i));
-  const reasonInputs = screen.getAllByLabelText(/reason \(required\)/i);
-  await user.type(reasonInputs[reasonInputs.length - 1], 'Recipient declined');
-}
-
-describe('DriverPlanDetailPage — legacy production payload (no thisTrip* fields)', () => {
+describe('DriverPlanDetailPage — legacy production payload (no thisTrip* fields), P21 Delivered button', () => {
   beforeEach(() => {
     apiGet.mockReset();
     apiPost.mockReset();
   });
 
-  it('L1. quantity inputs have a finite max and default to the full remaining quantity', async () => {
-    const user = userEvent.setup();
+  it('L1. an item with remaining quantity shows the single Delivered button (no NaN, no Failed/Skip)', async () => {
     setup(legacyPlan());
-    await user.click(await screen.findByRole('button', { name: /^delivered$/i }));
-    await screen.findByText(/mark so\/1 delivered\?/i);
-
-    const inputs = screen.getAllByRole('spinbutton') as HTMLInputElement[];
-    expect(inputs.length).toBe(2);
-    expect(inputs[0].max).toBe('10');
-    expect(inputs[0].value).toBe('10');
-    expect(inputs[1].max).toBe('10');
+    expect(await screen.findByRole('button', { name: /^delivered$/i })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /^failed$/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^skip$/i })).toBeNull();
     expect(document.body.textContent).not.toMatch(/NaN/);
   });
 
-  it('L2. Confirm delivery enables once proof-of-delivery is satisfied, and submits the full remaining quantity', async () => {
+  it('L2. tapping Delivered opens the screen and asks the server for the quantities — nothing is written', async () => {
     const user = userEvent.setup();
     apiPost.mockResolvedValue({
-      orderId: 'o1', status: 'DELIVERED', allowedActions: [], deliveredAt: '2026-09-19T10:00:00Z',
-      eventId: 'evt-1', latestEvent: null, needsReconciliation: false, deliveryProgress: 'FULL',
-      // Production write response: no thisTrip* either.
-      items: [{ orderItemId: 'oi1', orderedQty: 10, cumulativeDeliveredQty: 10, remainingQty: 0 }],
+      orderId: 'o1', orderNumber: 'SO/1', planNumber: 'VP/1', retailer: { name: 'Shop One', code: 'SHOP1' }, outcome: 'FULL',
+      lines: [], totals: { acceptedQty: 0, unacceptedQty: 0, acceptedValue: 0, unacceptedValue: 0 },
+      money: { invoiced: true, invoiceNumber: null, billedAmount: 0, creditNotesIssued: 0, paymentsReceived: 0, refundsPaid: 0, moneyRetained: 0, pendingCheques: 0, invoiceOutstanding: 0, refundDue: 0, deliveredValueToDate: 0, notYetDeliveredValue: 0, collectibleNow: 0 },
+      paymentAllowed: true, fullyDeliveredAfter: true,
     });
     setup(legacyPlan());
     await user.click(await screen.findByRole('button', { name: /^delivered$/i }));
-    await screen.findByText(/mark so\/1 delivered\?/i);
-    await satisfyPodExceptions(user);
-
-    const confirm = screen.getByRole('button', { name: /confirm delivery/i });
-    expect(confirm).toBeEnabled();
-    await user.click(confirm);
-
+    await screen.findByTestId('delivery-sheet');
     expect(apiPost).toHaveBeenCalledTimes(1);
-    expect(apiPost.mock.calls[0][0]).toBe('/driver/vehicle-plans/p1/orders/o1/delivered');
-    expect(apiPost.mock.calls[0][1].items).toEqual([
-      expect.objectContaining({ orderItemId: 'oi1', deliveredQty: '10' }),
-    ]);
+    expect(apiPost.mock.calls[0][0]).toBe('/driver/vehicle-plans/p1/orders/o1/delivery-quote');
   });
 
-  it('L3. a partly-delivered item caps at the global remaining quantity (6 of 10)', async () => {
-    const user = userEvent.setup();
-    setup(legacyPlan({ cumulativeDeliveredQty: 4, remainingQty: 6 }));
-    await user.click(await screen.findByRole('button', { name: /^delivered$/i }));
-    await screen.findByText(/mark so\/1 delivered\?/i);
-
-    const inputs = screen.getAllByRole('spinbutton') as HTMLInputElement[];
-    expect(inputs[0].max).toBe('6');
-    expect(inputs[0].value).toBe('6');
+  it('L3. a partly-delivered legacy item (6 of 10) still offers Delivered for the rest', async () => {
+    setup(legacyPlan({ cumulativeDeliveredQty: 6, remainingQty: 4 }));
+    expect(await screen.findByRole('button', { name: /^delivered$/i })).toBeInTheDocument();
   });
 
-  it('L4. the per-trip breakdown row stays hidden (no misleading "This trip" figures)', async () => {
-    const user = userEvent.setup();
-    setup(legacyPlan());
-    await user.click(await screen.findByRole('button', { name: /^delivered$/i }));
-    await screen.findByText(/mark so\/1 delivered\?/i);
-    expect(screen.queryByText(/this trip:/i)).toBeNull();
-    expect(screen.queryByText(/remaining this trip/i)).toBeNull();
-  });
-
-  it('L5. an item that is already fully delivered renders no inputs (nothing left to action)', async () => {
-    const user = userEvent.setup();
+  it('L4. a fully delivered legacy item leaves nothing to deliver — a note, not a button', async () => {
     setup(legacyPlan({ cumulativeDeliveredQty: 10, remainingQty: 0 }));
-    await user.click(await screen.findByRole('button', { name: /^delivered$/i }));
-    await screen.findByText(/mark so\/1 delivered\?/i);
-    expect(screen.queryAllByRole('spinbutton').length).toBe(0);
-    expect(document.body.textContent).not.toMatch(/NaN/);
+    expect(await screen.findByText(/nothing left to deliver for this order on this trip/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^delivered$/i })).toBeNull();
   });
 });

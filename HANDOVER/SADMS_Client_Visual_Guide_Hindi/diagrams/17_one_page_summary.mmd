@@ -1,0 +1,13 @@
+%% एक पेज में पूरा प्रवाह
+flowchart TD
+  A["1. सेटअप<br/>Products · Retailers · Beats · Vehicles · Drivers"] --> B["2. SE / Retailer: New Order → Pending"]
+  B --> C["3. Admin: Approved → Packed"]
+  C --> D["4. Admin: Vehicle Plan → Dispatch Vehicle<br/>(अपने-आप) Invoice बनता · स्टॉक घटता"]
+  D --> E["5. Driver: Delivered<br/>Full / Partial / Cancel Delivery"]
+  E --> F["6. Driver: Cash · UPI · Cheque · Balance"]
+  F --> G["7. Admin: Complete Plan<br/>Cheque cleared / bounced"]
+  G --> H["8. Delivery Reconciliation<br/>Return · Release · Close → Credit note"]
+  H --> I["9. Payment summary: बकाया वसूली · Refund"]
+  I --> J["10. Reports · CA / Tally Export<br/>(अपने-आप) रोज़ बैकअप"]
+  classDef auto fill:#eef3fb,stroke:#1f4e8c
+  class D,J auto

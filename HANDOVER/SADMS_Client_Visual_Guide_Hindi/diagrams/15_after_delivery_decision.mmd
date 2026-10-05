@@ -1,0 +1,21 @@
+%% ट्रिप के बाद — बची मात्रा का क्या करें (मौजूदा कोड के अनुसार, परीक्षण किया हुआ)
+flowchart TD
+  S["ट्रिप लौटी → Admin: Complete Plan"] --> Q1{"ड्राइवर ने क्या दर्ज किया?"}
+  Q1 -- "Full Delivery" --> E1["Delivered — कुछ बाकी नहीं"]
+  Q1 -- "Partial Delivery" --> R1["Receive Rejected Return<br/>Restock / Write Off"]
+  Q1 -- "Cancel Delivery" --> R2["Receive Rejected Return<br/>Restock / Write Off<br/>(ऑर्डर अभी Dispatched)"]
+  R1 --> Q2{"बाकी माल फिर भेजना है?"}
+  Q2 -- "हाँ" --> RL["Release Remaining for Re-planning<br/>→ नई Vehicle Plan → Delivered"]
+  Q2 -- "नहीं" --> CL["Close Remaining Quantity<br/>→ Issue credit note"]
+  CL --> E2["Out for Delivery ही रहता<br/>(Closed with Shortfall)<br/>Delivered कभी नहीं"]
+  R2 --> OB["Admin: Out for Delivery बटन"]
+  OB --> Q3{"बाकी माल फिर भेजना है?"}
+  Q3 -- "नहीं" --> CL
+  Q3 -- "हाँ" --> GAP["स्क्रीन पर Release बटन नहीं दिखता<br/>(केवल API) — डेवलपर सहायता"]
+  classDef done fill:#e9f6ef,stroke:#1d6b3a
+  classDef warn fill:#fff5e0,stroke:#9a5b00
+  classDef bad fill:#fdecec,stroke:#a3262a
+  class E1 done
+  class E2 warn
+  class GAP bad
+  class Q1,Q2,Q3 warn

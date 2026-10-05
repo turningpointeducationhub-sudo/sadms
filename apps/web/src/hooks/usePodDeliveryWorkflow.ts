@@ -3,7 +3,10 @@ import axios from 'axios';
 import { apiPost, parseApiError } from '@/lib/api';
 import { finalizePodEvidence, resolveDeliveredEventId, stagePodEvidence } from '@/lib/podEvidenceApi';
 import { clearPodRecovery, savePodRecovery } from '@/lib/podRecovery';
-import type { DeliveryActionResult, DeliveryItemProgress, DeliveryProgress } from '@/types/driverPortal';
+import type {
+  CompletionItemPayload, CompletionPaymentPayload, DeliveryActionResult, DeliveryCompletionResult, DeliveryItemProgress,
+  DeliveryOutcome, DeliveryProgress,
+} from '@/types/driverPortal';
 import type { PodEvidenceType } from '@/types/podEvidence';
 
 /**
@@ -109,6 +112,19 @@ export interface DeliveryItemPayload {
   reason: string | null;
 }
 
+/**
+ * P21 — the Delivered screen's confirmed review (Full / Partial Delivery + payment choice). When present, the delivery
+ * is sent to POST .../complete-delivery (quantities + payment in one server transaction) instead of .../delivered.
+ * Frozen with the rest of the payload, so a retry resends exactly what the driver confirmed.
+ */
+export interface CompletionInput {
+  outcome: Exclude<DeliveryOutcome, 'CANCELLED'>;
+  reason: string | null;
+  items: CompletionItemPayload[];
+  payment: CompletionPaymentPayload;
+  reviewedCollectibleAmount: string;
+}
+
 export interface ConfirmDeliveryInput {
   recipientName: string | null;
   notes: string | null;
@@ -122,7 +138,10 @@ export interface ConfirmDeliveryInput {
    * recomputed from possibly-changed dialog state.
    */
   items: DeliveryItemPayload[];
+  completion?: CompletionInput;
 }
+
+type FrozenPayload = { recipientName: string | null; notes: string | null; exceptions: DeliveryExceptionInput; items: DeliveryItemPayload[]; completion?: CompletionInput };
 
 function newToken(): string {
   return crypto.randomUUID();
@@ -147,7 +166,9 @@ export function usePodDeliveryWorkflow(planId: string, orderId: string, onDelive
   const [deliveryItems, setDeliveryItems] = React.useState<DeliveryItemProgress[] | null>(null);
 
   const idempotencyKeyRef = React.useRef<string | null>(null);
-  const lastPayloadRef = React.useRef<{ recipientName: string | null; notes: string | null; exceptions: DeliveryExceptionInput; items: DeliveryItemPayload[] } | null>(null);
+  const lastPayloadRef = React.useRef<FrozenPayload | null>(null);
+  // P21 — the complete-delivery response (outcome + payment choice), for the confirmation screen.
+  const [completionResult, setCompletionResult] = React.useState<DeliveryCompletionResult | null>(null);
   const eventIdRef = React.useRef<string | null>(null);
   const hasConfirmedDeliveryRef = React.useRef(false);
   // Evidence carried across retries by localId — the actual File/Blob, kept
@@ -167,6 +188,7 @@ export function usePodDeliveryWorkflow(planId: string, orderId: string, onDelive
     setDeliveryProgress(null);
     setOrderStatus(null);
     setDeliveryItems(null);
+    setCompletionResult(null);
   }
 
   /** Stage (if needed) then finalize one evidence item — retry-safe: an already-staged/attached item is never re-staged. */
@@ -248,14 +270,29 @@ export function usePodDeliveryWorkflow(planId: string, orderId: string, onDelive
     await onDeliverySuccess();
   }
 
-  async function deliverOnce(payload: { recipientName: string | null; notes: string | null; exceptions: DeliveryExceptionInput; items: DeliveryItemPayload[] }) {
+  async function deliverOnce(payload: FrozenPayload) {
     idempotencyKeyRef.current ??= newToken();
     lastPayloadRef.current = payload;
     setPhase('delivering');
     setErrorMessage(null);
 
     try {
-      const result = await apiPost<DeliveryActionResult>(`/driver/vehicle-plans/${planId}/orders/${orderId}/delivered`, {
+      const result = payload.completion
+        ? await apiPost<DeliveryCompletionResult>(`/driver/vehicle-plans/${planId}/orders/${orderId}/complete-delivery`, {
+          idempotencyKey: idempotencyKeyRef.current,
+          outcome: payload.completion.outcome,
+          reason: payload.completion.reason,
+          notes: payload.notes,
+          recipientName: payload.recipientName,
+          items: payload.completion.items,
+          payment: payload.completion.payment,
+          reviewedCollectibleAmount: payload.completion.reviewedCollectibleAmount,
+          photoExceptionFlag: payload.exceptions.photoExceptionFlag,
+          photoExceptionReason: payload.exceptions.photoExceptionReason,
+          signatureExceptionFlag: payload.exceptions.signatureExceptionFlag,
+          signatureExceptionReason: payload.exceptions.signatureExceptionReason,
+        })
+        : await apiPost<DeliveryActionResult>(`/driver/vehicle-plans/${planId}/orders/${orderId}/delivered`, {
         idempotencyKey: idempotencyKeyRef.current,
         recipientName: payload.recipientName,
         notes: payload.notes,
@@ -280,6 +317,7 @@ export function usePodDeliveryWorkflow(planId: string, orderId: string, onDelive
 
       hasConfirmedDeliveryRef.current = true;
       eventIdRef.current = result.eventId;
+      if (payload.completion) setCompletionResult(result as DeliveryCompletionResult);
       setDeliveryProgress(result.deliveryProgress ?? null);
       setOrderStatus(result.status);
       setDeliveryItems(result.items ?? null);
@@ -308,7 +346,7 @@ export function usePodDeliveryWorkflow(planId: string, orderId: string, onDelive
       return;
     }
 
-    await deliverOnce({ recipientName: input.recipientName, notes: input.notes, exceptions: input.exceptions, items: input.items });
+    await deliverOnce({ recipientName: input.recipientName, notes: input.notes, exceptions: input.exceptions, items: input.items, completion: input.completion });
   }
 
   /** Ambiguous-timeout / clear-failure recovery — the SAME cached key and payload, never a new one. */
@@ -352,6 +390,7 @@ export function usePodDeliveryWorkflow(planId: string, orderId: string, onDelive
     deliveryProgress,
     orderStatus,
     deliveryItems,
+    completionResult,
     confirmDelivery,
     retryDeliver,
     retryPod,

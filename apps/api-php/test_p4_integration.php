@@ -14,6 +14,7 @@
 require __DIR__ . '/test_vehicle_plan_release_bootstrap.php';
 require_once __DIR__ . '/src/Domain/OrderFinancialPosition.php';
 require_once __DIR__ . '/src/Domain/PaymentService.php';
+require_once __DIR__ . '/src/Domain/DeliveryCollectionService.php'; // P21b: PaymentService::create() reserves pending driver cheques.
 require_once __DIR__ . '/src/Domain/CreditNoteService.php';
 require_once __DIR__ . '/src/Support/CompanyLogo.php';
 require_once __DIR__ . '/src/Domain/DocumentSellerSnapshot.php';

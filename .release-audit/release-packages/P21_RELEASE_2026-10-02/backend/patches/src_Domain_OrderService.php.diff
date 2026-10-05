@@ -1,0 +1,35 @@
+--- src/Domain/OrderService.php (production P18)
++++ src/Domain/OrderService.php (release)
+@@ -811,8 +811,8 @@
+                 continue;
+             }
+ 
+-            $valueBefore = Money::money(Money::div(Money::mul((string) $item['lineTotal'], (string) $item['cumulativeQtyBefore']), $orderedQty));
+-            $valueAfter = Money::money(Money::div(Money::mul((string) $item['lineTotal'], (string) $item['cumulativeQtyAfter']), $orderedQty));
++            $valueBefore = self::proratedLineValue((string) $item['lineTotal'], (string) $item['cumulativeQtyBefore'], $orderedQty);
++            $valueAfter = self::proratedLineValue((string) $item['lineTotal'], (string) $item['cumulativeQtyAfter'], $orderedQty);
+             $acceptedValue = Money::add($acceptedValue, Money::sub($valueAfter, $valueBefore));
+ 
+             $weightBefore = Money::weight(Money::div(Money::mul((string) $item['weightKg'], (string) $item['cumulativeQtyBefore']), $orderedQty));
+@@ -856,6 +856,21 @@
+         }
+     }
+ 
++    /**
++     * The value of `$qty` units of one order line: round(lineTotal × qty ÷ orderedQty) to paise, from the line's own
++     * frozen line_total (rate, discount and GST already applied when the order was placed). The ONE formula behind
++     * creditDeliveredQuantities() above and the driver's delivery quote (P21) — differences of two such values
++     * telescope, so the accepted value of every attempt for a line sums to exactly its line_total.
++     */
++    public static function proratedLineValue(string $lineTotal, string $qty, string $orderedQty): string
++    {
++        if (Money::isZero($orderedQty)) {
++            return '0.00';
++        }
++
++        return Money::money(Money::div(Money::mul($lineTotal, $qty), $orderedQty));
++    }
++
+     /** The retailer's own login and the executive who owns the shop. */
+     private static function notify(array $order, string $status): void
+     {

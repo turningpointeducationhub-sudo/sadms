@@ -1,0 +1,57 @@
+<h1 id="s1"><span class="num">1.</span> एप्लिकेशन का परिचय</h1>
+<p><b>SADMS</b> एक वेब एप्लिकेशन है जो वितरक (distributor) के रोज़ के काम को एक जगह जोड़ता है: दुकानों से ऑर्डर लेना, ऑफ़िस से स्वीकृति, माल पैक करके गाड़ी से भेजना, दुकान पर डिलीवरी, पैसे की वसूली, और अंत में रिपोर्ट व CA के लिए फ़ाइल। यह फ़ोन और कंप्यूटर दोनों के ब्राउज़र में चलता है — कोई अलग ऐप इंस्टॉल नहीं करना पड़ता।</p>
+
+<div class="strip">
+  <div><b>ऑर्डर</b>Sales Executive / Retailer</div>
+  <div><b>स्वीकृति</b>Super Admin</div>
+  <div><b>पैकिंग व ट्रिप</b>Vehicle Plans</div>
+  <div><b>डिस्पैच</b>Invoice + स्टॉक</div>
+  <div><b>डिलीवरी</b>Driver</div>
+  <div><b>भुगतान</b>Cash · UPI · Cheque</div>
+  <div><b>मिलान</b>Return · Close · Credit note</div>
+  <div><b>रिपोर्ट</b>Sales · CA / Tally</div>
+</div>
+
+<h2 id="s1-who">1.1 कौन-कौन उपयोग करता है</h2>
+<div class="cols2">
+  <div class="tile"><div class="big">Super Admin</div><div class="lbl">ऑफ़िस / मालिक</div><p>सब कुछ सेट करता है, ऑर्डर स्वीकार करता है, गाड़ी भेजता है, पैसा और मिलान संभालता है, रिपोर्ट निकालता है। <span class="tag live">लाइव · 1 सक्रिय खाता</span></p></div>
+  <div class="tile"><div class="big">Sales Executive</div><div class="lbl">फ़ील्ड बिक्री टीम</div><p>उपस्थिति लगाता है, अपनी बीट की दुकानों पर जाकर ऑर्डर लेता है, अपने ऑर्डर और लक्ष्य देखता है। <span class="tag live">लाइव · 14 सक्रिय खाते</span></p></div>
+  <div class="tile"><div class="big">Driver</div><div class="lbl">डिलीवरी</div><p>अपनी ट्रिप के स्टॉप देखता है, डिलीवरी (पूरी / आंशिक / रद्द) और भुगतान दर्ज करता है। <span class="tag live">लाइव · 1 सक्रिय, 1 निलंबित</span></p></div>
+  <div class="tile"><div class="big">Retailer</div><div class="lbl">दुकानदार (वैकल्पिक)</div><p>अपनी दुकान के लिए स्वयं ऑर्डर कर सकता है। <span class="tag off">कोड में उपलब्ध · उत्पादन में निष्क्रिय</span> — अभी एकमात्र Retailer खाता निलंबित है, इसलिए इस भूमिका की लाइव जाँच नहीं हुई।</p></div>
+</div>
+
+<h2 id="s1-status">1.2 इस गाइड में स्थिति-चिह्न</h2>
+<p>हर बात के साथ बताया गया है कि वह कितनी पक्की है। कोई भी प्रस्ताव या योजना "उपलब्ध" के रूप में नहीं लिखी गई है।</p>
+<table class="keep">
+<thead><tr><th style="width:110pt">चिह्न</th><th>अर्थ</th></tr></thead>
+<tbody>
+<tr><td><span class="tag live">लाइव</span></td><td>उत्पादन (production) सर्वर पर लगा हुआ है और 05-10-2026 को केवल-पढ़ने वाली जाँच से मिलान किया गया।</td></tr>
+<tr><td><span class="tag test">परीक्षण</span></td><td>उसी कोड की अलग, काल्पनिक-डेटा वाली प्रति (MariaDB 11.8) पर चलाकर देखा गया — उत्पादन डेटा को छुए बिना।</td></tr>
+<tr><td><span class="tag code">कोड</span></td><td>स्रोत-कोड पढ़कर पुष्टि; इस गाइड के लिए स्क्रीन पर अलग से नहीं चलाया गया।</td></tr>
+<tr><td><span class="tag local">केवल स्थानीय</span></td><td>डेवलपर की प्रति में बदलाव है, उत्पादन पर लगाया नहीं गया।</td></tr>
+<tr><td><span class="tag prop">प्रस्ताव</span></td><td>सुझाव / योजना — <b>अभी उपलब्ध नहीं</b>; क्लाइंट निर्णय लंबित।</td></tr>
+<tr><td><span class="tag unv">असत्यापित</span></td><td>इस गाइड में पुष्टि नहीं हो सकी; उपयोग से पहले जाँचें।</td></tr>
+<tr><td><span class="tag off">निष्क्रिय</span></td><td>सुविधा कोड में है पर उत्पादन में सेटअप / सक्रिय खाता न होने से अभी उपयोग में नहीं।</td></tr>
+</tbody></table>
+
+<h2 id="s1-numbers">1.3 आज की तस्वीर (05-10-2026, उत्पादन — केवल गिनती)</h2>
+<div class="cols3">
+  <div class="tile"><div class="big">1,369</div><div class="lbl">कुल ऑर्डर (हर स्टेटस)</div></div>
+  <div class="tile"><div class="big">1,119</div><div class="lbl">Tax Invoice जारी</div></div>
+  <div class="tile"><div class="big">1,086</div><div class="lbl">दुकानें (Retailers)</div></div>
+  <div class="tile"><div class="big">839</div><div class="lbl">ऑर्डर Out for Delivery में</div></div>
+  <div class="tile"><div class="big">19</div><div class="lbl">ऑर्डर Delivered</div></div>
+  <div class="tile"><div class="big">0</div><div class="lbl">क्रेडिट नोट / रिफंड / बंदी / वापसी</div></div>
+</div>
+<p class="small">स्टेटस-वार: Pending 60 · Approved 112 · Packed 49 · Dispatched 72 · Out for Delivery 839 · Delivered 19 · Cancelled 218। भुगतान-पंक्तियाँ 4 (चारों रिवर्स)। Vehicle Plans: Draft 1 · Planned 3 · Dispatched 6 · Completed 1 · Cancelled 2। कोई ग्राहक-विवरण इस गाइड में नहीं है।</p>
+<div class="box warn"><span class="h">इसका अर्थ</span>
+<p>ज़्यादातर पुराने ऑर्डर डिलीवरी-स्क्रीन (P21, 02-10-2026) आने से पहले के हैं और अभी <span class="st">Out for Delivery</span> में खुले हैं। इन्हें कैसे बंद किया जाए, यह क्लाइंट का निर्णय है (अनुभाग 11)। इस गाइड में दिखाए गए सभी उदाहरण काल्पनिक हैं।</p></div>
+
+<h2 id="s1-howto">1.4 इस गाइड को कैसे पढ़ें</h2>
+<ul>
+<li>नए उपयोगकर्ता: अनुभाग 1 → 3 (अपनी भूमिका) → 10 (रोज़ की चेकलिस्ट)।</li>
+<li>ऑफ़िस / मालिक: अनुभाग 4 (मॉड्यूल), 6 (पूरा प्रवाह), 7 (उदाहरण), 11 (सीमाएँ)।</li>
+<li>अकाउंटेंट / CA: अनुभाग 8 (दस्तावेज़ और CA / Tally Export)।</li>
+<li>जल्दी कुछ खोजना हो: अनुभाग 12 — "मुझे यह करना है → कौन-सा मॉड्यूल"।</li>
+</ul>
+<p>मेनू के नाम, बटन, स्टेटस और भूमिकाएँ स्क्रीन जैसी ही अंग्रेज़ी में लिखी हैं, ताकि स्क्रीन पर ढूँढना आसान रहे। मेनू-पथ इस तरह लिखा है: <span class="menu">Orders › ऑर्डर › Approved</span>।</p>

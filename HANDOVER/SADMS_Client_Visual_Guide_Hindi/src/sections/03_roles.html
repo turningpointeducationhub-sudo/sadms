@@ -1,0 +1,94 @@
+<h1 id="s3"><span class="num">3.</span> भूमिका-अनुसार काम और प्रवाह</h1>
+<p>SADMS में चार भूमिकाएँ हैं। हर व्यक्ति केवल अपनी भूमिका के बटन देखता है, और सर्वर भी हर अनुरोध पर यही जाँच दोबारा करता है। एक व्यक्ति की एक ही भूमिका होती है।</p>
+
+<h2 id="s3-admin">3.1 Super Admin (ऑफ़िस / मालिक) <span class="tag live">लाइव</span></h2>
+<div class="cols2">
+<div><p><b>मुख्य ज़िम्मेदारी</b></p>
+<ul>
+<li>सारे मास्टर और सेटिंग्स बनाना और रखना।</li>
+<li>ऑर्डर की स्वीकृति, पैकिंग, वाहन-योजना और डिस्पैच।</li>
+<li>ट्रिप पूरी करना, लौटे माल और बची मात्रा का मिलान।</li>
+<li>चेक clear / bounce, भुगतान, क्रेडिट नोट, रिफंड।</li>
+<li>रिपोर्ट, CA / Tally Export, लक्ष्य और प्रोत्साहन योजनाएँ।</li>
+</ul></div>
+<div><p><b>केवल Super Admin कर सकता है</b></p>
+<ul>
+<li>Approved, Packed, Dispatched, Delivered बटन</li>
+<li>डिस्पैच के बाद Cancel (देखें अनुभाग 11)</li>
+<li>Reverse payment, Credit note, Refund</li>
+<li>Mark cleared / Mark bounced</li>
+<li>Vehicle Plans, Delivery Reconciliation, CA / Tally Export</li>
+</ul></div>
+</div>
+<figure class="fig tall" data-mmd="05_role_admin"></figure>
+<p class="cap">चित्र 3.1 — Super Admin का सामान्य दिन।</p>
+
+<h2 id="s3-se">3.2 Sales Executive <span class="tag live">लाइव</span></h2>
+<div class="cols2">
+<div><p><b>मुख्य ज़िम्मेदारी</b></p>
+<ul>
+<li>Attendance में Punch in / Punch out (सेल्फ़ी व स्थान)।</li>
+<li>आज की बीट की दुकानों पर जाना, ऑर्डर लेना।</li>
+<li>अपनी बीट में नई दुकान जोड़ना।</li>
+<li>अपने ऑर्डर का भुगतान दर्ज करना (Add payment)।</li>
+</ul></div>
+<div><p><b>सीमाएँ</b></p>
+<ul>
+<li>केवल अपनी दुकानें और अपने ऑर्डर दिखते हैं।</li>
+<li>Cancel केवल Pending / Approved / Packed पर, Invoice बनने से पहले।</li>
+<li>दर बदलनी हो तो "Request rate change" — निर्णय ऑफ़िस का।</li>
+<li>बीट बदलनी हो तो अनुरोध — निर्णय ऑफ़िस का।</li>
+</ul></div>
+</div>
+<figure class="fig tall" data-mmd="06_role_se"></figure>
+<p class="cap">चित्र 3.2 — Sales Executive का दिन। पीला = निर्णय-बिंदु।</p>
+<div class="box warn"><span class="h">उत्पादन जाँच की स्थिति</span>
+<p>Sales Executive की स्क्रीन-जाँचें (उत्पादन पर, असली खाते से) अभी <b>लंबित</b> हैं — कर्मचारियों के सत्र में दखल न देने के नियम के कारण इस गाइड में उनके खाते से लॉगिन नहीं किया गया। ऊपर का प्रवाह कोड और अलग परीक्षण-प्रति पर आधारित है। <span class="tag test">परीक्षण</span> <span class="tag unv">उत्पादन-स्क्रीन असत्यापित</span></p></div>
+
+<h2 id="s3-driver">3.3 Driver <span class="tag live">लाइव (P21, 02-10-2026)</span></h2>
+<p>ड्राइवर का केवल एक मेनू है: <span class="menu">My Deliveries</span>। उसे केवल वही ट्रिप दिखती है जो उसके नाम पर <span class="st">Dispatched</span> है। ऑर्डर-सूची, रिपोर्ट या दाम बदलने का अधिकार ड्राइवर को नहीं है (P18 के बाद 9 ऑर्डर-डेटा मार्गों पर ड्राइवर रोका जाता है)।</p>
+<figure class="fig tall" data-mmd="07_role_driver"></figure>
+<p class="cap">चित्र 3.3 — ड्राइवर का डिलीवरी-स्क्रीन क्रम। लाल = Cancel Delivery (कुछ नहीं दिया गया)।</p>
+<table class="keep">
+<thead><tr><th style="width:95pt">ड्राइवर चुनता है</th><th>स्क्रीन के कदम</th><th style="width:150pt">ध्यान दें</th></tr></thead>
+<tbody>
+<tr><th>Full Delivery</th><td>सारांश → Continue to proof of delivery → Continue to payment → Review → <span class="btn">Confirm Full Delivery</span></td><td>पूरी मात्रा दी गई मानी जाती है।</td></tr>
+<tr><th>Partial Delivery</th><td>हर उत्पाद की स्वीकृत मात्रा → सारांश → प्रमाण → भुगतान → Review → <span class="btn">Confirm Partial Delivery</span></td><td>न ली गई मात्रा "Pending Return" बनती है।</td></tr>
+<tr><th>Cancel Delivery</th><td>कारण → Review → <span class="btn">Confirm Cancel Delivery</span></td><td>न प्रमाण, न भुगतान। ऑर्डर Dispatched ही रहता है।</td></tr>
+</tbody></table>
+<p class="small">पुराने "Failed / Skip" बटन अब केवल इतिहास में दिखते हैं। एक ही ट्रिप पर एक ऑर्डर के लिए परिणाम एक बार दर्ज होता है; उसी ट्रिप पर दोबारा प्रयास सर्वर मना करता है (उदाहरण F3, अनुभाग 7)।</p>
+
+<h2 id="s3-retailer">3.4 Retailer <span class="tag off">कोड में उपलब्ध · उत्पादन में निष्क्रिय</span></h2>
+<p>Retailer भूमिका कोड में पूरी तरह है: दुकानदार अपनी दुकान के लिए स्वयं ऑर्डर कर सकता है और अपने ऑर्डर व दस्तावेज़ देख सकता है। उत्पादन में अभी केवल एक Retailer खाता है और वह <b>निलंबित</b> है, इसलिए यह भूमिका उपयोग में नहीं है और इसकी लाइव जाँच नहीं हुई। <span class="tag code">कोड</span> <span class="tag unv">लाइव असत्यापित</span></p>
+<figure class="fig mid" data-mmd="08_role_retailer"></figure>
+<p class="cap">चित्र 3.4 — Retailer प्रवाह (चालू करने पर)। बिंदुदार बॉक्स = ऑफ़िस का एक-बार का सेटअप।</p>
+<div class="box bad"><span class="h">चालू करने से पहले जानें</span>
+<p>कोड में एक पुरानी कमी खुली है: Retailer लॉगिन, किसी दूसरी दुकान की पहचान (ID) जानता हो तो, सर्वर से उस दुकान का रिकॉर्ड पढ़ सकता है। स्क्रीन पर ऐसा कोई विकल्प नहीं है। Retailer लॉगिन बड़े पैमाने पर चालू करने से पहले इसे ठीक कराना सुझाया जाता है (अनुभाग 11)। <span class="tag code">कोड</span></p></div>
+
+<h2 id="s3-matrix">3.5 भूमिका-अनुमति तालिका</h2>
+<p><span class="y">हाँ</span> = अनुमति · <span class="n">—</span> = नहीं · <span class="pp">सीमित</span> = शर्त के साथ (अंतिम कॉलम)। स्रोत: सर्वर के मार्ग-नियम (routes) और सेवाओं की जाँचें। <span class="tag code">कोड</span></p>
+<table class="matrix">
+<thead><tr><th style="width:150pt">काम</th><th>Super Admin</th><th>Sales Exec.</th><th>Driver</th><th>Retailer*</th><th style="width:165pt">शर्त</th></tr></thead>
+<tbody>
+<tr><th>ऑर्डर बनाना</th><td class="y">हाँ</td><td class="pp">सीमित</td><td class="n">—</td><td class="pp">सीमित</td><td class="l">SE: अपनी दुकानें; Retailer: अपनी दुकान</td></tr>
+<tr><th>ऑर्डर देखना</th><td class="y">सभी</td><td class="pp">अपने</td><td class="n">—</td><td class="pp">अपने</td><td class="l">ड्राइवर केवल ट्रिप-स्क्रीन से</td></tr>
+<tr><th>Approved / Packed</th><td class="y">हाँ</td><td class="n">—</td><td class="n">—</td><td class="n">—</td><td class="l">रेट-अनुरोध लंबित हो तो Approve मना</td></tr>
+<tr><th>Vehicle Plans, Dispatch</th><td class="y">हाँ</td><td class="n">—</td><td class="n">—</td><td class="n">—</td><td class="l">Cancel Plan केवल Draft / Planned</td></tr>
+<tr><th>Cancel ऑर्डर</th><td class="pp">सीमित</td><td class="pp">सीमित</td><td class="n">—</td><td class="pp">सीमित</td><td class="l">SE/Retailer: Packed तक, Invoice से पहले। Admin: डिलीवरी / वापसी / बंदी के बाद मना</td></tr>
+<tr><th>Rate change request</th><td class="pp">निर्णय</td><td class="pp">अनुरोध</td><td class="n">—</td><td class="n">—</td><td class="l">अपना Pending ऑर्डर</td></tr>
+<tr><th>डिलीवरी दर्ज करना</th><td class="n">—</td><td class="n">—</td><td class="y">हाँ</td><td class="n">—</td><td class="l">केवल अपनी Dispatched ट्रिप</td></tr>
+<tr><th>Complete Plan, मिलान</th><td class="y">हाँ</td><td class="n">—</td><td class="n">—</td><td class="n">—</td><td class="l">Return / Close / Release</td></tr>
+<tr><th>Add payment</th><td class="y">हाँ</td><td class="pp">अपने</td><td class="pp">दरवाज़े पर</td><td class="n">—</td><td class="l">ड्राइवर: केवल डिलीवरी-स्क्रीन पर</td></tr>
+<tr><th>Mark cleared / bounced</th><td class="y">हाँ</td><td class="n">—</td><td class="n">—</td><td class="n">—</td><td class="l">चेक के लिए</td></tr>
+<tr><th>Reverse payment, Credit note, Refund</th><td class="y">हाँ</td><td class="n">—</td><td class="n">—</td><td class="n">—</td><td class="l">कारण अनिवार्य</td></tr>
+<tr><th>Invoice / Bill / Challan PDF</th><td class="y">हाँ</td><td class="pp">अपने</td><td class="n">—</td><td class="pp">अपने</td><td class="l">Invoice केवल डिस्पैच के बाद</td></tr>
+<tr><th>Credit note PDF</th><td class="y">हाँ</td><td class="n">—</td><td class="n">—</td><td class="n">—</td><td class="l"></td></tr>
+<tr><th>Products: बनाना / Add stock</th><td class="y">हाँ</td><td class="n">—</td><td class="n">—</td><td class="n">—</td><td class="l">देखना: Admin, SE, Retailer</td></tr>
+<tr><th>Retailers: बनाना / बदलना</th><td class="y">हाँ</td><td class="pp">अपनी बीट</td><td class="n">—</td><td class="n">—</td><td class="l">हटाना केवल Admin</td></tr>
+<tr><th>Sales Reports, Payment / Collection Summary</th><td class="y">हाँ</td><td class="pp">अपने</td><td class="n">—</td><td class="n">—</td><td class="l"></td></tr>
+<tr><th>Order Summary, Vehicle Plan Summary, CA / Tally Export</th><td class="y">हाँ</td><td class="n">—</td><td class="n">—</td><td class="n">—</td><td class="l"></td></tr>
+<tr><th>Targets / Incentives</th><td class="y">हाँ</td><td class="pp">अपने</td><td class="n">—</td><td class="n">—</td><td class="l">योजना बनाना केवल Admin</td></tr>
+<tr><th>Attendance</th><td class="pp">इतिहास</td><td class="y">पंच</td><td class="n">—</td><td class="n">—</td><td class="l">Admin दैनिक लक्ष्य दे सकता है</td></tr>
+<tr><th>Masters, Company Settings</th><td class="y">हाँ</td><td class="n">—</td><td class="n">—</td><td class="n">—</td><td class="l"></td></tr>
+</tbody></table>
+<p class="small">* Retailer भूमिका उत्पादन में निष्क्रिय है (ऊपर देखें)।</p>

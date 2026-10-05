@@ -1,0 +1,13 @@
+%%{init: {"flowchart": {"nodeSpacing": 24, "rankSpacing": 40}}}%%
+%% निर्भरता 4 — स्टाफ गतिविधि, लक्ष्य और प्रोत्साहन
+flowchart LR
+  BT["Routes / Beats<br/>दिन-वार बीट"] -->|"पूर्व-शर्त"| PI["Attendance:<br/>Punch in"]
+  PI ==>|"बीट सक्रिय"| MB["My Beat<br/>Today"]
+  MB -->|"दुकानें"| NO["New Order"]
+  NO -->|"डिस्पैच के बाद"| DL["डिलीवरी"]
+  DL ==>|"दी गई मात्रा"| TA["Targets:<br/>उपलब्धि"]
+  TG["लक्ष्य-पंक्तियाँ<br/>(उस अवधि की)"] -->|"पूर्व-शर्त"| TA
+  DL ==>|"केवल Delivered"| IN["Incentives"]
+  SC["सक्रिय Incentive<br/>scheme"] -->|"पूर्व-शर्त"| IN
+  PI -.-> AT["Attendance<br/>इतिहास"]
+  PO["Punch out"] -.-> AT

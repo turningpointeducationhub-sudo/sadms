@@ -1,0 +1,170 @@
+{
+ "id": "sw1",
+ "columns": [
+  "1. ऑर्डर बनाना",
+  "2. स्वीकृति",
+  "3. पैकिंग और ट्रिप योजना",
+  "4. डिस्पैच"
+ ],
+ "lanes": [
+  {
+   "id": "se",
+   "label": "Sales Executive<br/>/ Retailer"
+  },
+  {
+   "id": "admin",
+   "label": "Super Admin<br/>(ऑफ़िस)"
+  },
+  {
+   "id": "sys",
+   "label": "सिस्टम<br/>(अपने-आप)"
+  },
+  {
+   "id": "drv",
+   "label": "Driver"
+  }
+ ],
+ "cards": [
+  {
+   "id": "n1",
+   "lane": "se",
+   "col": 0,
+   "kind": "manual",
+   "text": "<b>New Order</b>: दुकान, उत्पाद, मात्रा → <b>Submit Order</b>"
+  },
+  {
+   "id": "s1",
+   "lane": "sys",
+   "col": 0,
+   "kind": "auto",
+   "text": "जाँच: स्टॉक, Minimum order qty, <b>क्रेडिट-सीमा</b>। विफल हो तो ऑर्डर <b>नहीं बनता</b>, कारण दिखता है"
+  },
+  {
+   "id": "s2",
+   "lane": "sys",
+   "col": 0,
+   "kind": "auto",
+   "text": "ऑर्डर <b>Pending</b>; उपलब्ध स्टॉक घटता (भौतिक स्टॉक नहीं)"
+  },
+  {
+   "id": "n2",
+   "lane": "se",
+   "col": 1,
+   "kind": "branch",
+   "text": "वैकल्पिक: <b>Request rate change</b> (Pending ऑर्डर)"
+  },
+  {
+   "id": "n3",
+   "lane": "se",
+   "col": 2,
+   "kind": "branch",
+   "text": "Pending / Approved / Packed और Invoice नहीं: <b>Cancel</b> संभव"
+  },
+  {
+   "id": "a1",
+   "lane": "admin",
+   "col": 1,
+   "kind": "branch",
+   "text": "रेट-अनुरोध लंबित? पहले उस पर Approve / Reject"
+  },
+  {
+   "id": "a2",
+   "lane": "admin",
+   "col": 1,
+   "kind": "manual",
+   "text": "<b>Approved</b> बटन"
+  },
+  {
+   "id": "a2x",
+   "lane": "admin",
+   "col": 1,
+   "kind": "limit",
+   "text": "Reject: स्क्रीन पर बटन नहीं (ज़रूरत हो तो Cancel)"
+  },
+  {
+   "id": "a3",
+   "lane": "admin",
+   "col": 2,
+   "kind": "manual",
+   "text": "<b>Packed</b> बटन"
+  },
+  {
+   "id": "a4",
+   "lane": "admin",
+   "col": 2,
+   "kind": "manual",
+   "text": "<b>Vehicle Plans</b>: वाहन, ड्राइवर, ऑर्डर → Save Draft → <b>Mark as Planned</b>"
+  },
+  {
+   "id": "a5",
+   "lane": "admin",
+   "col": 3,
+   "kind": "manual",
+   "text": "<b>Dispatch Vehicle</b>"
+  },
+  {
+   "id": "n4",
+   "lane": "se",
+   "col": 3,
+   "kind": "limit",
+   "text": "अब SE / Retailer Cancel नहीं कर सकते → ऑफ़िस से कहें"
+  },
+  {
+   "id": "s3",
+   "lane": "sys",
+   "col": 3,
+   "kind": "auto",
+   "text": "स्टॉक घटता · <b>Tax Invoice</b> बनता · खरीदार-विवरण व तारीख snapshot · ऑर्डर <b>Dispatched</b>"
+  },
+  {
+   "id": "d1",
+   "lane": "drv",
+   "col": 3,
+   "kind": "manual",
+   "text": "<b>My Deliveries</b> में ट्रिप और स्टॉप दिखते हैं"
+  }
+ ],
+ "edges": [
+  {
+   "from": "n1",
+   "to": "s1"
+  },
+  {
+   "from": "s1",
+   "to": "s2",
+   "label": "ठीक"
+  },
+  {
+   "from": "s2",
+   "to": "a2"
+  },
+  {
+   "from": "n2",
+   "to": "a1"
+  },
+  {
+   "from": "a1",
+   "to": "a2"
+  },
+  {
+   "from": "a2",
+   "to": "a3"
+  },
+  {
+   "from": "a3",
+   "to": "a4"
+  },
+  {
+   "from": "a4",
+   "to": "a5"
+  },
+  {
+   "from": "a5",
+   "to": "s3"
+  },
+  {
+   "from": "s3",
+   "to": "d1"
+  }
+ ]
+}

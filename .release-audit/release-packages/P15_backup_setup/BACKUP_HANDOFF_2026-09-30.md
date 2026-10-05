@@ -10,11 +10,11 @@
 | Encrypted off-server copy (Google Drive, rclone crypt) | **Working — verified by manual runs** (2026-09-28/29) |
 | Recovery from the off-server copy, without the server | **PASSED** 2026-09-29 on your Mac (restore_20260929T044027Z) |
 | Alerts (Healthchecks.io + server e-mail) | **PASSED** 2026-09-29 (test A: failure; test B: missed run) |
-| hPanel schedules | **Configured 2026-09-29 — first automatic runs PENDING** (tonight 22:15 / 23:30 UTC) |
-| Scheduled operation | **NOT yet verified** — see the checklist for 30 September below |
+| hPanel schedules | **Configured 2026-09-29; first automatic runs happened** 22:15:01Z / 23:30Z (03:45 / 05:00 IST 30 Sep) |
+| Scheduled operation | **First scheduled night (29→30 Sep) FULLY VERIFIED** — all 9 checks PASS |
 | Cleanup / retention (deletion) | **DISABLED** (no `PRUNE_ENABLED`, no cleanup job) — needs your separate approval |
 
-Backups are **not** to be called "complete" until the 30 September checklist passes.
+The 30 September checklist PASSED (all 9 rows). Daily automated backups are running and verified; cleanup/retention stays disabled pending your separate approval.
 
 ## Done (with evidence in `evidence/`)
 
@@ -81,8 +81,28 @@ yet (21:30Z / 22:15Z / 23:30Z = 03:00 / 03:45 / 05:00 IST). Nothing from manual 
 | 8 | Monitors checked in | PENDING | last pings are the manual alert tests of 17:07–17:39 IST |
 | 9 | Nothing else changed | **PASS (so far)** | `PRUNE_ENABLED` absent; no job running; owner reports 5 hPanel jobs |
 
-**Daily automated backups: NOT yet verified.** Re-run the checks after **05:15 IST on 30 September**
-(after 23:30Z plus a few minutes for the health check to finish).
+(Attempt 1's time was a fresh server reading when taken; it was superseded by attempt 2.)
+
+**Attempt 2 — 2026-09-30 04:53:44Z = 10:23:44 IST** (Mac 2026-09-30 10:23:43 IST / 04:53:43Z; server
+2026-09-30 04:53:44 UTC — clocks agree). Evidence collected read-only before any job was run; no manual run made.
+
+| # | Check | Result | Evidence |
+|---|---|---|---|
+| 1 | Nightly backup ran (scheduled) | **PASS** | `cronjob_ixdpQGCBUD` modified 2026-09-29T21:30:02Z; set `2026-09-29` (3 files, 21:30:02Z), `status=SUCCESS` |
+| 2 | Attendance job still runs | **PASS** | `cronjob_vaDCB6AQbE` 2026-09-29T18:45:01Z |
+| 3 | Off-site job ran by the scheduler | **PASS** | NEW hPanel log `~/.logs/cronjob_Zth34MxQaG` 2026-09-29T22:21:08Z, ends `off-site run complete`; lock taken 22:15:01Z; byte-identical to `state/last_offsite.log` |
+| 4 | Off-site heartbeat is the scheduled one | **PASS** | `heartbeat_offsite` = `2026-09-29T22:21:08Z ok 367s` (manual one was 08:41Z) |
+| 5 | 29 Sep set off-server + verified | **PASS** | ledger `2026-09-29T22:15:20Z daily 2026-09-29 3 files 3,625,255 B VERIFIED`; fresh read-only cryptcheck 04:5xZ: 3 matching, 0 differences |
+| 6 | Photos mirrored + verified by that run | **PASS** | ledger `22:21:08Z uploads 1044 files 334,219,567 B VERIFIED`, 1044 content hashes; all 1044 still match the server; Drive copy of the list identical; fresh cryptcheck: 1044 matching. 6 more photos on the server were ADDED 03:20–04:44Z on 30 Sep (after the run) — copied by the next run, not missed. No photo moved to versions. |
+| 7 | Health check ran by the scheduler, `Problems: 0` | **PASS** | NEW hPanel log `~/.logs/cronjob_F5IiLAENSg` 2026-09-29T23:30:10Z: `Problems: 0` (set SUCCESS, off-site VERIFIED, uploads VERIFIED, 11,777 MB free, restore 2026-09-29, pruning disabled); `heartbeat_health` `23:30:10Z ok 9s`; identical to `state/last_health.log` |
+| 8 | Monitors checked in | **PASS** | owner confirmed in Healthchecks.io: sadms-offsite OK 03:51 IST and sadms-health OK 05:00 IST on 30 Sep (match the server's 22:21:08Z / 23:30:10Z); no DOWN e-mail overnight |
+| 9 | Nothing else changed | **PASS** | `PRUNE_ENABLED` absent; no job running; exactly 4 hPanel logs = 2 original + 2 new daily jobs (digest first runs 2026-10-04 23:45Z) |
+
+hPanel **View output** was not needed: the scheduler wrote its own logs for both new jobs.
+
+**Daily automated backups: first scheduled night (29→30 Sep) FULLY VERIFIED — all 9 rows PASS**
+(rows 1–7 and 9 from server evidence, row 8 confirmed by the owner 2026-09-30). Cleanup remains DISABLED. Ongoing: first weekly digest 2026-10-04 23:45Z; monthly restore
+test by 2026-10-29.
 
 All 9 pass → record "scheduled operation verified (first night)". Any fail → nothing is deleted anyway; tell Claude
 the failing row. A DOWN e-mail overnight means a run failed or never started — that is the monitor working.
@@ -92,7 +112,7 @@ address, which has no mail records — look in spam as well).
 
 ## Pending (not done)
 
-1. **30 September checklist** above — scheduled operation verification.
+1. ~~30 September checklist~~ — **PASSED 2026-09-30**.
 2. **First weekly digest** 2026-10-04 23:45Z.
 3. **Cleanup / retention** — disabled. When you decide: approve the retention numbers (14 days server · 35 daily +
    12 monthly off-site · 365 days replaced photos), then Claude creates `PRUNE_ENABLED` with the passing restore test's

@@ -10,6 +10,10 @@ use App\Support\Gst;
 use App\Support\Money;
 use App\Support\Uuid;
 
+// Loaded explicitly (not only via the autoloader) because several test harnesses require OrderService.php
+// directly without registering src/autoload.php; raiseInvoice() needs this class on every dispatch.
+require_once __DIR__ . '/InvoiceIssueSnapshot.php';
+
 /**
  * Order lifecycle.
  *
@@ -359,7 +363,7 @@ final class OrderService
             if ($toStatus === 'DISPATCHED') {
                 $updates['dispatched_at'] = $now;
                 self::deductStock($order);
-                self::raiseInvoice($order);
+                self::raiseInvoice($order, $now);
             }
 
             if ($toStatus === 'DELIVERED') {
@@ -661,7 +665,7 @@ final class OrderService
     }
 
     /** One invoice per order, enforced here and by a unique key. */
-    private static function raiseInvoice(array $order): void
+    private static function raiseInvoice(array $order, string $issuedAtUtc): void
     {
         $existing = Database::scalar('SELECT id FROM invoices WHERE order_id = :id', ['id' => $order['id']]);
 
@@ -687,6 +691,10 @@ final class OrderService
             'order_id' => $order['id'],
             'retailer_id' => $order['retailer_id'],
             'invoice_number' => DocumentNumber::next($order['tenant_id'], 'INVOICE', 'INV'),
+            // Explicit UTC issue instant — the same Clock::utc() value written to orders.dispatched_at. Previously
+            // omitted, so the column's DEFAULT CURRENT_TIMESTAMP stored the MySQL SESSION's local wall time (a
+            // DATETIME is never converted), which differs between servers. (2026-10-05, local candidate.)
+            'invoice_date' => $issuedAtUtc,
             'is_inter_state' => Gst::isInterState($tenant['state_code'], $placeOfSupply) ? 1 : 0,
             'place_of_supply' => $placeOfSupply,
             'subtotal' => $order['subtotal'],
@@ -706,6 +714,11 @@ final class OrderService
         // invoice and its snapshot are persisted atomically: one commits, or neither does. See
         // DocumentSellerSnapshot's own docblock for the concurrency/idempotency guarantees this relies on.
         DocumentSellerSnapshot::captureAtIssue($order['tenant_id'], 'INVOICE', $invoiceId);
+
+        // Buyer details + India business date (2026-10-05, local candidate) — frozen at issue in this SAME
+        // transaction, so the PDF and the CA export never re-read a later-edited retailer for this invoice.
+        // See InvoiceIssueSnapshot's docblock and database/migrations/2026_10_05_invoice_issue_snapshots.sql.
+        InvoiceIssueSnapshot::captureAtIssue($order['tenant_id'], $invoiceId, $order['retailer_id'], $order['delivery_address_id']);
     }
 
     /**
@@ -811,8 +824,8 @@ final class OrderService
                 continue;
             }
 
-            $valueBefore = Money::money(Money::div(Money::mul((string) $item['lineTotal'], (string) $item['cumulativeQtyBefore']), $orderedQty));
-            $valueAfter = Money::money(Money::div(Money::mul((string) $item['lineTotal'], (string) $item['cumulativeQtyAfter']), $orderedQty));
+            $valueBefore = self::proratedLineValue((string) $item['lineTotal'], (string) $item['cumulativeQtyBefore'], $orderedQty);
+            $valueAfter = self::proratedLineValue((string) $item['lineTotal'], (string) $item['cumulativeQtyAfter'], $orderedQty);
             $acceptedValue = Money::add($acceptedValue, Money::sub($valueAfter, $valueBefore));
 
             $weightBefore = Money::weight(Money::div(Money::mul((string) $item['weightKg'], (string) $item['cumulativeQtyBefore']), $orderedQty));
@@ -854,6 +867,21 @@ final class OrderService
                 ['c' => $contribution, 'id' => $target['id']]
             );
         }
+    }
+
+    /**
+     * The value of `$qty` units of one order line: round(lineTotal × qty ÷ orderedQty) to paise, from the line's own
+     * frozen line_total (rate, discount and GST already applied when the order was placed). The ONE formula behind
+     * creditDeliveredQuantities() above and the driver's delivery quote (P21) — differences of two such values
+     * telescope, so the accepted value of every attempt for a line sums to exactly its line_total.
+     */
+    public static function proratedLineValue(string $lineTotal, string $qty, string $orderedQty): string
+    {
+        if (Money::isZero($orderedQty)) {
+            return '0.00';
+        }
+
+        return Money::money(Money::div(Money::mul($lineTotal, $qty), $orderedQty));
     }
 
     /** The retailer's own login and the executive who owns the shop. */

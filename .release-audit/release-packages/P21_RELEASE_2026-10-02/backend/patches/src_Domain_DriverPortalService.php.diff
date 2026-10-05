@@ -1,0 +1,678 @@
+--- src/Domain/DriverPortalService.php (production P18)
++++ src/Domain/DriverPortalService.php (release)
+@@ -456,6 +456,9 @@
+                 'occurredAt' => $latest['created_at'],
+                 'reason' => $latest['failure_reason'],
+                 'notes' => $latest['notes'],
++                // P21 — FULL/PARTIAL/CANCELLED from the Delivered screen; null for older events.
++                'outcome' => $latest['delivery_outcome'] ?? null,
++                'outcomeReason' => $latest['delivery_outcome_reason'] ?? null,
+             ],
+             'needsReconciliation' => $latest !== null
+                 && in_array($latest['event_type'], ['FAILED', 'SKIPPED'], true)
+@@ -496,7 +499,8 @@
+     private static function eventsForPlan(string $planId): array
+     {
+         $rows = Database::select(
+-            'SELECT order_id, vehicle_plan_stop_id, event_type, failure_reason, notes, created_at
++            'SELECT order_id, vehicle_plan_stop_id, event_type, failure_reason, notes, created_at,
++                    delivery_outcome, delivery_outcome_reason
+                FROM delivery_events
+               WHERE vehicle_plan_id = :p
+               ORDER BY created_at ASC, order_event_seq ASC, id ASC',
+@@ -1067,7 +1071,8 @@
+      */
+     private static function writeQuantityAwareDelivery(
+         string $planId, string $orderId, string $idempotencyKey, string $fingerprint,
+-        array $items, ?string $notes, array $payload, array $order, array $driver, string $tenantId, string $status
++        array $items, ?string $notes, array $payload, array $order, array $driver, string $tenantId, string $status,
++        array $extraEventColumns = []
+     ): array {
+         // Every order_item for this order — needed both to reject a
+         // submitted orderItemId that does not belong here, and to
+@@ -1190,7 +1195,9 @@
+         $eventType = Money::compare($totalDeliveredThisAttempt, '0') > 0 ? 'DELIVERED' : 'FAILED';
+ 
+         $eventId = Uuid::v4();
+-        Database::insert('delivery_events', [
++        // P21 — $extraEventColumns (delivery_outcome/delivery_outcome_reason/failure_reason from completeDelivery()) is
++        // merged last; every existing caller passes none, so its insert is unchanged.
++        Database::insert('delivery_events', array_merge([
+             'id' => $eventId,
+             'tenant_id' => $tenantId,
+             'vehicle_plan_id' => $planId,
+@@ -1217,7 +1224,7 @@
+             'photo_exception_reason' => filter_var($payload['photoExceptionFlag'] ?? false, FILTER_VALIDATE_BOOLEAN) ? trim((string) $payload['photoExceptionReason']) : null,
+             'signature_exception_flag' => filter_var($payload['signatureExceptionFlag'] ?? false, FILTER_VALIDATE_BOOLEAN) ? 1 : 0,
+             'signature_exception_reason' => filter_var($payload['signatureExceptionFlag'] ?? false, FILTER_VALIDATE_BOOLEAN) ? trim((string) $payload['signatureExceptionReason']) : null,
+-        ]);
++        ], $extraEventColumns));
+ 
+         foreach ($itemDeltas as $delta) {
+             Database::insert('delivery_event_items', [
+@@ -1699,9 +1706,607 @@
+             );
+ 
+             return self::presentSingleOrderOutcome($orderId, 'DISPATCHED', $eventId);
++        });
++    }
++
++    // =======================================================================
++    // P21 — the Delivered screen: Full Delivery / Partial Delivery / Cancel Delivery
++    // =======================================================================
++    //
++    // One Delivered button opens a screen; nothing is written until the driver confirms the final review. Both new
++    // endpoints are scoped exactly like every other /driver write: the plan must be this driver's own DISPATCHED plan
++    // (lockOwnedDispatchedPlan) and the order an active member of it (lockActivePlanOrder) — another driver, another
++    // tenant or a removed order is the same 404.
++    //
++    //   FULL      every quantity eligible on THIS attempt is accepted (eligible = min(order remaining, closure-aware;
++    //             this trip's remaining load)) — never quantities of another plan, already delivered, or closed.
++    //   PARTIAL   the driver enters what the customer accepts per product; the rest of this attempt's eligible
++    //             quantity is "not accepted this attempt" (automatically). Needs some of each, and a reason.
++    //   CANCELLED this attempt only: zero accepted, all eligible quantity not accepted (goods stay on the vehicle and
++    //             are marked pending return exactly like any rejected quantity), a reason, and NO payment. The order
++    //             itself is never cancelled — the office decides redelivery or closure in Delivery Reconciliation.
++    //
++    // The quantities are written by the existing writeQuantityAwareDelivery() (same caps, same stock/financial rules,
++    // same PENDING_RETURN marking); the payment choice by DeliveryCollectionService, inside the SAME transaction.
++
++    public const DELIVERY_OUTCOMES = ['FULL', 'PARTIAL', 'CANCELLED'];
++
++    /** Mirrors apps/web/src/lib/deliveryReasons.ts — stored as each not-accepted line's rejection_reason text. */
++    private const FAILURE_REASON_LABELS = [
++        'SHOP_CLOSED' => 'Shop closed', 'CUSTOMER_UNAVAILABLE' => 'Customer unavailable', 'CUSTOMER_REFUSED' => 'Customer refused',
++        'ADDRESS_NOT_FOUND' => 'Address not found', 'GOODS_DAMAGED' => 'Goods damaged',
++        'RESCHEDULE_REQUESTED' => 'Reschedule requested', 'OTHER' => 'Other',
++    ];
++
++    /**
++     * POST /driver/vehicle-plans/{id}/orders/{orderId}/delivery-quote — read-only. The server's own figures for the
++     * quantities the driver is about to confirm: per-product rate/discount/GST and accepted/not-accepted value, and the
++     * money position (what is due now for the goods delivered, what is already paid, the invoice balance). Runs under
++     * the same plan/order locks as a submit and writes nothing.
++     */
++    public static function deliveryQuote(string $planId, string $orderId, array $payload): array
++    {
++        $outcome = self::assertOutcome($payload['outcome'] ?? null);
++        $driver = self::assertActiveDriver();
++        $tenantId = Auth::tenantId();
++
++        return Database::transaction(function () use ($planId, $orderId, $payload, $outcome, $driver, $tenantId): array {
++            $plan = self::lockOwnedDispatchedPlan($planId, $driver['id'], $tenantId);
++            $order = self::lockActivePlanOrder($planId, $orderId, $tenantId);
++            self::assertActionableForCompletion($order);
++
++            $lines = self::eligibilityForOrder($planId, $order, $tenantId);
++            $resolved = self::resolveOutcomeQuantities($outcome, $lines, $payload['items'] ?? null, false);
++
++            $quote = self::buildDeliveryQuote($tenantId, $order, $plan, $lines, $resolved, $outcome);
++            unset($quote['_exact']);
++
++            // P21 — for the payment screen, both resolved here from the session (never from the request):
++            //   upi               — THIS tenant's business UPI details (or configured=false), shown as a payment QR;
++            //   responsiblePerson — the logged-in driver, the person the collection is attributed to. It is the same
++            //                       identity complete-delivery records (delivery_collections.recorded_by_user_id/
++            //                       driver_id, payments.received_by_id, audit_logs.user_id).
++            $quote['upi'] = $outcome === 'CANCELLED' ? null : PaymentSettings::forTenant($tenantId);
++            $quote['responsiblePerson'] = self::responsiblePerson($driver);
++
++            return $quote;
++        });
++    }
++
++    /**
++     * POST /driver/vehicle-plans/{id}/orders/{orderId}/complete-delivery — the driver's confirmed final review.
++     * Delivery quantities + payment choice commit together or not at all. Idempotent on `idempotencyKey` (a retry,
++     * double tap or refresh-resubmit of the same review returns the original result); a reused key with different
++     * content is refused. If quantities or amounts changed since the driver reviewed them (another attempt, an office
++     * closure, a payment recorded meanwhile) the submit is refused with "review again" — never silently adjusted.
++     */
++    public static function completeDelivery(string $planId, string $orderId, string $idempotencyKey, array $payload): array
++    {
++        $outcome = self::assertOutcome($payload['outcome'] ?? null);
++        $canonical = self::canonicalCompletionPayload($outcome, $payload);
++
++        for ($attempt = 1; $attempt <= self::DELIVERY_MAX_ATTEMPTS; $attempt++) {
++            try {
++                return self::attemptCompleteDelivery($planId, $orderId, $idempotencyKey, $outcome, $canonical, $payload);
++            } catch (\PDOException $e) {
++                if (!self::isTransientDeadlock($e)) {
++                    throw $e;
++                }
++                if ($attempt === self::DELIVERY_MAX_ATTEMPTS) {
++                    throw HttpException::conflict('Could not record delivery because of a temporary database conflict. Please try again.');
++                }
++                usleep(50_000 * $attempt);
++            }
++        }
++
++        throw HttpException::conflict('Could not record delivery because of a temporary database conflict. Please try again.');
++    }
++
++    private static function attemptCompleteDelivery(string $planId, string $orderId, string $idempotencyKey, string $outcome, array $canonical, array $payload): array
++    {
++        $driver = self::assertActiveDriver();
++        $tenantId = Auth::tenantId();
++
++        return Database::transaction(function () use ($planId, $orderId, $idempotencyKey, $outcome, $canonical, $payload, $driver, $tenantId): array {
++            $plan = self::lockOwnedDispatchedPlan($planId, $driver['id'], $tenantId);
++            $order = self::lockActivePlanOrder($planId, $orderId, $tenantId);
++
++            $fingerprint = self::buildFingerprint(['action' => 'complete-delivery', 'orderId' => $orderId] + $canonical);
++            $existing = self::findIdempotentEvent($tenantId, $idempotencyKey);
++            if ($existing !== null) {
++                self::assertFingerprintMatches($existing, $fingerprint);
++
++                return self::presentCompletion($planId, $orderId, (string) $existing['id']);
++            }
++
++            self::assertActionableForCompletion($order);
++
++            $lines = self::eligibilityForOrder($planId, $order, $tenantId);
++            $resolved = self::resolveOutcomeQuantities($outcome, $lines, $payload['items'] ?? null, true);
++            $quote = self::buildDeliveryQuote($tenantId, $order, $plan, $lines, $resolved, $outcome);
++
++            $payment = null;
++            if ($outcome !== 'CANCELLED') {
++                $collectible = $quote['_exact']['collectibleNow'];
++                if (Money::compare(Money::money((string) $canonical['reviewedCollectibleAmount']), $collectible) !== 0) {
++                    throw HttpException::conflict('The amount due changed since you reviewed it (now ' . $collectible
++                        . '). Please go back and review the delivery again.');
++                }
++                $payment = DeliveryCollectionService::assertPayment($canonical['payment'], $collectible);
++            }
++
++            $reasonLabel = $canonical['reason'] !== null ? (self::FAILURE_REASON_LABELS[$canonical['reason']] ?? $canonical['reason']) : null;
++            $writeItems = [];
++            foreach ($lines as $line) {
++                $r = $resolved[$line['orderItemId']] ?? null;
++                if ($r === null || (Money::isZero($r['accepted']) && Money::isZero($r['unaccepted']))) {
++                    continue;
++                }
++                $writeItems[] = [
++                    'orderItemId' => $line['orderItemId'],
++                    'deliveredQty' => Money::weight($r['accepted']),
++                    'rejectedQty' => Money::weight($r['unaccepted']),
++                    'reason' => Money::isZero($r['unaccepted']) ? null : $reasonLabel,
++                ];
++            }
++            usort($writeItems, static fn (array $a, array $b): int => $a['orderItemId'] <=> $b['orderItemId']);
++
++            $result = self::writeQuantityAwareDelivery(
++                $planId, $orderId, $idempotencyKey, $fingerprint, $writeItems, $canonical['notes'], $canonical, $order, $driver, $tenantId,
++                (string) $order['status'],
++                [
++                    'delivery_outcome' => $outcome,
++                    'delivery_outcome_reason' => $canonical['reason'],
++                    // A cancelled attempt IS a failed attempt to every existing reader (badges, reconciliation,
++                    // exception evidence) — it carries the reason there too, exactly like the old Failed button.
++                    'failure_reason' => $outcome === 'CANCELLED' ? $canonical['reason'] : null,
++                ]
++            );
++            $eventId = (string) $result['eventId'];
++
++            if ($payment !== null) {
++                DeliveryCollectionService::record($tenantId, $order, $planId, $eventId, $driver, (string) $plan['plan_number'],
++                    $idempotencyKey, $payment, [
++                        'accepted' => $quote['_exact']['acceptedValue'],
++                        'unaccepted' => $quote['_exact']['unacceptedValue'],
++                        'deliveredToDate' => $quote['_exact']['deliveredValueToDate'],
++                        'collectible' => $quote['_exact']['collectibleNow'],
++                        'outstandingBefore' => $quote['_exact']['invoiceOutstanding'],
++                    ], $canonical['notes']);
++            }
++
++            Audit::record('delivery_outcome', 'order', $orderId, 'Driver confirmed ' . strtolower($outcome) . ' delivery'
++                . ($canonical['reason'] !== null ? ' (' . $canonical['reason'] . ')' : ''));
++
++            return self::presentCompletion($planId, $orderId, $eventId);
+         });
+     }
+ 
++    /** @return array{userId:string,driverId:string,name:string} */
++    private static function responsiblePerson(array $driver): array
++    {
++        $userName = Database::scalar('SELECT name FROM users WHERE id = :id AND tenant_id = :t', ['id' => Auth::id(), 't' => Auth::tenantId()]);
++        $name = trim((string) ($driver['name'] ?? '')) !== '' ? (string) $driver['name'] : (string) ($userName ?? 'Driver');
++
++        return ['userId' => (string) Auth::id(), 'driverId' => (string) $driver['id'], 'name' => $name];
++    }
++
++    private static function assertOutcome(mixed $outcome): string
++    {
++        $outcome = is_string($outcome) ? strtoupper(trim($outcome)) : '';
++        if (!in_array($outcome, self::DELIVERY_OUTCOMES, true)) {
++            throw HttpException::validation(['outcome' => ['Choose Full Delivery, Partial Delivery or Cancel Delivery.']]);
++        }
++
++        return $outcome;
++    }
++
++    /** Only an order still out for delivery can be completed from the Delivered screen. */
++    private static function assertActionableForCompletion(array $order): void
++    {
++        if ($order['status'] === 'DELIVERED') {
++            throw HttpException::conflict('This order is already fully delivered.');
++        }
++        if (!in_array($order['status'], ['DISPATCHED', 'OUT_FOR_DELIVERY'], true)) {
++            throw HttpException::conflict('This order is ' . strtolower(str_replace('_', ' ', (string) $order['status'])) . ' and cannot be delivered.');
++        }
++    }
++
++    /**
++     * Validated, canonical copy of everything that defines one submission — the idempotency fingerprint is built from
++     * exactly this (never from raw client formatting), and the transaction reads only this.
++     *
++     * @return array<string,mixed>
++     */
++    private static function canonicalCompletionPayload(string $outcome, array $payload): array
++    {
++        $text = static function (mixed $v, int $max): ?string {
++            $v = is_string($v) ? trim($v) : '';
++
++            return $v === '' ? null : mb_substr($v, 0, $max);
++        };
++
++        $reason = $text($payload['reason'] ?? null, 50);
++        $notes = $text($payload['notes'] ?? null, 500);
++        if ($outcome === 'FULL') {
++            if ($reason !== null) {
++                throw HttpException::validation(['reason' => ['A full delivery has no reason.']]);
++            }
++        } else {
++            if ($reason === null) {
++                throw HttpException::validation(['reason' => [$outcome === 'PARTIAL'
++                    ? 'Choose why part of the order was not accepted.'
++                    : 'Choose why this delivery is being cancelled.']]);
++            }
++            self::assertValidReason($reason);
++            if ($reason === 'OTHER' && $notes === null) {
++                throw HttpException::validation(['notes' => ['Please write a short note explaining the reason.']]);
++            }
++        }
++
++        $items = $payload['items'] ?? null;
++        if (!is_array($items) || $items === []) {
++            throw HttpException::validation(['items' => ['The products and quantities you reviewed are missing. Please go back and review again.']]);
++        }
++        $canonicalItems = [];
++        foreach ($items as $item) {
++            if (!is_array($item) || !is_string($item['orderItemId'] ?? null) || $item['orderItemId'] === '') {
++                throw HttpException::validation(['items' => ['Each product must include its orderItemId.']]);
++            }
++            foreach (['acceptedQty', 'unacceptedQty'] as $k) {
++                $raw = $item[$k] ?? null;
++                if (!is_numeric($raw) || preg_match('/^\d+(\.\d+)?$/', trim((string) $raw)) !== 1) {
++                    throw HttpException::validation(['items' => ['Quantities must be numbers of 0 or more.']]);
++                }
++            }
++            $canonicalItems[$item['orderItemId']] = [
++                'orderItemId' => $item['orderItemId'],
++                'acceptedQty' => Money::weight(trim((string) $item['acceptedQty'])),
++                'unacceptedQty' => Money::weight(trim((string) $item['unacceptedQty'])),
++            ];
++        }
++        if (count($canonicalItems) !== count($items)) {
++            throw HttpException::validation(['items' => ['A product is listed twice.']]);
++        }
++        ksort($canonicalItems);
++
++        $flag = static fn (string $k): bool => filter_var($payload[$k] ?? false, FILTER_VALIDATE_BOOLEAN);
++        if ($outcome === 'CANCELLED') {
++            if ($flag('photoExceptionFlag') || $flag('signatureExceptionFlag')) {
++                throw HttpException::validation(['outcome' => ['A cancelled delivery has no proof-of-delivery exceptions.']]);
++            }
++            if (($payload['payment'] ?? null) !== null) {
++                throw HttpException::validation(['payment' => ['No payment is collected when a delivery is cancelled.']]);
++            }
++        } else {
++            self::assertExceptionPayloadValid($payload);
++            $reviewed = $payload['reviewedCollectibleAmount'] ?? null;
++            if (!is_numeric($reviewed)) {
++                throw HttpException::validation(['reviewedCollectibleAmount' => ['The amount due you reviewed is missing. Please review again.']]);
++            }
++        }
++
++        $payment = null;
++        if ($outcome !== 'CANCELLED' && is_array($payload['payment'] ?? null)) {
++            $p = $payload['payment'];
++            $payment = [
++                'method' => is_string($p['method'] ?? null) ? strtoupper(trim($p['method'])) : null,
++                // Kept as sent (trimmed): DeliveryCollectionService::assertPayment() refuses more than 2 decimals rather
++                // than this silently rounding it.
++                'amount' => is_scalar($p['amount'] ?? null) ? trim((string) $p['amount']) : null,
++                'reference' => $text($p['reference'] ?? null, 120),
++                'chequeBank' => $text($p['chequeBank'] ?? null, 120),
++                'chequeDate' => $text($p['chequeDate'] ?? null, 10),
++            ];
++        }
++
++        return [
++            'outcome' => $outcome,
++            'reason' => $reason,
++            'notes' => $notes,
++            'items' => array_values($canonicalItems),
++            'payment' => $payment,
++            'reviewedCollectibleAmount' => $outcome === 'CANCELLED' ? null : Money::money((string) $payload['reviewedCollectibleAmount']),
++            'recipientName' => $text($payload['recipientName'] ?? null, 160),
++            'photoExceptionFlag' => $outcome === 'CANCELLED' ? false : $flag('photoExceptionFlag'),
++            'photoExceptionReason' => $outcome === 'CANCELLED' ? null : $text($payload['photoExceptionReason'] ?? null, 200),
++            'signatureExceptionFlag' => $outcome === 'CANCELLED' ? false : $flag('signatureExceptionFlag'),
++            'signatureExceptionReason' => $outcome === 'CANCELLED' ? null : $text($payload['signatureExceptionReason'] ?? null, 200),
++        ];
++    }
++
++    /**
++     * Every line of the order with what THIS attempt may action: eligible = min(order remaining — closure-aware, the
++     * same DeliveryItemProgressService primitive the write path uses; this trip's planned load minus what this trip
++     * already delivered/rejected). Read under the order lock, so it is exactly what writeQuantityAwareDelivery() will
++     * re-check a moment later.
++     *
++     * @return list<array<string,mixed>>
++     */
++    private static function eligibilityForOrder(string $planId, array $order, string $tenantId): array
++    {
++        $orderItems = Database::select(
++            'SELECT oi.id, oi.product_name, oi.sku, oi.unit_code, oi.quantity, oi.unit_price, oi.discount_percent,
++                    oi.tax_rate, oi.line_total, oi.is_free_item,
++                    (SELECT MIN(u.decimal_places) FROM units u
++                      WHERE u.tenant_id = :t AND u.code = oi.unit_code AND u.deleted_at IS NULL) AS decimal_places
++               FROM order_items oi
++              WHERE oi.order_id = :o
++              ORDER BY oi.product_name ASC, oi.id ASC',
++            ['t' => $tenantId, 'o' => $order['id']]
++        );
++        $ids = array_column($orderItems, 'id');
++        $global = DeliveryItemProgressService::forOrderItems($ids, $tenantId);
++
++        $membershipId = (string) $order['_vehicle_plan_order_id'];
++        $trip = self::tripPlannedForMembership($membershipId, $tenantId, array_map(
++            static fn (array $oi): array => ['id' => $oi['id'], 'quantity' => (string) $oi['quantity']], $orderItems
++        ));
++        if (!$trip['snapshotBacked']) {
++            self::assertNotCorruptReplanMembership($membershipId, (string) $order['id'], (string) $order['status'], $tenantId);
++        }
++        $tripProgress = self::tripProgressForItems($planId, $tenantId, $ids);
++
++        $lines = [];
++        foreach ($orderItems as $oi) {
++            $id = $oi['id'];
++            $globalRemaining = $global[$id]['remainingQty'] ?? '0';
++            $planned = $trip['plannedByItemId'][$id] ?? '0';
++            $consumed = Money::add($tripProgress[$id]['delivered'] ?? '0', $tripProgress[$id]['rejected'] ?? '0');
++            $tripRemaining = Money::compare($planned, $consumed) > 0 ? Money::sub($planned, $consumed) : '0';
++            $eligible = Money::compare($globalRemaining, $tripRemaining) < 0 ? $globalRemaining : $tripRemaining;
++            if (Money::compare($eligible, '0') < 0) {
++                $eligible = '0';
++            }
++
++            $lines[] = [
++                'orderItemId' => $id,
++                'productName' => $oi['product_name'],
++                'sku' => $oi['sku'],
++                'unit' => $oi['unit_code'],
++                'unitDecimals' => $oi['decimal_places'] === null ? 3 : max(0, min(3, (int) $oi['decimal_places'])),
++                'orderedQty' => Money::weight((string) $oi['quantity']),
++                'deliveredQty' => Money::weight((string) ($global[$id]['deliveredQty'] ?? '0')),
++                'closedQty' => Money::weight((string) ($global[$id]['activeClosedQty'] ?? '0')),
++                'thisTripPlannedQty' => Money::weight($planned),
++                'eligibleQty' => Money::weight($eligible),
++                'unitPrice' => Money::money((string) $oi['unit_price']),
++                'discountPercent' => (string) $oi['discount_percent'],
++                'taxRate' => (string) $oi['tax_rate'],
++                'lineTotal' => Money::money((string) $oi['line_total']),
++                'isFreeItem' => (int) $oi['is_free_item'] === 1,
++            ];
++        }
++
++        return $lines;
++    }
++
++    /**
++     * accepted / not-accepted quantity per eligible line for the chosen outcome. For FULL and CANCELLED the server
++     * decides the quantities itself (all eligible, or none); for PARTIAL the driver's accepted quantity is validated
++     * and the not-accepted part is calculated. With $strict (a submit), the quantities the driver reviewed must equal
++     * what the server calculates NOW — a change in between is refused, never silently applied.
++     *
++     * @param list<array<string,mixed>> $lines
++     * @return array<string,array{accepted:string,unaccepted:string}>
++     */
++    private static function resolveOutcomeQuantities(string $outcome, array $lines, mixed $submitted, bool $strict): array
++    {
++        $eligibleLines = array_values(array_filter($lines, static fn (array $l): bool => Money::compare($l['eligibleQty'], '0') > 0));
++        if ($eligibleLines === []) {
++            throw HttpException::conflict('Nothing is left to deliver for this order on this trip. The office will follow up on any remaining quantity.');
++        }
++
++        $byId = [];
++        if (is_array($submitted)) {
++            foreach ($submitted as $item) {
++                if (is_array($item) && is_string($item['orderItemId'] ?? null)) {
++                    $byId[$item['orderItemId']] = $item;
++                }
++            }
++        }
++        $stale = static fn () => HttpException::conflict('The quantities for this delivery changed since you reviewed them. Please go back and review again.');
++
++        $known = array_column($lines, null, 'orderItemId');
++        foreach ($byId as $id => $item) {
++            if (!isset($known[$id])) {
++                throw HttpException::businessRule('items', 'A product in this request does not belong to this order.');
++            }
++        }
++
++        $out = [];
++        $sumAccepted = '0';
++        $sumUnaccepted = '0';
++        foreach ($eligibleLines as $line) {
++            $id = $line['orderItemId'];
++            $eligible = $line['eligibleQty'];
++            $sent = $byId[$id] ?? null;
++
++            if ($outcome === 'FULL' || $outcome === 'CANCELLED') {
++                $accepted = $outcome === 'FULL' ? $eligible : '0.000';
++                $unaccepted = $outcome === 'FULL' ? '0.000' : $eligible;
++                if ($strict && ($sent === null
++                    || Money::compare(Money::weight((string) $sent['acceptedQty']), $accepted) !== 0
++                    || Money::compare(Money::weight((string) $sent['unacceptedQty']), $unaccepted) !== 0)) {
++                    throw $stale();
++                }
++            } else {
++                if ($sent === null || !is_numeric($sent['acceptedQty'] ?? null)
++                    || preg_match('/^\d+(\.\d+)?$/', trim((string) $sent['acceptedQty'])) !== 1) {
++                    throw HttpException::validation(['items' => ['Enter the quantity accepted for ' . $line['productName'] . ' (0 or more).']]);
++                }
++                $raw = trim((string) $sent['acceptedQty']);
++                $decimals = str_contains($raw, '.') ? strlen(rtrim(substr($raw, strpos($raw, '.') + 1), '0')) : 0;
++                if ($decimals > $line['unitDecimals']) {
++                    throw HttpException::validation(['items' => [$line['productName'] . ' is sold in ' . $line['unit']
++                        . ($line['unitDecimals'] === 0 ? ' — whole numbers only.' : ' — at most ' . $line['unitDecimals'] . ' decimal places.')]]);
++                }
++                $accepted = Money::weight($raw);
++                if (Money::compare($accepted, $eligible) > 0) {
++                    throw HttpException::businessRule('items', 'Accepted quantity for ' . $line['productName'] . ' cannot be more than '
++                        . rtrim(rtrim($eligible, '0'), '.') . ' ' . $line['unit'] . ' on this delivery.');
++                }
++                $unaccepted = Money::weight(Money::sub($eligible, $accepted));
++                if ($strict && Money::compare(Money::weight((string) ($sent['unacceptedQty'] ?? '-1')), $unaccepted) !== 0) {
++                    throw $stale();
++                }
++            }
++
++            $out[$id] = ['accepted' => $accepted, 'unaccepted' => $unaccepted];
++            $sumAccepted = Money::add($sumAccepted, $accepted);
++            $sumUnaccepted = Money::add($sumUnaccepted, $unaccepted);
++        }
++
++        if ($strict) {
++            foreach ($byId as $id => $item) {
++                if (!isset($out[$id]) && (!Money::isZero(Money::weight((string) ($item['acceptedQty'] ?? '0')))
++                    || !Money::isZero(Money::weight((string) ($item['unacceptedQty'] ?? '0'))))) {
++                    throw $stale();
++                }
++            }
++        }
++
++        if ($outcome === 'PARTIAL') {
++            if (Money::isZero($sumAccepted)) {
++                throw HttpException::businessRule('items', 'Nothing was accepted. Go back and choose Cancel Delivery instead.');
++            }
++            if (Money::isZero($sumUnaccepted)) {
++                throw HttpException::businessRule('items', 'Everything was accepted. Go back and choose Full Delivery instead.');
++            }
++        }
++
++        return $out;
++    }
++
++    /**
++     * The quote shown on the summary/review screens, and the exact figures a submit records. `_exact` (decimal
++     * strings) is internal and stripped from the response.
++     *
++     * @param list<array<string,mixed>> $lines
++     * @param array<string,array{accepted:string,unaccepted:string}> $resolved
++     */
++    private static function buildDeliveryQuote(string $tenantId, array $order, array $plan, array $lines, array $resolved, string $outcome): array
++    {
++        $acceptedValue = '0';
++        $unacceptedValue = '0';
++        $acceptedQty = '0';
++        $unacceptedQty = '0';
++        $positionLines = [];
++        $fullyAfter = true;
++        $outLines = [];
++
++        foreach ($lines as $line) {
++            $r = $resolved[$line['orderItemId']] ?? ['accepted' => '0', 'unaccepted' => '0'];
++            $before = $line['deliveredQty'];
++            $after = Money::add($before, $r['accepted']);
++            $lineAccepted = Money::sub(
++                OrderService::proratedLineValue($line['lineTotal'], $after, $line['orderedQty']),
++                OrderService::proratedLineValue($line['lineTotal'], $before, $line['orderedQty'])
++            );
++            $lineUnaccepted = Money::sub(
++                OrderService::proratedLineValue($line['lineTotal'], Money::add($after, $r['unaccepted']), $line['orderedQty']),
++                OrderService::proratedLineValue($line['lineTotal'], $after, $line['orderedQty'])
++            );
++            $acceptedValue = Money::add($acceptedValue, $lineAccepted);
++            $unacceptedValue = Money::add($unacceptedValue, $lineUnaccepted);
++            $acceptedQty = Money::add($acceptedQty, $r['accepted']);
++            $unacceptedQty = Money::add($unacceptedQty, $r['unaccepted']);
++            if (Money::compare($after, $line['orderedQty']) < 0) {
++                $fullyAfter = false;
++            }
++            $positionLines[] = ['lineTotal' => $line['lineTotal'], 'orderedQty' => $line['orderedQty'], 'deliveredQty' => $after];
++
++            $outLines[] = [
++                'orderItemId' => $line['orderItemId'],
++                'productName' => $line['productName'],
++                'sku' => $line['sku'],
++                'unit' => $line['unit'],
++                'unitDecimals' => $line['unitDecimals'],
++                'orderedQty' => Money::toFloat($line['orderedQty']),
++                'previouslyDeliveredQty' => Money::toFloat($line['deliveredQty']),
++                'closedQty' => Money::toFloat($line['closedQty']),
++                'thisTripPlannedQty' => Money::toFloat($line['thisTripPlannedQty']),
++                'eligibleQty' => Money::toFloat($line['eligibleQty']),
++                'unitPrice' => Money::toFloat($line['unitPrice']),
++                'discountPercent' => (float) $line['discountPercent'],
++                'taxRate' => (float) $line['taxRate'],
++                'lineTotal' => Money::toFloat($line['lineTotal']),
++                'isFreeItem' => $line['isFreeItem'],
++                'acceptedQty' => Money::toFloat($r['accepted']),
++                'unacceptedQty' => Money::toFloat($r['unaccepted']),
++                'acceptedValue' => Money::toFloat(Money::money($lineAccepted)),
++                'unacceptedValue' => Money::toFloat(Money::money($lineUnaccepted)),
++            ];
++        }
++
++        $position = DeliveryCollectionService::position($tenantId, $order, $positionLines, $fullyAfter);
++
++        $stop = Database::selectOne(
++            'SELECT retailer_name, retailer_code FROM vehicle_plan_stops WHERE id = :s',
++            ['s' => $order['_vehicle_plan_stop_id']]
++        );
++
++        $exact = [
++            'acceptedValue' => Money::money($acceptedValue),
++            'unacceptedValue' => Money::money($unacceptedValue),
++            'deliveredValueToDate' => $position['deliveredValueToDate'],
++            'collectibleNow' => $outcome === 'CANCELLED' ? '0.00' : $position['collectibleNow'],
++            'invoiceOutstanding' => $position['invoiceOutstanding'],
++        ];
++
++        $money = [];
++        foreach ($position as $k => $v) {
++            $money[$k] = is_string($v) && is_numeric($v) ? Money::toFloat($v) : $v;
++        }
++        $money['collectibleNow'] = Money::toFloat($exact['collectibleNow']);
++
++        return [
++            'orderId' => $order['id'],
++            'orderNumber' => $order['order_number'],
++            'planNumber' => $plan['plan_number'],
++            'retailer' => ['name' => $stop['retailer_name'] ?? null, 'code' => $stop['retailer_code'] ?? null],
++            'outcome' => $outcome,
++            'lines' => $outLines,
++            'totals' => [
++                'acceptedQty' => Money::toFloat($acceptedQty),
++                'unacceptedQty' => Money::toFloat($unacceptedQty),
++                'acceptedValue' => Money::toFloat($exact['acceptedValue']),
++                'unacceptedValue' => Money::toFloat($exact['unacceptedValue']),
++            ],
++            'money' => $money,
++            'paymentAllowed' => $outcome !== 'CANCELLED',
++            'fullyDeliveredAfter' => $fullyAfter,
++            '_exact' => $exact,
++        ];
++    }
++
++    /** The response of a (new or replayed) completion: the usual quantity-aware outcome + outcome/collection. */
++    private static function presentCompletion(string $planId, string $orderId, string $eventId): array
++    {
++        $base = self::presentQuantityAwareOutcome($planId, $orderId, 'DISPATCHED', $eventId);
++        $event = Database::selectOne(
++            'SELECT event_type, delivery_outcome, delivery_outcome_reason FROM delivery_events WHERE id = :id',
++            ['id' => $eventId]
++        );
++        $collection = Database::selectOne(
++            'SELECT dc.*, NULL AS resolved_by_name, COALESCE(d.name, ru.name) AS responsible_name,
++                    pay.reversed_at AS payment_reversed_at, pay.reversal_reason AS payment_reversal_reason
++               FROM delivery_collections dc
++               LEFT JOIN payments pay ON pay.id = dc.payment_id
++               LEFT JOIN drivers d ON d.id = dc.driver_id
++               LEFT JOIN users ru ON ru.id = dc.recorded_by_user_id
++              WHERE dc.delivery_event_id = :e',
++            ['e' => $eventId]
++        );
++
++        $base['eventType'] = $event['event_type'] ?? null;
++        $base['outcome'] = $event['delivery_outcome'] ?? null;
++        $base['outcomeReason'] = $event['delivery_outcome_reason'] ?? null;
++        $base['collection'] = $collection === null ? null : DeliveryCollectionService::presentCollection($collection);
++
++        return $base;
++    }
++
+     // ---- Phase 6B shared write-path helpers --------------------------------
+ 
+     /**
+@@ -1879,7 +2484,7 @@
+     {
+         $order = Database::selectOne('SELECT status, delivered_at FROM orders WHERE id = :id', ['id' => $orderId]);
+         $latest = Database::selectOne(
+-            'SELECT event_type, failure_reason, notes, created_at FROM delivery_events
++            'SELECT event_type, failure_reason, notes, created_at, delivery_outcome, delivery_outcome_reason FROM delivery_events
+               WHERE order_id = :o ORDER BY created_at DESC, order_event_seq DESC, id DESC LIMIT 1',
+             ['o' => $orderId]
+         );
+@@ -1897,6 +2502,8 @@
+                 'occurredAt' => $latest['created_at'],
+                 'reason' => $latest['failure_reason'],
+                 'notes' => $latest['notes'],
++                'outcome' => $latest['delivery_outcome'] ?? null,
++                'outcomeReason' => $latest['delivery_outcome_reason'] ?? null,
+             ],
+             'needsReconciliation' => $latest !== null
+                 && in_array($latest['event_type'], ['FAILED', 'SKIPPED'], true)

@@ -1,0 +1,41 @@
+--- src/Http/Controllers/DriverPortalController.php (production P18)
++++ src/Http/Controllers/DriverPortalController.php (release)
+@@ -138,4 +138,38 @@
+             $data['reason'] ?? null, $data['notes'] ?? null
+         ));
+     }
++
++    /**
++     * P21 — POST /driver/vehicle-plans/{id}/orders/{orderId}/delivery-quote. Read-only: the server's own quantities,
++     * values and amount due for the outcome the driver is reviewing. Nothing is written.
++     */
++    public function deliveryQuote(Request $request, array $params): never
++    {
++        Auth::requireRole('DRIVER');
++
++        Response::json(DriverPortalService::deliveryQuote($params['id'], $params['orderId'], $request->all()));
++    }
++
++    /**
++     * P21 — POST /driver/vehicle-plans/{id}/orders/{orderId}/complete-delivery. The confirmed Full / Partial / Cancel
++     * Delivery with its payment choice, in one transaction. Identity and amounts are always the server's own.
++     */
++    public function completeDelivery(Request $request, array $params): never
++    {
++        Auth::requireRole('DRIVER');
++
++        $data = Validator::validate($request->all(), [
++            'idempotencyKey' => 'required|uuid',
++            'recipientName' => 'nullable|string|max:160',
++            'notes' => 'nullable|string|max:500',
++            'photoExceptionFlag' => 'nullable|bool',
++            'photoExceptionReason' => 'nullable|string|max:200',
++            'signatureExceptionFlag' => 'nullable|bool',
++            'signatureExceptionReason' => 'nullable|string|max:200',
++        ]);
++
++        Response::json(DriverPortalService::completeDelivery(
++            $params['id'], $params['orderId'], (string) $data['idempotencyKey'], $request->all()
++        ));
++    }
+ }

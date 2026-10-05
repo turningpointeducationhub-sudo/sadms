@@ -1,0 +1,43 @@
+<h1 id="s6"><span class="num">6.</span> पूरा व्यावसायिक प्रवाह (Swimlane)</h1>
+<p>Swimlane चित्र में हर पट्टी (lane) एक भूमिका है और बाएँ से दाएँ समय का क्रम। इससे साफ़ दिखता है कि कौन-सा कदम <b>व्यक्ति करता है</b> और कौन-सा <b>सिस्टम अपने-आप</b> करता है। चित्र दो पेजों में है: (क) ऑर्डर से डिस्पैच तक, (ख) डिलीवरी से अंतिम स्थिति तक।</p>
+<div class="legend">
+<span><b class="sw" style="background:#eef3fb;border-color:#1f4e8c"></b>व्यक्ति का कदम</span>
+<span><b class="sw" style="background:#f6f7f9;border-color:#5b6474;border-style:dashed"></b>सिस्टम — अपने-आप</span>
+<span><b class="sw" style="background:#fff5e0;border-color:#b7791f"></b>शाखा / विकल्प</span>
+<span><b class="sw" style="background:#e9f6ef;border-color:#1d6b3a"></b>सफल अंत</span>
+<span><b class="sw" style="background:#fdecec;border-color:#a3262a"></b>रोक / सीमा</span>
+</div>
+
+<h2 id="s6-status">6.1 ऑर्डर स्टेटस एक नज़र में</h2>
+<figure class="fig mid" data-mmd="14_order_status"></figure>
+<p class="cap">चित्र 6.1 — हर स्टेटस-बदलाव कौन करता है। <span class="st">Rejected</span> स्टेटस कोड में है पर स्क्रीन पर बटन नहीं।</p>
+
+<div class="box"><span class="h">शाखाएँ — कहाँ क्या होता है</span>
+<table style="margin:3pt 0 0">
+<thead><tr><th style="width:130pt">शाखा</th><th>क्या होता है</th><th style="width:60pt">देखें</th></tr></thead>
+<tbody>
+<tr><th>स्वीकृति लंबित</th><td>Pending में रुका; रेट-अनुरोध लंबित हो तो Approve मना।</td><td>R</td></tr>
+<tr><th>अस्वीकार (Reject)</th><td>स्क्रीन बटन नहीं; ऑफ़िस Cancel करता है।</td><td>G</td></tr>
+<tr><th>क्रेडिट-सीमा</th><td>सीमा पार हो तो ऑर्डर बनता ही नहीं।</td><td>K</td></tr>
+<tr><th>पूरी डिलीवरी</th><td>Delivered; भुगतान के अनुसार Paid / Unpaid।</td><td>A, B</td></tr>
+<tr><th>आंशिक डिलीवरी</th><td>Out for Delivery; बाकी की वापसी, फिर Release या Close।</td><td>C, D, E</td></tr>
+<tr><th>असफल (पूरा मना)</th><td>Cancel Delivery; ऑर्डर Dispatched ही रहता है।</td><td>F, F2, F3</td></tr>
+<tr><th>बाद में डिलीवरी</th><td>Release → नई Vehicle Plan → Delivered।</td><td>D, F2</td></tr>
+<tr><th>बंदी (closure)</th><td>Close Remaining → Credit note; Delivered नहीं बनता।</td><td>E, F, J</td></tr>
+<tr><th>अनुमत रद्दीकरण</th><td>डिस्पैच से पहले सब; बाद में केवल ऑफ़िस (Invoice रहता है)।</td><td>G, H</td></tr>
+<tr><th>भुगतान लंबित</th><td>Balance — बकाया खुला; ऑफ़िस बाद में Add payment।</td><td>B</td></tr>
+<tr><th>Cash / UPI / Cheque</th><td>तुरंत / तुरंत / clear होने पर।</td><td>A, I, I2</td></tr>
+</tbody></table></div>
+
+<section class="landscape">
+<h2 id="s6-swim1">6.2 Swimlane (क): ऑर्डर से डिस्पैच तक</h2>
+<figure class="fig land" data-swim="18_swimlane_part1"></figure>
+<p class="cap">चित्र 6.2 — डिस्पैच पर Invoice और स्टॉक-कटौती सिस्टम अपने-आप करता है।</p>
+<h2 id="s6-swim2" class="pb">6.3 Swimlane (ख): डिलीवरी से अंतिम स्थिति तक</h2>
+<figure class="fig land" data-swim="18_swimlane_part2"></figure>
+<p class="cap">चित्र 6.3 — लाल कार्ड मौजूदा सीमाएँ हैं (अनुभाग 11); इन्हें काम-करने-योग्य रास्ता न समझें।</p>
+</section>
+
+<h2 id="s6-after">6.4 ट्रिप के बाद बची मात्रा — निर्णय-वृक्ष</h2>
+<figure class="fig tall" data-mmd="15_after_delivery_decision"></figure>
+<p class="cap">चित्र 6.4 — मौजूदा कोड पर परीक्षण किया हुआ। लाल बॉक्स: पूरी तरह लौटे ऑर्डर को दोबारा भेजने का कोई स्क्रीन-बटन नहीं है।</p>

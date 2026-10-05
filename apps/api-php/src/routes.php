@@ -14,6 +14,7 @@
 use App\Http\Controllers\AttendanceController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BeatChangeRequestController;
+use App\Http\Controllers\CaSalesExportController;
 use App\Http\Controllers\IncentiveController;
 use App\Http\Controllers\MastersController;
 use App\Http\Controllers\CompanyController;
@@ -24,11 +25,13 @@ use App\Http\Controllers\DeliveryReturnController;
 use App\Http\Controllers\DocumentController;
 use App\Http\Controllers\DriverController;
 use App\Http\Controllers\GodownController;
+use App\Http\Controllers\DeliveryOutcomeController;
 use App\Http\Controllers\DriverPortalController;
 use App\Http\Controllers\EventController;
 use App\Http\Controllers\OrderController;
 use App\Http\Controllers\OrderExportController;
 use App\Http\Controllers\PaymentController;
+use App\Http\Controllers\PaymentSettingsController;
 use App\Http\Controllers\PaymentReportController;
 use App\Http\Controllers\RefundController;
 use App\Http\Controllers\PodEvidenceController;
@@ -171,6 +174,10 @@ $router->post('/driver/vehicle-plans/{id}/stops/{stopId}/arrived', [$driverPorta
 $router->post('/driver/vehicle-plans/{id}/orders/{orderId}/delivered', [$driverPortal, 'delivered'], ['DRIVER']);
 $router->post('/driver/vehicle-plans/{id}/orders/{orderId}/failed', [$driverPortal, 'failed'], ['DRIVER']);
 $router->post('/driver/vehicle-plans/{id}/orders/{orderId}/skipped', [$driverPortal, 'skipped'], ['DRIVER']);
+// P21 — the Delivered screen (Full / Partial / Cancel Delivery + payment choice). Same DRIVER-only, own-trip scoping
+// as the routes above; the older delivered/failed/skipped routes stay for app versions still in use.
+$router->post('/driver/vehicle-plans/{id}/orders/{orderId}/delivery-quote', [$driverPortal, 'deliveryQuote'], ['DRIVER']);
+$router->post('/driver/vehicle-plans/{id}/orders/{orderId}/complete-delivery', [$driverPortal, 'completeDelivery'], ['DRIVER']);
 
 // ---- Proof of Delivery evidence (Vehicle Planning Phase 6E1 — storage/
 // metadata/staging/finalization/authenticated viewing foundation only; no
@@ -244,6 +251,11 @@ $router->get('/orders/{id}/credit-notes/{creditNoteId}/document.pdf', [new Docum
 // RECOVERY KILL SWITCH: removing the three lines below disables refund
 // mutations only — every balance, limit and history view stays refund-aware.
 $router->post('/orders/{id}/refunds', [new RefundController(), 'record'], ['SUPER_ADMIN']);
+
+// P21 — driver delivery outcomes and payment choice for the office; cheque clearance (DeliveryOutcomeController).
+$router->get('/orders/{id}/delivery-outcomes', [new DeliveryOutcomeController(), 'outcomes'], ['SUPER_ADMIN', 'SALES_EXECUTIVE']);
+$router->post('/orders/{id}/delivery-collections/{collectionId}/clear', [new DeliveryOutcomeController(), 'clearCheque'], ['SUPER_ADMIN']);
+$router->post('/orders/{id}/delivery-collections/{collectionId}/bounce', [new DeliveryOutcomeController(), 'bounceCheque'], ['SUPER_ADMIN']);
 $router->post('/orders/{id}/refunds/{refundId}/correct', [new RefundController(), 'correct'], ['SUPER_ADMIN']);
 \App\Support\Capabilities::enable(\App\Support\Capabilities::RECORD_REFUND);
 
@@ -396,6 +408,18 @@ $router->get('/reports/vehicle-plan-summary/client-report.xlsx', [$vehiclePlanSu
 // /reports/sales above, per the Order Summary page it belongs to.
 $router->get('/order-summary/export.xlsx', [new OrderExportController(), 'export'], ['SUPER_ADMIN']);
 
+// ---- CA / Tally sales export (local build 2026-10-04, not deployed) ----
+// SUPER_ADMIN only (re-checked in the controller); tenant from the session only. Reads frozen invoice/line
+// values; never writes to invoices/orders/payments/credit notes. Writes only its own export history
+// (ca_export_batches / ca_export_batch_invoices). Generating a file and "CA confirmed imported" are separate.
+$caExport = new CaSalesExportController();
+$router->get('/ca-export/sales/profile', [$caExport, 'profile'], ['SUPER_ADMIN']);
+$router->get('/ca-export/sales/preview', [$caExport, 'preview'], ['SUPER_ADMIN']);
+$router->get('/ca-export/sales/batches', [$caExport, 'history'], ['SUPER_ADMIN']);
+$router->post('/ca-export/sales/batches', [$caExport, 'generate'], ['SUPER_ADMIN']);
+$router->get('/ca-export/sales/batches/{id}/download.xlsx', [$caExport, 'download'], ['SUPER_ADMIN']);
+$router->post('/ca-export/sales/batches/{id}/confirm-import', [$caExport, 'confirmImported'], ['SUPER_ADMIN']);
+
 // ---- Incentives -------------------------------------------------------
 $incentives = new IncentiveController();
 $router->get('/incentives/rules/options', static fn ($r, $p) => $incentives->rules()->options($r), ['SUPER_ADMIN']);
@@ -420,6 +444,9 @@ $router->get('/documents/orders/{id}/challan.pdf', [$documents, 'challan'], $ord
 // Company settings — the seller identity printed on documents. SUPER_ADMIN
 // only, and always the caller's own tenant (no id in the path).
 $company = new CompanyController();
+// P21 — the business's UPI receiving details (shown to drivers as a payment QR). Tenant from the session only.
+$router->get('/payment-settings', [new PaymentSettingsController(), 'show'], ['SUPER_ADMIN']);
+$router->patch('/payment-settings', [new PaymentSettingsController(), 'update'], ['SUPER_ADMIN']);
 $router->get('/company', [$company, 'show'], ['SUPER_ADMIN']);
 $router->patch('/company', [$company, 'update'], ['SUPER_ADMIN']);
 

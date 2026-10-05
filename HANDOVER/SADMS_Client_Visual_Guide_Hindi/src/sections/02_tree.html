@@ -1,0 +1,25 @@
+<h1 id="s2"><span class="num">2.</span> पूरा एप्लिकेशन ट्री</h1>
+<p>नीचे का चित्र बताता है कि SADMS में कौन-कौन से हिस्से हैं। केवल वही मॉड्यूल दिखाए गए हैं जो मौजूदा कोड और मेनू में हैं; जो चीज़ें मेनू में नहीं हैं (जैसे गोदाम-वार स्टॉक, सीधा Tally कनेक्शन, SMS/ईमेल सूचना) उन्हें जानबूझकर नहीं जोड़ा गया।</p>
+<figure class="fig mid" data-mmd="01_tree_overview"></figure>
+<p class="cap">चित्र 2.1 — सारांश ट्री। बिंदुदार बॉक्स = सर्वर पर अपने-आप चलने वाले काम (कोई स्क्रीन नहीं)।</p>
+
+<div class="box"><span class="h">मेनू कौन देखता है</span>
+<ul>
+<li><b>Super Admin</b>: पूरा मेनू।</li>
+<li><b>Sales Executive</b>: Dashboard, Attendance, My Beat Today, Order History, Products, Retailers, Sales Reports, Payment / Collection Summary, Targets, Incentives।</li>
+<li><b>Driver</b>: केवल My Deliveries।</li>
+<li><b>Retailer</b>: Dashboard, Orders, Products।</li>
+</ul>
+<p>मेनू छिपाना केवल सुविधा है — असली रोक सर्वर हर अनुरोध पर भूमिका देखकर लगाता है। <span class="tag code">कोड</span></p></div>
+
+<h2 id="s2-setup">2.1 शाखा: सेटअप और मास्टर</h2>
+<figure class="fig mid" data-mmd="02_tree_setup"></figure>
+<p class="cap">चित्र 2.2 — ये सब केवल Super Admin बदल सकता है। Sales Executive अपनी बीट में दुकान जोड़ / बदल सकता है।</p>
+
+<h2 id="s2-orders">2.2 शाखा: ऑर्डर, दस्तावेज़ और डिलीवरी</h2>
+<figure class="fig mid" data-mmd="03_tree_orders_delivery"></figure>
+<p class="cap">चित्र 2.3 — पैसा, क्रेडिट नोट और मिलान का काम ऑर्डर के अपने पेज पर होता है; उनके लिए अलग मेनू नहीं है।</p>
+
+<h2 id="s2-money">2.3 शाखा: पैसा, रिपोर्ट और फ़ील्ड-टीम</h2>
+<figure class="fig mid" data-mmd="04_tree_money_reports"></figure>
+<p class="cap">चित्र 2.4 — पीला बॉक्स: Incentives स्क्रीन है, पर उत्पादन में अभी कोई सक्रिय योजना नहीं (अनुभाग 11)।</p>

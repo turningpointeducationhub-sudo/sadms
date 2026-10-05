@@ -1,0 +1,20 @@
+%%{init: {"flowchart": {"nodeSpacing": 18, "rankSpacing": 26}}}%%
+%% Driver — My Deliveries (P21 स्क्रीन, 2026-10-02 से लाइव)
+flowchart TD
+  D1["Login → My Deliveries<br/>आज की Dispatched ट्रिप"] --> D2["स्टॉप चुनें → Arrived at This Stop"]
+  D2 --> D3["Delivered"]
+  D3 --> D4["दुकानदार ने क्या लिया?"]
+  D4 -- "सब" --> F1["Full Delivery → सारांश"]
+  D4 -- "कुछ" --> P1["Partial Delivery<br/>हर उत्पाद की स्वीकृत मात्रा"]
+  D4 -- "कुछ नहीं" --> C1["Cancel Delivery<br/>कारण चुनें"]
+  F1 --> PR["Continue to proof of delivery<br/>फ़ोटो / हस्ताक्षर या कारण"]
+  P1 --> PR
+  PR --> PY["Continue to payment<br/>Cash · UPI · Cheque · Balance"]
+  PY --> RV["Review → Confirm Full / Partial Delivery"]
+  C1 --> CR["Review → Confirm Cancel Delivery<br/>(कोई भुगतान/प्रमाण नहीं)"]
+  RV --> NX["अगला स्टॉप"]
+  CR --> NX
+  classDef q fill:#fff5e0,stroke:#9a5b00
+  classDef bad fill:#fdecec,stroke:#a3262a
+  class D4 q
+  class C1,CR bad

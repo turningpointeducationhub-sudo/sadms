@@ -36,6 +36,7 @@ require __DIR__ . '/src/Support/Uuid.php';
 require __DIR__ . '/src/Domain/OrderStatus.php';
 require_once __DIR__ . '/src/Domain/OrderFinancialPosition.php'; // Refund register (2026-09-25) -- PaymentService::summaryForOrder() reads the shared calculation.
 require_once __DIR__ . '/src/Domain/PaymentService.php';
+require_once __DIR__ . '/src/Domain/DeliveryCollectionService.php'; // P21b: PaymentService::create() reserves pending driver cheques.
 require __DIR__ . '/src/Domain/OrderService.php';
 require_once __DIR__ . '/src/Support/CompanyLogo.php'; // Document history (2026-09-22) -- raiseInvoice() now calls DocumentSellerSnapshot::captureAtIssue(), which needs this.
 require_once __DIR__ . '/src/Domain/DocumentSellerSnapshot.php';

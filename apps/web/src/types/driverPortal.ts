@@ -75,6 +75,9 @@ export interface DeliveryLatestEvent {
   occurredAt: string;
   reason: string | null;
   notes: string | null;
+  /** P21 — FULL / PARTIAL / CANCELLED chosen on the Delivered screen; null/absent for older events. */
+  outcome?: DeliveryOutcome | null;
+  outcomeReason?: string | null;
 }
 
 export interface DriverTripOrder {
@@ -195,4 +198,154 @@ export interface DriverTripDetail {
   orderCount: number;
   stops: DriverTripStop[];
   startingLocation: DriverTripStartingLocation | null;
+}
+
+// ---------------------------------------------------------------------------
+// P21 — the Delivered screen (Full / Partial / Cancel Delivery + payment choice)
+// ---------------------------------------------------------------------------
+
+export type DeliveryOutcome = 'FULL' | 'PARTIAL' | 'CANCELLED';
+export type CollectionMethod = 'UPI' | 'CASH' | 'CHEQUE' | 'BALANCE';
+export type CollectionStatus = 'RECORDED' | 'NO_COLLECTION' | 'CHEQUE_PENDING' | 'CHEQUE_CLEARED' | 'CHEQUE_BOUNCED';
+
+/** One product line of a server quote — every value is the server's own (DriverPortalService::buildDeliveryQuote). */
+export interface DeliveryQuoteLine {
+  orderItemId: string;
+  productName: string;
+  sku: string;
+  unit: string;
+  /** Decimal places the product's unit allows (0 = whole numbers only). */
+  unitDecimals: number;
+  orderedQty: number;
+  previouslyDeliveredQty: number;
+  closedQty: number;
+  thisTripPlannedQty: number;
+  /** What THIS attempt may deliver: min(order remaining, this trip's remaining load). */
+  eligibleQty: number;
+  unitPrice: number;
+  discountPercent: number;
+  taxRate: number;
+  lineTotal: number;
+  isFreeItem: boolean;
+  acceptedQty: number;
+  unacceptedQty: number;
+  acceptedValue: number;
+  unacceptedValue: number;
+}
+
+export interface DeliveryQuoteMoney {
+  invoiced: boolean;
+  invoiceNumber: string | null;
+  billedAmount: number;
+  creditNotesIssued: number;
+  paymentsReceived: number;
+  refundsPaid: number;
+  moneyRetained: number;
+  pendingCheques: number;
+  invoiceOutstanding: number;
+  refundDue: number;
+  deliveredValueToDate: number;
+  notYetDeliveredValue: number;
+  collectibleNow: number;
+}
+
+export interface DeliveryQuote {
+  orderId: string;
+  orderNumber: string;
+  planNumber: string;
+  retailer: { name: string | null; code: string | null };
+  outcome: DeliveryOutcome;
+  lines: DeliveryQuoteLine[];
+  totals: { acceptedQty: number; unacceptedQty: number; acceptedValue: number; unacceptedValue: number };
+  money: DeliveryQuoteMoney;
+  paymentAllowed: boolean;
+  fullyDeliveredAfter: boolean;
+  /** P21 — THIS tenant's business UPI receiving details (Admin → payment settings); null for a cancellation. */
+  upi?: { upiId: string | null; payeeName: string | null; configured: boolean } | null;
+  /** P21 — the logged-in driver the collection is attributed to; resolved by the server, never editable. */
+  responsiblePerson?: { userId: string; driverId: string; name: string };
+}
+
+export interface DeliveryCollection {
+  id: string;
+  method: CollectionMethod;
+  amount: number;
+  status: CollectionStatus;
+  reference: string | null;
+  chequeBank: string | null;
+  chequeDate: string | null;
+  paymentId: string | null;
+  acceptedValue: number;
+  unacceptedValue: number;
+  deliveredValueToDate: number;
+  collectibleAmount: number;
+  invoiceOutstandingBefore: number;
+  invoiceOutstandingAfter: number;
+  recordedAt: string;
+  /** P21 — the authenticated driver who recorded this payment choice (also for Balance). */
+  responsiblePersonName?: string | null;
+  responsibleUserId?: string | null;
+  /** P21b — the linked payment was reversed (derived from the payment; `status` keeps the original history). */
+  paymentReversedAt?: string | null;
+  paymentReversalReason?: string | null;
+  resolvedAt: string | null;
+  resolvedByName: string | null;
+  resolutionNote: string | null;
+}
+
+/** complete-delivery response: the quantity-aware outcome + what was chosen. */
+export interface DeliveryCompletionResult extends DeliveryActionResult {
+  eventType: DeliveryEventType | null;
+  outcome: DeliveryOutcome | null;
+  outcomeReason: string | null;
+  collection: DeliveryCollection | null;
+}
+
+export interface CompletionItemPayload {
+  orderItemId: string;
+  acceptedQty: string;
+  unacceptedQty: string;
+}
+
+export interface CompletionPaymentPayload {
+  method: CollectionMethod;
+  amount: string;
+  reference?: string | null;
+  chequeBank?: string | null;
+  chequeDate?: string | null;
+}
+
+/** Admin / Sales Executive view (GET /orders/{id}/delivery-outcomes). */
+export interface DeliveryOutcomeAttempt {
+  eventId: string;
+  eventType: DeliveryEventType;
+  outcome: DeliveryOutcome | 'DELIVERED_LEGACY' | 'FAILED' | 'SKIPPED';
+  reason: string | null;
+  notes: string | null;
+  recipientName: string | null;
+  recordedAt: string;
+  driverName: string | null;
+  planId: string;
+  planNumber: string;
+  items: Array<{
+    orderItemId: string; productName: string; sku: string; unit: string; orderedQty: number;
+    acceptedQty: number; notAcceptedQty: number; notAcceptedReason: string | null;
+    returnStatus: 'NONE' | 'PENDING_RETURN' | 'RETURN_CONFIRMED' | 'WRITTEN_OFF';
+  }>;
+  collection: DeliveryCollection | null;
+}
+
+export interface DeliveryOutcomesView {
+  orderId: string;
+  itemSummary: Array<{
+    orderItemId: string; productName: string; sku: string; unit: string; orderedQty: number; deliveredQty: number;
+    closedQty: number; returnedQty: number; pendingReturnQty: number; openQty: number;
+  }>;
+  deliveryProgress: DeliveryProgress;
+  invoiceNumber: string | null;
+  billedAmount: number;
+  invoiceOutstanding: number;
+  pendingCheques: number;
+  creditNotes: Array<{ id: string; number: string; status: string; totalAmount: number; issuedAt: string }>;
+  attempts: DeliveryOutcomeAttempt[];
 }

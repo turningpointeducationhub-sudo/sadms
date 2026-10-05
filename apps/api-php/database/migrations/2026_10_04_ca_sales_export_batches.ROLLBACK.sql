@@ -1,0 +1,12 @@
+-- Rollback guidance for 2026_10_04_ca_sales_export_batches.sql — deliberately NON-DESTRUCTIVE (revised 2026-10-05).
+--
+-- Do NOT drop ca_export_batches or ca_export_batch_invoices. They hold the exact files given to the CA, the
+-- "CA confirmed imported" status and the invoice-overlap history. Losing them removes the protection against
+-- re-exporting invoices that were already imported into Tally.
+--
+-- A code rollback needs no schema change: the old code never reads these tables. The stored batches simply cannot
+-- be downloaded until the export is re-released. See .release-audit/ca-tally-export/README.md §7.5.
+--
+-- If removal is ever genuinely required, that is a separate, owner-approved decision taken after a full dump:
+--   mysqldump <db> ca_export_batches ca_export_batch_invoices > ca_export_batches_<timestamp>.sql
+SELECT 'No schema rollback: keep ca_export_batches and ca_export_batch_invoices (see README §7.5).' AS note;

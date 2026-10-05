@@ -21,6 +21,7 @@ require_once __DIR__ . '/src/Domain/DocumentSellerSnapshot.php';
 require_once __DIR__ . '/src/Domain/OrderFinancialPosition.php';
 require __DIR__ . '/src/Domain/RefundService.php';
 require_once __DIR__ . '/src/Domain/PaymentService.php';
+require_once __DIR__ . '/src/Domain/DeliveryCollectionService.php'; // P21b: PaymentService::create() reserves pending driver cheques.
 
 use App\Core\Database;
 use App\Core\HttpException;

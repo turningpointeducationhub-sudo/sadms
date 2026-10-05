@@ -1,0 +1,176 @@
+{
+ "id": "sw2",
+ "columns": [
+  "5. दुकान पर डिलीवरी व संग्रह",
+  "6. ट्रिप पूरी व मिलान",
+  "7. भुगतान निपटान",
+  "8. अंतिम स्थिति"
+ ],
+ "lanes": [
+  {
+   "id": "se",
+   "label": "Sales Executive"
+  },
+  {
+   "id": "admin",
+   "label": "Super Admin<br/>(ऑफ़िस)"
+  },
+  {
+   "id": "sys",
+   "label": "सिस्टम<br/>(अपने-आप)"
+  },
+  {
+   "id": "drv",
+   "label": "Driver"
+  }
+ ],
+ "cards": [
+  {
+   "id": "d1",
+   "lane": "drv",
+   "col": 0,
+   "kind": "manual",
+   "text": "<b>Arrived at This Stop</b> → <b>Delivered</b> → <b>Full</b> / <b>Partial</b> / <b>Cancel Delivery</b>"
+  },
+  {
+   "id": "d3",
+   "lane": "drv",
+   "col": 0,
+   "kind": "manual",
+   "text": "भुगतान चुनें: <b>Cash · UPI · Cheque · Balance</b> → Confirm (Cancel पर भुगतान नहीं)"
+  },
+  {
+   "id": "s1",
+   "lane": "sys",
+   "col": 0,
+   "kind": "auto",
+   "text": "Full → <b>Delivered</b> · Partial → <b>Out for Delivery</b> · Cancel → <b>Dispatched</b> ही; न ली मात्रा = Pending Return"
+  },
+  {
+   "id": "s2",
+   "lane": "sys",
+   "col": 0,
+   "kind": "auto",
+   "text": "Cash / UPI → भुगतान दर्ज · Cheque → <b>CHEQUE_PENDING</b> · Balance → ₹0"
+  },
+  {
+   "id": "a2",
+   "lane": "admin",
+   "col": 1,
+   "kind": "manual",
+   "text": "<b>Complete Plan</b> → <b>Receive Rejected Return</b>: Restock / Write Off"
+  },
+  {
+   "id": "a3",
+   "lane": "admin",
+   "col": 1,
+   "kind": "branch",
+   "text": "फिर भेजें: <b>Release Remaining for Re-planning</b> → नई ट्रिप"
+  },
+  {
+   "id": "a4",
+   "lane": "admin",
+   "col": 1,
+   "kind": "branch",
+   "text": "न भेजें: <b>Close Remaining Quantity</b> → <b>Issue credit note</b>"
+  },
+  {
+   "id": "a5",
+   "lane": "admin",
+   "col": 2,
+   "kind": "manual",
+   "text": "Cheque: <b>Mark cleared</b> (Cleared on) / <b>Mark bounced</b> (Reason)"
+  },
+  {
+   "id": "a6",
+   "lane": "admin",
+   "col": 2,
+   "kind": "manual",
+   "text": "<b>Add payment</b>: Cash · UPI · Cheque · Bank transfer"
+  },
+  {
+   "id": "a7",
+   "lane": "admin",
+   "col": 2,
+   "kind": "branch",
+   "text": "Refund due: SADMS के बाहर लौटाएँ → <b>Record completed refund</b>"
+  },
+  {
+   "id": "e1",
+   "lane": "se",
+   "col": 2,
+   "kind": "manual",
+   "text": "अपने ऑर्डर: बकाया फ़ॉलो-अप, <b>Add payment</b>"
+  },
+  {
+   "id": "s3",
+   "lane": "sys",
+   "col": 2,
+   "kind": "auto",
+   "text": "Payment status: Unpaid · Partial · Paid · Refund due · Credited"
+  },
+  {
+   "id": "f1",
+   "lane": "sys",
+   "col": 3,
+   "kind": "ok",
+   "text": "<b>Delivered + Paid</b> → पूर्ण; Incentive गिना जाता है"
+  },
+  {
+   "id": "f2",
+   "lane": "sys",
+   "col": 3,
+   "kind": "limit",
+   "text": "Closed with Shortfall → <b>Out for Delivery</b> ही रहता; Incentive नहीं"
+  },
+  {
+   "id": "f3",
+   "lane": "admin",
+   "col": 3,
+   "kind": "limit",
+   "text": "पूरी तरह लौटा ऑर्डर: Release बटन स्क्रीन पर नहीं"
+  }
+ ],
+ "edges": [
+  {
+   "from": "d1",
+   "to": "d3"
+  },
+  {
+   "from": "d3",
+   "to": "s1",
+   "route": "side",
+   "label": "Confirm"
+  },
+  {
+   "from": "s1",
+   "to": "s2"
+  },
+  {
+   "from": "s1",
+   "to": "a2"
+  },
+  {
+   "from": "a2",
+   "to": "a3"
+  },
+  {
+   "from": "a2",
+   "to": "a4",
+   "route": "side"
+  },
+  {
+   "from": "s2",
+   "to": "a5",
+   "label": "Cheque"
+  },
+  {
+   "from": "a7",
+   "to": "s3"
+  },
+  {
+   "from": "s3",
+   "to": "f1"
+  }
+ ]
+}

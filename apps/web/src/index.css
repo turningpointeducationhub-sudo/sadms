@@ -236,3 +236,9 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Notifications (sonner <Toaster className="app-toaster">, App.tsx): long messages wrap inside the toast instead of widening it. */
+.app-toaster [data-sonner-toast] [data-content] {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

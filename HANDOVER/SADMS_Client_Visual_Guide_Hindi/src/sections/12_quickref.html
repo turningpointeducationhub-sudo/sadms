@@ -1,0 +1,74 @@
+<h1 id="s12"><span class="num">12.</span> त्वरित संदर्भ</h1>
+
+<h2 id="s12-want">12.1 "मुझे यह करना है" → कहाँ जाएँ</h2>
+<table>
+<thead><tr><th>मुझे…</th><th style="width:210pt">यहाँ जाएँ</th><th style="width:70pt">भूमिका</th></tr></thead>
+<tbody>
+<tr><td>नया उत्पाद जोड़ना / दर बदलना</td><td class="menu">Masters › Products</td><td>Admin</td></tr>
+<tr><td>स्टॉक जोड़ना / घटाना</td><td class="menu">Products › Add stock</td><td>Admin</td></tr>
+<tr><td>नई दुकान जोड़ना</td><td class="menu">Masters › Retailers</td><td>Admin, SE</td></tr>
+<tr><td>दुकान की क्रेडिट-सीमा</td><td class="menu">Retailers › Credit limit (₹)</td><td>Admin</td></tr>
+<tr><td>नया एग्जीक्यूटिव / पासवर्ड रीसेट</td><td class="menu">Masters › Sales Executives</td><td>Admin</td></tr>
+<tr><td>बीट बनाना / बदलना</td><td class="menu">Field structure › Routes / Beats</td><td>Admin</td></tr>
+<tr><td>ऑर्डर लेना</td><td class="menu">Orders › New order</td><td>Admin, SE, Retailer</td></tr>
+<tr><td>ऑर्डर स्वीकार / पैक करना</td><td class="menu">Orders › ऑर्डर › Approved / Packed</td><td>Admin</td></tr>
+<tr><td>विशेष दर माँगना</td><td class="menu">Order History › ऑर्डर › Request rate change</td><td>SE</td></tr>
+<tr><td>गाड़ी भेजना</td><td class="menu">Delivery › Vehicle Plans</td><td>Admin</td></tr>
+<tr><td>डिलीवरी दर्ज करना</td><td class="menu">My Deliveries</td><td>Driver</td></tr>
+<tr><td>चेक पास / बाउंस दर्ज करना</td><td class="menu">ऑर्डर › Delivery outcomes</td><td>Admin</td></tr>
+<tr><td>लौटा माल स्टॉक में लेना</td><td class="menu">ऑर्डर › Delivery Reconciliation › Receive Rejected Return</td><td>Admin</td></tr>
+<tr><td>बचा माल फिर भेजना</td><td class="menu">Delivery Reconciliation › Release Remaining for Re-planning</td><td>Admin</td></tr>
+<tr><td>बचा माल बंद करना + क्रेडिट नोट</td><td class="menu">Close Remaining Quantity › Credit note</td><td>Admin</td></tr>
+<tr><td>भुगतान दर्ज / उलटना</td><td class="menu">ऑर्डर › Payment summary</td><td>Admin, SE</td></tr>
+<tr><td>ग्राहक को लौटाया पैसा दर्ज करना</td><td class="menu">Credit note कार्ड › Record completed refund</td><td>Admin</td></tr>
+<tr><td>किसका बकाया है</td><td class="menu">Performance › Payment / Collection Summary</td><td>Admin, SE</td></tr>
+<tr><td>बिक्री देखना</td><td class="menu">Performance › Sales Reports</td><td>Admin, SE</td></tr>
+<tr><td>CA के लिए फ़ाइल</td><td class="menu">Performance › CA / Tally Export</td><td>Admin</td></tr>
+<tr><td>Invoice पर कंपनी विवरण / UPI</td><td class="menu">Field structure › Company Settings</td><td>Admin</td></tr>
+<tr><td>उपस्थिति लगाना</td><td class="menu">Attendance</td><td>SE</td></tr>
+</tbody></table>
+
+<h2 id="s12-glossary">12.2 शब्दावली</h2>
+<table>
+<thead><tr><th style="width:130pt">शब्द</th><th>अर्थ</th></tr></thead>
+<tbody>
+<tr><th>Pending / Approved / Packed</th><td>नया ऑर्डर / ऑफ़िस ने स्वीकार किया / माल तैयार।</td></tr>
+<tr><th>Dispatched</th><td>गाड़ी निकली; स्टॉक घटा, Invoice बना।</td></tr>
+<tr><th>Out for Delivery</th><td>डिलीवरी शुरू, पर पूरी नहीं (आंशिक, या ऑफ़िस ने बटन दबाया)।</td></tr>
+<tr><th>Delivered</th><td>पूरा माल दिया गया।</td></tr>
+<tr><th>Cancelled / Rejected</th><td>रद्द / अस्वीकृत (Rejected का स्क्रीन-बटन नहीं)।</td></tr>
+<tr><th>Vehicle Plan (ट्रिप)</th><td>एक गाड़ी, एक ड्राइवर, कई ऑर्डर: Draft → Planned → Dispatched → Completed।</td></tr>
+<tr><th>Pending Return</th><td>दुकान ने नहीं लिया; ड्राइवर वापस लाया; ऑफ़िस में दर्ज होना बाकी।</td></tr>
+<tr><th>Restock / Write Off</th><td>लौटा माल स्टॉक में वापस / खराब — स्टॉक में नहीं।</td></tr>
+<tr><th>Release</th><td>बचा माल नई ट्रिप के लिए मुक्त करना।</td></tr>
+<tr><th>Close Remaining</th><td>बचा माल कभी नहीं भेजना — हिसाब बंद।</td></tr>
+<tr><th>Closed with Shortfall</th><td>कुछ माल बंद करके पूरा किया गया हिसाब (ऑर्डर Out for Delivery रहता है)।</td></tr>
+<tr><th>Credit note</th><td>बंद माल का मूल्य ग्राहक के खाते से घटाने वाला दस्तावेज़।</td></tr>
+<tr><th>Refund due</th><td>ग्राहक ने जितना देना था उससे अधिक जमा है।</td></tr>
+<tr><th>CHEQUE_PENDING</th><td>चेक मिला, बैंक से पास होने का इंतज़ार — अभी भुगतान नहीं।</td></tr>
+<tr><th>Balance</th><td>ड्राइवर ने कुछ नहीं लिया; पूरा बकाया।</td></tr>
+<tr><th>Snapshot</th><td>दस्तावेज़ बनते समय जमा किया विवरण — बाद में नहीं बदलता।</td></tr>
+<tr><th>Beat / Route</th><td>दुकानों का समूह जिसे एक एग्जीक्यूटिव एक दिन में जाता है।</td></tr>
+<tr><th>PTR / MRP</th><td>Retailer price (दुकान को दर) / अधिकतम खुदरा मूल्य।</td></tr>
+</tbody></table>
+
+<h2 id="s12-summary">12.3 एक पेज में पूरा प्रवाह</h2>
+<figure class="fig tall" data-mmd="17_one_page_summary"></figure>
+<p class="cap">चित्र 12.1 — नीले बॉक्स में सिस्टम के अपने-आप होने वाले काम (Invoice, स्टॉक-कटौती, रोज़ बैकअप)।</p>
+
+<h2 id="s12-evidence">12.4 प्रमाण-परिशिष्ट (Evidence)</h2>
+<table class="keep">
+<thead><tr><th style="width:150pt">विषय</th><th>विवरण</th></tr></thead>
+<tbody>
+<tr><th>जाँच की तारीख</th><td>05 अक्टूबर 2026 (उत्पादन पर केवल-पढ़ने वाली जाँच; कोई बदलाव नहीं)</td></tr>
+<tr><th>उत्पादन बैकएंड</th><td>PHP 8.2.33; 92 / 92 स्रोत-फ़ाइलें डेवलपर-प्रति से मेल खाती हैं; migration ledger 29; MariaDB 11.8.9, 64 तालिकाएँ</td></tr>
+<tr><th>उत्पादन फ़्रंटएंड</th><td>लाइव index <code>67e03b42…</code> — डेवलपर-स्रोत (LoginPage <code>aa38bfb7</code> सहित) से हूबहू बनता है</td></tr>
+<tr><th>केवल स्थानीय बदलाव</th><td>LoginPage संकेत-पाठ "Enter your email or mobile number" (<code>9b22c21d</code>) — उत्पादन पर नहीं</td></tr>
+<tr><th>रिलीज़ (लाइव)</th><td>P18 सुरक्षा-सुधार (जाँच 23 पास / 0 विफल) · P20 सूचना-संदेश · P21 ड्राइवर डिलीवरी-स्क्रीन (02-10-2026) · CA / Tally Export और Invoice snapshot (04-10-2026)</td></tr>
+<tr><th>प्रस्ताव (लाइव नहीं)</th><td>P19 — डिस्पैच के बाद Super Admin Cancel रोकना</td></tr>
+<tr><th>स्रोत-भंडार</th><td>निजी Git भंडार, commit <code>954dba32</code> — यह P20, P21 और CA Export से <b>पहले</b> का है; नवीनतम स्रोत अभी उसमें नहीं</td></tr>
+<tr><th>उदाहरणों का स्रोत</th><td>उत्पादन जैसे कोड की अलग प्रति, MariaDB 11.8, केवल काल्पनिक डेटा (Demo Distributors / Demo Store / Demo Product); परिणाम <code>evidence/scenarios.jsonl</code></td></tr>
+<tr><th>बैकअप स्थिति</th><td>05-10-2026 08:45 UTC: 04-10 का सेट SUCCESS, Drive प्रति VERIFIED, समस्याएँ 0; restore-जाँच 29-09-2026 पास</td></tr>
+<tr><th>जो इस गाइड में नहीं देखा गया</th><td>Sales Executive और Retailer की उत्पादन-स्क्रीन (असली खाते से लॉगिन नहीं किया गया); Company Settings का सहेजना; असली ड्राइवर का P21 उपयोग</td></tr>
+</tbody></table>
+<p class="small">इस गाइड में कोई पासवर्ड, टोकन, सर्वर-पता, फ़ोन नंबर या ग्राहक-विवरण नहीं है। सभी उदाहरण-नाम और राशियाँ काल्पनिक हैं। तैयारकर्ता: Turning Point Infotech Pvt. Ltd.</p>

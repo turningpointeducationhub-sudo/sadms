@@ -4,6 +4,7 @@ import * as React from 'react';
 import { toast } from 'sonner';
 import { ImageUpload } from '@/components/forms/ImageUpload';
 import { Button, Card, ErrorState, Field, Input, LoadingBlock, PageHeader } from '@/components/ui';
+import { UpiSettingsCard } from '@/components/settings/UpiSettingsCard';
 import { apiGet, apiPatch, parseApiError } from '@/lib/api';
 import type { CompanyField, CompanySettings } from '@/types/company';
 
@@ -233,6 +234,9 @@ export function CompanySettingsPage() {
           </div>
         </Card>
       </form>
+
+      {/* P21 — saved on its own (PATCH /payment-settings); not part of the company/document details above. */}
+      <UpiSettingsCard />
     </div>
   );
 }

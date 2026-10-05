@@ -1,0 +1,23 @@
+%%{init: {"flowchart": {"nodeSpacing": 20, "rankSpacing": 50}}}%%
+%% निर्भरता 3 — भुगतान और समायोजन
+flowchart TD
+  INV["Invoice<br/>(डिस्पैच पर)"] -->|"बकाया का आधार"| OUT["बकाया /<br/>Payment status"]
+  subgraph IN["पैसा आने के रास्ते"]
+    direction TB
+    ADV["Add payment (ऑफ़िस / SE)<br/>Approved के बाद, अग्रिम भी"]
+    DC["ड्राइवर: Cash / UPI"]
+    CHQ["ड्राइवर: Cheque"]
+    BAL["ड्राइवर: Balance (₹0)"]
+  end
+  ADV ==> PAY["Payment"]
+  DC ==>|"तुरंत"| PAY
+  CHQ ==> CP["CHEQUE_PENDING"]
+  CP -->|"Mark cleared + Cleared on"| PAY
+  CP -->|"Mark bounced + Reason"| NP["कोई भुगतान नहीं"]
+  BAL -.->|"बकाया खुला"| OUT
+  PAY ==> OUT
+  REV["Reverse payment<br/>(कारण)"] ==>|"भुगतान रद्द"| OUT
+  CL["Close Remaining<br/>Quantity"] -->|"पूर्व-शर्त"| CN["Credit note"]
+  CN ==>|"शुद्ध प्राप्य घटता"| OUT
+  OUT ==>|"जमा अधिक हो"| RD["REFUND_DUE"]
+  RD -->|"बाहर भुगतान के बाद"| RF["Record completed<br/>refund"]

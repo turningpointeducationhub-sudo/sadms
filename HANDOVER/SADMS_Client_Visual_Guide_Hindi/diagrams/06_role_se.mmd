@@ -1,0 +1,23 @@
+%%{init: {"flowchart": {"nodeSpacing": 18, "rankSpacing": 26}}}%%
+%% Sales Executive — काम का क्रम
+flowchart LR
+  subgraph P1["सुबह: उपस्थिति और बीट"]
+    direction TB
+    S1["Attendance:<br/>Punch in (सेल्फ़ी)"] --> S2["My Beat Today:<br/>आज की दुकानें"]
+    S2 --> S3["बीट बदलनी है?"]
+    S3 -- "हाँ" --> S4["बीट-परिवर्तन अनुरोध<br/>(Admin निर्णय)"] --> S5
+    S3 -- "नहीं" --> S5["दुकान पर जाएँ<br/>नई दुकान: Retailers → जोड़ें"]
+  end
+  subgraph P2["दिन: ऑर्डर और समापन"]
+    direction TB
+    S6["New Order → उत्पाद,<br/>मात्रा → Submit Order"] --> S7["सर्वर जाँच: स्टॉक,<br/>न्यूनतम मात्रा, क्रेडिट-सीमा"]
+    S7 -- "मना" --> S8["मात्रा घटाएँ या<br/>पहले भुगतान लें"] --> S6
+    S7 -- "ठीक" --> S9["ऑर्डर Pending"]
+    S9 --> S10["ज़रूरत हो: Request rate change<br/>या (Packed तक) Cancel"]
+    S10 --> S11["Order History · Payment summary<br/>भुगतान मिले तो Add payment"]
+    S11 --> S12["Targets · Incentives देखें"]
+    S12 --> S13["Attendance: Punch out"]
+  end
+  P1 ==> P2
+  classDef q fill:#fff5e0,stroke:#9a5b00
+  class S3,S7 q

@@ -1,0 +1,90 @@
+<h1 id="s10"><span class="num">10.</span> रोज़ की चेकलिस्ट और रखरखाव</h1>
+
+<div class="cols2">
+<div class="tile"><h3 id="s10-admin" style="margin-top:0">Super Admin — रोज़</h3>
+<ul class="check">
+<li>Dashboard और Orders: नए <span class="st">Pending</span> ऑर्डर देखें।</li>
+<li>रेट-अनुरोध कतार: पहले निर्णय, फिर Approved।</li>
+<li>माल तैयार → Packed; Vehicle Plan → Mark as Planned → Dispatch Vehicle।</li>
+<li>Products: स्टॉक कम हो तो Add stock (Purchase)।</li>
+<li>Attendance / बीट-परिवर्तन अनुरोधों पर निर्णय।</li>
+<li>शाम: लौटी हर ट्रिप पर Complete Plan।</li>
+<li>Delivery outcomes: चेक clear / bounce; बचे माल का मिलान।</li>
+<li>Payment / Collection Summary: बकाया-सूची।</li>
+</ul></div>
+<div class="tile"><h3 id="s10-se" style="margin-top:0">Sales Executive — रोज़</h3>
+<ul class="check">
+<li>सुबह Attendance: Punch in (सेल्फ़ी, स्थान चालू)।</li>
+<li>My Beat Today: आज की दुकानें; बीट गलत हो तो अनुरोध।</li>
+<li>हर दुकान: New Order → Submit; संदेश आए तो पढ़ें।</li>
+<li>विशेष दर: Request rate change (Pending ऑर्डर पर)।</li>
+<li>गलत ऑर्डर: Packed तक स्वयं Cancel; बाद में ऑफ़िस को बताएँ।</li>
+<li>मिला पैसा: Add payment (ड्राइवर ने दर्ज न किया हो)।</li>
+<li>शाम Punch out; Targets देखें।</li>
+</ul></div>
+<div class="tile"><h3 id="s10-driver" style="margin-top:0">Driver — रोज़</h3>
+<ul class="check">
+<li>My Deliveries: आज की Dispatched ट्रिप और स्टॉप-क्रम।</li>
+<li>हर स्टॉप: Arrived at This Stop → Delivered।</li>
+<li>सही विकल्प: Full / Partial (स्वीकृत मात्रा) / Cancel Delivery (कारण)।</li>
+<li>प्रमाण: फ़ोटो / हस्ताक्षर, या कारण।</li>
+<li>भुगतान ठीक वही चुनें जो मिला: Cash / UPI / Cheque / Balance।</li>
+<li>Confirm से पहले Review स्क्रीन ध्यान से पढ़ें।</li>
+<li>लौटे माल, नकद और चेक ऑफ़िस में सौंपें।</li>
+</ul></div>
+<div class="tile"><h3 id="s10-retailer" style="margin-top:0">Retailer — रोज़ <span class="tag off">निष्क्रिय</span></h3>
+<ul class="check">
+<li>(चालू होने पर) Products देखें, New Order → Submit।</li>
+<li>Orders: स्टेटस और Invoice देखें।</li>
+<li>Packed तक ही स्वयं Cancel; बाद में ऑफ़िस।</li>
+<li>माल लेते समय मात्रा गिनें — ड्राइवर उसी के अनुसार दर्ज करता है।</li>
+</ul>
+<p class="small">यह भूमिका अभी उत्पादन में उपयोग में नहीं है।</p></div>
+</div>
+
+<h2 id="s10-eod">10.1 दिन के अंत का मिलान (ऑफ़िस)</h2>
+<table class="keep">
+<thead><tr><th style="width:18pt">#</th><th>जाँच</th><th style="width:150pt">कहाँ</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>आज भेजी हर ट्रिप Complete Plan हुई?</td><td>Vehicle Plans</td></tr>
+<tr><td>2</td><td>ड्राइवर का नकद = सिस्टम में Cash प्रविष्टियाँ?</td><td>ऑर्डर › Delivery outcomes / Payment summary</td></tr>
+<tr><td>3</td><td>हर चेक हाथ में है और "Cheques not cleared" में दिखता है?</td><td>Delivery outcomes</td></tr>
+<tr><td>4</td><td>UPI प्रविष्टियाँ बैंक-स्टेटमेंट से मिलाईं? (SADMS बैंक से मिलान नहीं करता)</td><td>Payment summary + बैंक</td></tr>
+<tr><td>5</td><td>लौटा माल गिना → Receive Rejected Return (Restock / Write Off)?</td><td>Delivery Reconciliation</td></tr>
+<tr><td>6</td><td>बचे माल का निर्णय: Release (फिर भेजें) या Close + Credit note?</td><td>Delivery Reconciliation</td></tr>
+<tr><td>7</td><td>Products में स्टॉक = गोदाम की गिनती?</td><td>Products</td></tr>
+</tbody></table>
+
+<h2 id="s10-weekly">10.2 साप्ताहिक रखरखाव</h2>
+<ul class="check">
+<li>सोमवार सुबह का साप्ताहिक बैकअप-डाइजेस्ट ईमेल पढ़ें (हर रात के बैकअप सफल?)।</li>
+<li>पुराने Pending / Approved / Packed ऑर्डर: आगे बढ़ाएँ या Cancel।</li>
+<li>Out for Delivery में अटके ऑर्डरों की सूची देखें और मिलान करें।</li>
+<li>Payment / Collection Summary: पुराना बकाया, बाउंस चेक।</li>
+<li>CA / Tally Export: पिछले सप्ताह की फ़ाइल, CA की पुष्टि के बाद "CA confirmed imported"।</li>
+<li>छोड़ चुके कर्मचारियों के खाते निष्क्रिय; पासवर्ड साझा न हों।</li>
+<li>महीने में एक बार: बैकअप से restore-जाँच (अगली देय 29-10-2026 तक)।</li>
+</ul>
+
+<h2 id="s10-backup">10.3 बैकअप-अलर्ट आए तो</h2>
+<div class="strip">
+  <div><b>1. ईमेल पढ़ें</b>Healthchecks.io: कौन-सा काम छूटा (रात का बैकअप / Drive प्रति / स्वास्थ्य-जाँच)</div>
+  <div><b>2. घबराएँ नहीं</b>ऐप चलता रहता है; पिछले सफल बैकअप सुरक्षित हैं</div>
+  <div><b>3. अगली रात देखें</b>एक बार चूक हो और अगली रात सफल हो, तो दर्ज करें</div>
+  <div><b>4. लगातार दो बार</b>डेवलपर / होस्टिंग सहायता को उसी दिन बताएँ</div>
+  <div><b>5. कुछ न मिटाएँ</b>सर्वर पर बैकअप फ़ाइलें या सेटिंग हाथ से न बदलें</div>
+</div>
+<p class="small">नवीनतम सत्यापित स्थिति (05-10-2026 08:45 UTC): 04-10-2026 का बैकअप SUCCESS, Google Drive प्रति VERIFIED, स्वास्थ्य-जाँच में समस्याएँ 0, आख़िरी restore-जाँच 29-09-2026 सफल।</p>
+
+<h2 id="s10-dev">10.4 कब डेवलपर की मदद लें</h2>
+<table class="keep">
+<thead><tr><th>स्थिति</th><th style="width:200pt">क्यों</th></tr></thead>
+<tbody>
+<tr><td>पूरा माल मना हुआ ऑर्डर फिर भेजना है</td><td>स्क्रीन पर Release बटन नहीं (उदाहरण F2)</td></tr>
+<tr><td>डिस्पैच के बाद रद्द ऑर्डर का Invoice संभालना</td><td>Invoice बना रहता है; लेखा-निर्णय और संभवतः P19</td></tr>
+<tr><td>Company Settings पर "Saving is not available yet"</td><td>पुराने दस्तावेज़ों की एक-बार की प्रक्रिया चाहिए</td></tr>
+<tr><td>लगातार दो रात बैकअप-अलर्ट; restore-जाँच विफल</td><td>डेटा-सुरक्षा</td></tr>
+<tr><td>कोई बटन "500" / अनपेक्षित त्रुटि दिखाए</td><td>सर्वर-लॉग देखना पड़ेगा</td></tr>
+<tr><td>Retailer लॉगिन बड़े पैमाने पर चालू करना</td><td>पहले दुकान-रिकॉर्ड पढ़ने की कमी ठीक हो</td></tr>
+<tr><td>पुराने Out for Delivery ऑर्डरों का थोक-मिलान</td><td>हाथ से एक-एक करना व्यावहारिक नहीं; निर्णय + सुरक्षित प्रक्रिया चाहिए</td></tr>
+</tbody></table>

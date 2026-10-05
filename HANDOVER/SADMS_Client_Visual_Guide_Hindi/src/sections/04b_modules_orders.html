@@ -1,0 +1,95 @@
+<h2 id="s4-orders">4.2 ऑर्डर और दस्तावेज़</h2>
+
+<div class="card"><div class="ch"><h3>New Order <span class="tag live">लाइव</span></h3><div class="path">Orders / Order History › New order<br/>Super Admin · Sales Executive · Retailer</div></div><div class="cb"><div class="kv">
+<b>उद्देश्य</b><span>दुकान के लिए माल का ऑर्डर दर्ज करना।</span>
+<b>पूर्व-शर्तें</b><span>सक्रिय दुकान (SE: अपनी; Retailer: अपनी), सक्रिय उत्पाद, पर्याप्त उपलब्ध स्टॉक।</span>
+<b>कदम</b><span>दुकान चुनें → Catalogue से उत्पाद → मात्रा → (Notes) → <span class="btn">Submit Order</span>।</span>
+<b>परिणाम</b><span>ऑर्डर संख्या (SO/…), स्टेटस <span class="st">Pending</span>। हर लाइन पर दर, छूट, GST, वज़न की प्रति जम जाती है। भौतिक स्टॉक नहीं घटता; "उपलब्ध" घटता है।</span>
+<b>जाँचें</b><span>Minimum order qty; उपलब्ध स्टॉक; क्रेडिट-सीमा; हर उत्पाद एक बार; ऑर्डर-कुल ठीक 2 दशमलव तक — पूरे रुपये में गोल नहीं (round off 0.00)।</span>
+<b>आम गलती</b><span>क्रेडिट-सीमा का संदेश आने पर दोबारा-दोबारा Submit करना — पहले भुगतान लें या ऑफ़िस से सीमा बढ़वाएँ।</span>
+<b>जुड़े मॉड्यूल</b><span>Products, Retailers, Rate change request, Orders, Dashboard, Sales Reports</span>
+<b>प्रभाव</b><span class="fx"><span class="on">उपलब्ध स्टॉक</span><span>Invoice</span><span>डिलीवरी</span><span>बकाया</span><span>लक्ष्य</span><span>Incentive</span></span>
+</div></div></div>
+
+<div class="card"><div class="ch"><h3>Orders / Order History — स्टेटस बटन और Cancel <span class="tag live">लाइव</span></h3><div class="path">Orders (Admin, Retailer) · Order History (SE) › ऑर्डर<br/>बटन: Super Admin · Cancel: शर्तों के साथ</div></div><div class="cb"><div class="kv">
+<b>उद्देश्य</b><span>ऑर्डर देखना, आगे बढ़ाना, रद्द करना; सूची को CSV / Excel में निकालना।</span>
+<b>कदम</b><span>ऑर्डर खोलें → ऊपर का अगला बटन: <span class="btn">Approved</span> → <span class="btn">Packed</span> → (Vehicle Plan से डिस्पैच) → <span class="btn">Out for Delivery</span> → <span class="btn">Delivered</span>। रद्द करने के लिए <span class="btn">Cancel</span> + कारण।</span>
+<b>परिणाम</b><span>Packed से डिस्पैच होने पर: स्टॉक घटता, Tax Invoice बनता (अनुभाग 8)। हर बदलाव स्टेटस-इतिहास और सूचना-घंटी में।</span>
+<b>जाँचें</b><span>
+• SE / Retailer Cancel: केवल Pending, Approved, Packed और Invoice न हो — बाद में संदेश "This order has already been dispatched or invoiced. Please ask the office to handle it."<br/>
+• Admin Cancel: डिलीवरी, वापसी या बंदी के बाद मना। डिस्पैच के बाद (और डिलीवरी से पहले) <b>अभी अनुमति है</b>: स्टॉक लौटता है पर <b>Invoice बना रहता है</b> (उदाहरण H)। <span class="tag test">परीक्षण</span><br/>
+• सक्रिय भुगतान हो तो Cancel मना।<br/>
+• मात्रा-वार डिलीवरी दर्ज होने के बाद पूरे ऑर्डर का "Delivered" बटन मना — मिलान से पूरा करें।</span>
+<b>आम गलती</b><span>Reject ढूँढना — स्क्रीन पर <b>Reject बटन नहीं है</b>; गलत ऑर्डर को Cancel करें।</span>
+<b>जुड़े मॉड्यूल</b><span>Vehicle Plans, Delivery Reconciliation, Payment summary, दस्तावेज़</span>
+<b>प्रभाव</b><span class="fx"><span class="on">स्टॉक</span><span class="on">Invoice</span><span class="on">डिलीवरी</span><span class="on">बकाया</span><span class="on">लक्ष्य</span><span class="on">Incentive</span></span>
+</div></div></div>
+
+<div class="card"><div class="ch"><h3>Rate change request (रेट-परिवर्तन अनुरोध) <span class="tag live">लाइव</span></h3><div class="path">Order History › ऑर्डर › Request rate change (SE)<br/>Orders › rate-request कतार (Admin)</div></div><div class="cb"><div class="kv">
+<b>उद्देश्य</b><span>दुकान के लिए विशेष दर की ऑफ़िस से मंज़ूरी।</span>
+<b>पूर्व-शर्तें</b><span>SE का अपना <span class="st">Pending</span> ऑर्डर; एक लाइन पर एक अनुरोध।</span>
+<b>कदम</b><span>SE: लाइन → नई दर → भेजें। Admin: कतार में Approve / Reject।</span>
+<b>परिणाम</b><span>Approve: लाइन की दर, GST और ऑर्डर-कुल दोबारा गणना (₹100 → ₹95 पर कुल ₹1,000 → ₹950, उदाहरण R)। लंबित रहते ऑर्डर Approve नहीं होता — "This order has a rate change request awaiting a decision."</span>
+<b>आम गलती</b><span>अनुरोध पर निर्णय दिए बिना ऑर्डर Approve करने की कोशिश।</span>
+<b>जुड़े मॉड्यूल</b><span>Orders, Bill PDF</span>
+<b>प्रभाव</b><span class="fx"><span>स्टॉक</span><span>Invoice</span><span>डिलीवरी</span><span class="on">ऑर्डर-मूल्य</span><span>लक्ष्य</span><span>Incentive</span></span>
+</div></div></div>
+
+<div class="card"><div class="ch"><h3>दस्तावेज़: Bill · Challan · Invoice · Credit note PDF <span class="tag live">लाइव</span></h3><div class="path">ऑर्डर पेज › दस्तावेज़ बटन<br/>Admin सभी · SE / Retailer अपने (Credit note केवल Admin)</div></div><div class="cb"><div class="kv">
+<b>उद्देश्य</b><span>छपाई / भेजने योग्य PDF। अंतर अनुभाग 8.1 में।</span>
+<b>कदम</b><span>ऑर्डर खोलें → संबंधित बटन → PDF खुलती है।</span>
+<b>जाँचें</b><span>Invoice केवल डिस्पैच के बाद। रेट-अनुरोध लंबित हो तो Bill बटन बंद। PDF खोलना भी ऑडिट में दर्ज।</span>
+<b>आम गलती</b><span>Bill को GST Tax Invoice समझना।</span>
+<b>प्रभाव</b><span class="fx"><span>स्टॉक</span><span>Invoice</span><span>डिलीवरी</span><span>बकाया</span><span>लक्ष्य</span><span>Incentive</span></span>
+</div></div></div>
+
+<h2 id="s4-delivery">4.3 डिलीवरी</h2>
+
+<div class="card"><div class="ch"><h3>Vehicle Plans (ट्रिप) और Dispatch <span class="tag live">लाइव</span></h3><div class="path">Delivery › Vehicle Plans<br/>Super Admin</div></div><div class="cb"><div class="kv">
+<b>उद्देश्य</b><span>कौन-सी गाड़ी, कौन-सा ड्राइवर, किन ऑर्डरों के साथ, किस क्रम में जाएगी।</span>
+<b>पूर्व-शर्तें</b><span>सक्रिय वाहन; ड्राइवर; ऑर्डर <span class="st">Approved</span>/<span class="st">Packed</span> (पहली बार) या री-प्लान के लिए छोड़ा गया ऑर्डर। एक ऑर्डर एक समय में एक ही सक्रिय ट्रिप पर।</span>
+<b>कदम</b><span><span class="btn">New Vehicle Plan</span> → Save Draft → ऑर्डर जोड़ें / क्रम → <span class="btn">Mark as Planned</span> (ज़रूरत हो तो Reopen to Draft) → <span class="btn">Dispatch Vehicle</span> → ड्राइवर लौटे तब <span class="btn">Complete Plan</span>। Cancel Plan केवल Draft / Planned पर।</span>
+<b>परिणाम</b><span>डिस्पैच पर: पहली बार वाले ऑर्डर की पूरी मात्रा स्टॉक से घटती है, Tax Invoice बनता है, ऑर्डर <span class="st">Dispatched</span>। री-प्लान वाले ऑर्डर पर केवल वह मात्रा घटती है जो पहले लौटकर Restock हुई थी; नया Invoice नहीं बनता। Complete Plan से स्टॉक / पैसा / स्टेटस नहीं बदलता।</span>
+<b>जाँचें</b><span>ट्रिप में अधूरे ऑर्डर हों तो Complete Plan पर पुष्टि व नोट माँगा जाता है।</span>
+<b>आम गलती</b><span>ड्राइवर लौटने के बाद Complete Plan भूल जाना — फिर Release / Close के बटन काम नहीं करते।</span>
+<b>जुड़े मॉड्यूल</b><span>Vehicles, Drivers, Godowns, My Deliveries, Delivery Reconciliation, Vehicle Plan Summary</span>
+<b>प्रभाव</b><span class="fx"><span class="on">स्टॉक</span><span class="on">Invoice</span><span class="on">डिलीवरी</span><span class="on">बकाया</span><span>लक्ष्य</span><span>Incentive</span></span>
+</div></div></div>
+
+<div class="card"><div class="ch"><h3>My Deliveries (Driver) <span class="tag live">लाइव · P21</span></h3><div class="path">My Deliveries › ट्रिप › स्टॉप<br/>Driver</div></div><div class="cb"><div class="kv">
+<b>उद्देश्य</b><span>दुकान पर डिलीवरी का परिणाम, प्रमाण और भुगतान दर्ज करना।</span>
+<b>पूर्व-शर्तें</b><span>ड्राइवर का लॉगिन; उसके नाम की <span class="st">Dispatched</span> ट्रिप।</span>
+<b>कदम</b><span><span class="btn">Arrived at This Stop</span> → <span class="btn">Delivered</span> → Full / Partial / Cancel Delivery → (प्रमाण: फ़ोटो / हस्ताक्षर या कारण) → भुगतान → Review → Confirm। पूरा क्रम अनुभाग 3.3 में।</span>
+<b>परिणाम</b><span>Full: ऑर्डर <span class="st">Delivered</span>। Partial: <span class="st">Out for Delivery</span>, न ली गई मात्रा Pending Return। Cancel: ऑर्डर <span class="st">Dispatched</span> ही, पूरी मात्रा Pending Return। दी गई मात्रा लक्ष्य में जुड़ती है।</span>
+<b>भुगतान</b><span><b>Cash</b> / <b>UPI</b>: भुगतान तुरंत दर्ज (UPI ड्राइवर की प्रविष्टि है, बैंक से मिलान नहीं)। <b>Cheque</b>: CHEQUE_PENDING — ऑफ़िस clear करे तब भुगतान। <b>Balance</b>: ₹0, बकाया खुला।</span>
+<b>जाँचें</b><span>वसूली "Due now for the goods delivered" से अधिक नहीं। Cancel Delivery में कोई प्रमाण-फ़ील्ड या भुगतान नहीं। उसी ट्रिप पर दोबारा परिणाम मना।</span>
+<b>आम गलती</b><span>दुकान बंद मिलने पर Cancel Delivery दबाकर उसी दिन दोबारा जाना — उसी ट्रिप पर दोबारा दर्ज नहीं होगा; ऑफ़िस को बताएँ।</span>
+<b>जुड़े मॉड्यूल</b><span>Vehicle Plans, Delivery outcomes, Delivery Reconciliation, Payment summary, Targets, Incentives</span>
+<b>प्रभाव</b><span class="fx"><span>स्टॉक</span><span>Invoice</span><span class="on">डिलीवरी</span><span class="on">बकाया</span><span class="on">लक्ष्य</span><span class="on">Incentive (Full पर)</span></span>
+</div></div></div>
+
+<div class="card"><div class="ch"><h3>Delivery outcomes — चेक Clear / Bounce <span class="tag live">लाइव · P21</span></h3><div class="path">Orders › ऑर्डर › Delivery outcomes<br/>Super Admin</div></div><div class="cb"><div class="kv">
+<b>उद्देश्य</b><span>ड्राइवर के दर्ज परिणाम और वसूली की ऑफ़िस-समीक्षा: Ordered / Delivered / Pending return / Returned / Closed / Still open, Invoice balance, "Cheques not cleared", "Payment responsible person"।</span>
+<b>कदम</b><span>चेक जमा होकर पास हुआ: <span class="btn">Mark cleared</span> + "Cleared on" तारीख। लौटा: <span class="btn">Mark bounced</span> + "Reason"।</span>
+<b>परिणाम</b><span>Cleared: भुगतान दर्ज, बकाया घटता (उदाहरण I)। Bounced: कोई भुगतान नहीं, बकाया वही (उदाहरण I2)।</span>
+<b>आम गलती</b><span>बैंक की पुष्टि से पहले Mark cleared करना।</span>
+<b>प्रभाव</b><span class="fx"><span>स्टॉक</span><span>Invoice</span><span>डिलीवरी</span><span class="on">बकाया</span><span>लक्ष्य</span><span>Incentive</span></span>
+</div></div></div>
+
+<div class="card"><div class="ch"><h3>Delivery Reconciliation (डिलीवरी मिलान) <span class="tag live">लाइव</span></h3><div class="path">Orders › ऑर्डर › Delivery Reconciliation<br/>Super Admin</div></div><div class="cb"><div class="kv">
+<b>उद्देश्य</b><span>ट्रिप के बाद जो माल नहीं दिया गया, उसका हिसाब पूरा करना। तीन काम, नीचे।</span>
+<b>दिखाता है</b><span>हर लाइन: Ordered, Delivered, Closed, Remaining, Pending Return; सभी प्रयास; स्थिति OPEN / PARTIAL / FULLY_DELIVERED / Closed with Shortfall।</span>
+<b>पूर्व-शर्त</b><span>ट्रिप <b>Complete Plan</b> हो चुकी हो।</span>
+</div>
+<table style="margin-top:5pt">
+<thead><tr><th style="width:105pt">काम</th><th>कब संभव</th><th>क्या बदलता है</th></tr></thead>
+<tbody>
+<tr><th>Receive Rejected Return</th><td>Pending Return मात्रा हो (ऑर्डर स्टेटस कुछ भी)</td><td>Restock: भौतिक स्टॉक बढ़ता। Write Off: स्टॉक नहीं। पैसा / स्टेटस नहीं बदलता।</td></tr>
+<tr><th>Release Remaining for Re-planning</th><td>ऑर्डर <span class="st">Out for Delivery</span>, ट्रिप Completed, मात्रा बाकी। <b>स्क्रीन बटन केवल PARTIAL स्थिति में</b> दिखता है।</td><td>ऑर्डर नई ट्रिप में जोड़ने योग्य। स्टॉक / पैसा / स्टेटस नहीं बदलता।</td></tr>
+<tr><th>Close Remaining Quantity</th><td>ऑर्डर <span class="st">Out for Delivery</span>; किसी अधूरी ट्रिप पर नहीं; मात्रा ≤ बाकी</td><td>केवल हिसाब: बाकी मात्रा "बंद" → Credit note पात्र। स्टेटस <b>Out for Delivery ही रहता है</b>।</td></tr>
+</tbody></table>
+<div class="kv">
+<b>आम गलती</b><span>Cancel Delivery वाले ऑर्डर पर सीधे Close / Release ढूँढना — ऑर्डर अभी Dispatched है; पहले ऑफ़िस का <span class="btn">Out for Delivery</span> बटन (उदाहरण F)।</span>
+<b>जुड़े मॉड्यूल</b><span>Vehicle Plans, Products (स्टॉक), Credit note, Payment summary</span>
+<b>प्रभाव</b><span class="fx"><span class="on">स्टॉक (Restock)</span><span>Invoice</span><span class="on">डिलीवरी</span><span>बकाया</span><span>लक्ष्य</span><span>Incentive</span></span>
+</div></div></div>

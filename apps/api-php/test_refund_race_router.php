@@ -15,6 +15,7 @@ require __DIR__ . '/src/Domain/RefundService.php';
 require __DIR__ . '/src/Http/Controllers/RefundController.php';
 require __DIR__ . '/src/Http/Controllers/CreditNoteController.php';
 require_once __DIR__ . '/src/Domain/PaymentService.php';
+require_once __DIR__ . '/src/Domain/DeliveryCollectionService.php'; // P21b: PaymentService::create() reserves pending driver cheques.
 require_once __DIR__ . '/src/Http/Controllers/PaymentController.php';
 // 2026-09-26 payment-status consistency: the real Orders list/detail and Payment Summary, so one HTTP test can
 // read the same order through every status reader.

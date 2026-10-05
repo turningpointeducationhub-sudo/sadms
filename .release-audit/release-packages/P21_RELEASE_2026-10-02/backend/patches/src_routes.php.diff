@@ -1,0 +1,49 @@
+--- src/routes.php (production P18)
++++ src/routes.php (release)
+@@ -24,11 +24,13 @@
+ use App\Http\Controllers\DocumentController;
+ use App\Http\Controllers\DriverController;
+ use App\Http\Controllers\GodownController;
++use App\Http\Controllers\DeliveryOutcomeController;
+ use App\Http\Controllers\DriverPortalController;
+ use App\Http\Controllers\EventController;
+ use App\Http\Controllers\OrderController;
+ use App\Http\Controllers\OrderExportController;
+ use App\Http\Controllers\PaymentController;
++use App\Http\Controllers\PaymentSettingsController;
+ use App\Http\Controllers\PaymentReportController;
+ use App\Http\Controllers\RefundController;
+ use App\Http\Controllers\PodEvidenceController;
+@@ -171,6 +173,10 @@
+ $router->post('/driver/vehicle-plans/{id}/orders/{orderId}/delivered', [$driverPortal, 'delivered'], ['DRIVER']);
+ $router->post('/driver/vehicle-plans/{id}/orders/{orderId}/failed', [$driverPortal, 'failed'], ['DRIVER']);
+ $router->post('/driver/vehicle-plans/{id}/orders/{orderId}/skipped', [$driverPortal, 'skipped'], ['DRIVER']);
++// P21 — the Delivered screen (Full / Partial / Cancel Delivery + payment choice). Same DRIVER-only, own-trip scoping
++// as the routes above; the older delivered/failed/skipped routes stay for app versions still in use.
++$router->post('/driver/vehicle-plans/{id}/orders/{orderId}/delivery-quote', [$driverPortal, 'deliveryQuote'], ['DRIVER']);
++$router->post('/driver/vehicle-plans/{id}/orders/{orderId}/complete-delivery', [$driverPortal, 'completeDelivery'], ['DRIVER']);
+ 
+ // ---- Proof of Delivery evidence (Vehicle Planning Phase 6E1 — storage/
+ // metadata/staging/finalization/authenticated viewing foundation only; no
+@@ -244,6 +250,11 @@
+ // RECOVERY KILL SWITCH: removing the three lines below disables refund
+ // mutations only — every balance, limit and history view stays refund-aware.
+ $router->post('/orders/{id}/refunds', [new RefundController(), 'record'], ['SUPER_ADMIN']);
++
++// P21 — driver delivery outcomes and payment choice for the office; cheque clearance (DeliveryOutcomeController).
++$router->get('/orders/{id}/delivery-outcomes', [new DeliveryOutcomeController(), 'outcomes'], ['SUPER_ADMIN', 'SALES_EXECUTIVE']);
++$router->post('/orders/{id}/delivery-collections/{collectionId}/clear', [new DeliveryOutcomeController(), 'clearCheque'], ['SUPER_ADMIN']);
++$router->post('/orders/{id}/delivery-collections/{collectionId}/bounce', [new DeliveryOutcomeController(), 'bounceCheque'], ['SUPER_ADMIN']);
+ $router->post('/orders/{id}/refunds/{refundId}/correct', [new RefundController(), 'correct'], ['SUPER_ADMIN']);
+ \App\Support\Capabilities::enable(\App\Support\Capabilities::RECORD_REFUND);
+ 
+@@ -420,6 +431,9 @@
+ // Company settings — the seller identity printed on documents. SUPER_ADMIN
+ // only, and always the caller's own tenant (no id in the path).
+ $company = new CompanyController();
++// P21 — the business's UPI receiving details (shown to drivers as a payment QR). Tenant from the session only.
++$router->get('/payment-settings', [new PaymentSettingsController(), 'show'], ['SUPER_ADMIN']);
++$router->patch('/payment-settings', [new PaymentSettingsController(), 'update'], ['SUPER_ADMIN']);
+ $router->get('/company', [$company, 'show'], ['SUPER_ADMIN']);
+ $router->patch('/company', [$company, 'update'], ['SUPER_ADMIN']);
+ 

@@ -1,0 +1,29 @@
+<h1 id="s5"><span class="num">5.</span> मॉड्यूल निर्भरता-नक्शे</h1>
+<p>ये नक्शे बताते हैं कि कोई काम करने से पहले क्या तैयार होना चाहिए, और उस काम का असर आगे कहाँ पड़ता है। हर तीर पर उसका कारण लिखा है।</p>
+<div class="legend">
+<span><i></i>ठोस तीर = पूर्व-शर्त / क्रम</span>
+<span><i class="thick"></i>मोटा तीर = आगे का प्रभाव (अपने-आप)</span>
+<span><i class="dot"></i>बिंदुदार = वैकल्पिक / शर्त पर</span>
+</div>
+
+<h2 id="s5-master">5.1 मास्टर सेटअप और पहुँच</h2>
+<figure class="fig" data-mmd="09_dep_master" style="--mh:180mm"></figure>
+<p class="cap">चित्र 5.1 — पहले Catalogue setup और Field structure, फिर Products / Retailers / Sales Executives, फिर ऑर्डर। Vehicles और Drivers के बिना ट्रिप नहीं बन सकती।</p>
+
+<h2 id="s5-orders" class="pb">5.2 ऑर्डर, दस्तावेज़ और डिलीवरी</h2>
+<figure class="fig tall" data-mmd="10_dep_orders"></figure>
+<p class="cap">चित्र 5.2 — Invoice और स्टॉक-कटौती डिस्पैच पर अपने-आप होते हैं; कोई अलग "Invoice बनाओ" बटन नहीं है।</p>
+
+<section class="landscape">
+<h2 id="s5-money">5.3 भुगतान और समायोजन</h2>
+<figure class="fig land" data-mmd="11_dep_money"></figure>
+<p class="cap">चित्र 5.3 — Credit note केवल "बंद" मात्रा पर; Refund केवल तब जब जमा पैसा शुद्ध प्राप्य से अधिक हो।</p>
+
+<h2 id="s5-staff" class="pb">5.4 स्टाफ गतिविधि, लक्ष्य और प्रोत्साहन</h2>
+<figure class="fig land" data-mmd="12_dep_staff"></figure>
+<p class="cap">चित्र 5.4 — लक्ष्य दी गई मात्रा से बढ़ता है; प्रोत्साहन केवल पूरे Delivered ऑर्डर पर, और केवल सक्रिय योजना हो तब।</p>
+
+<h2 id="s5-reports" class="pb">5.5 रिपोर्ट और निर्यात</h2>
+<figure class="fig land" data-mmd="13_dep_reports"></figure>
+<p class="cap">चित्र 5.5 — रिपोर्ट केवल पढ़ती हैं। CA / Tally Export एक Excel फ़ाइल बनाता है; Tally में import CA स्वयं करता है।</p>
+</section>

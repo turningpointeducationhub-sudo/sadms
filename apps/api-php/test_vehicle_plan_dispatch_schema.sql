@@ -52,6 +52,7 @@ CREATE TABLE retailers (
   tenant_id CHAR(36) NOT NULL,
   user_id CHAR(36) NULL,
   route_id CHAR(36) NULL,
+  gstin VARCHAR(15) NULL, -- production column; read by InvoiceIssueSnapshot at dispatch (2026-10-05)
   shop_name VARCHAR(150) NOT NULL,
   code VARCHAR(30) NOT NULL,
   deleted_at DATETIME NULL
@@ -127,6 +128,7 @@ CREATE TABLE invoices (
   order_id CHAR(36) NOT NULL,
   retailer_id CHAR(36) NOT NULL,
   invoice_number VARCHAR(60) NOT NULL,
+  invoice_date DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3), -- production column (prod_schema_structure_2026-09-21.sql); read by InvoiceIssueSnapshot (2026-10-05)
   is_inter_state TINYINT(1) NOT NULL DEFAULT 0,
   place_of_supply VARCHAR(10) NULL,
   subtotal DECIMAL(14,2) NOT NULL DEFAULT 0,

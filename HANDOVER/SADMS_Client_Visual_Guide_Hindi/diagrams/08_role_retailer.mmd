@@ -1,0 +1,14 @@
+%%{init: {"flowchart": {"nodeSpacing": 18, "rankSpacing": 24}}}%%
+%% Retailer — कोड में उपलब्ध, उत्पादन में निष्क्रिय (एकमात्र खाता suspended)
+flowchart TD
+  R0["Admin (एक बार): Retailers → दुकान<br/>Enable retailer portal login<br/>+ Portal password"] --> R1["Retailer Login<br/>→ Dashboard"]
+  R1 --> R2["Products:<br/>कैटलॉग देखें"]
+  R2 --> R3["New Order: केवल<br/>अपनी दुकान → Submit Order"]
+  R3 --> R4["Orders: स्टेटस,<br/>Bill / Challan / Invoice"]
+  R4 --> R5["Packed तक और<br/>Invoice नहीं?"]
+  R5 -- "हाँ" --> R6["Cancel कर सकता है"]
+  R5 -- "नहीं" --> R7["ऑफ़िस से संपर्क करें"]
+  classDef off fill:#f3f5f8,stroke:#8d9ab0,stroke-dasharray:4 3
+  classDef q fill:#fff5e0,stroke:#9a5b00
+  class R0 off
+  class R5 q

@@ -1,0 +1,37 @@
+--- src/App.tsx	2026-09-21 01:06:46
++++ src/App.tsx (P20)
+@@ -7,7 +7,10 @@
+ import { ErrorBoundary } from '@/components/ErrorBoundary';
+ import { EmptyState, LoadingBlock } from '@/components/ui';
+ import { useAuth } from '@/store/auth';
++import { installToastPolicy } from '@/lib/toastPolicy';
+ 
++installToastPolicy();
++
+ /**
+  * Every route is its own chunk, loaded only when visited.
+  *
+@@ -434,8 +437,21 @@
+         </BrowserRouter>
+       </ErrorBoundary>
+       {/* Toasts are the only feedback channel for a save that fails after the
+-          dialog has closed, so they mount once at the root. */}
+-      <Toaster position="top-right" richColors closeButton />
++          dialog has closed, so they mount once at the root.
++          They float just under the sticky header (never over its menus), and
++          ToastDock in AppShell reserves their height so the page — and any
++          open dialog — moves down instead of hiding under them; no corner was
++          free of buttons on every screen. toastPolicy.ts caps repeated
++          successes to one and keeps errors on screen longer. */}
++      <Toaster
++        position="top-right"
++        offset={{ top: 64, right: 16 }}
++        mobileOffset={{ top: 64, left: 12, right: 12 }}
++        richColors
++        closeButton
++        visibleToasts={3}
++        className="app-toaster"
++      />
+     </QueryClientProvider>
+   );
+ }

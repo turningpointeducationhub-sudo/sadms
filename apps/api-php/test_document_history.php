@@ -34,6 +34,7 @@ require __DIR__ . '/src/Domain/Stock.php';
 require __DIR__ . '/src/Domain/DeliveryReconciliationService.php';
 require_once __DIR__ . '/src/Domain/OrderFinancialPosition.php';
 require_once __DIR__ . '/src/Domain/PaymentService.php'; // 2026-09-26: CreditNoteService::issue() refreshes the settlement status.
+require_once __DIR__ . '/src/Domain/DeliveryCollectionService.php'; // P21b: PaymentService::create() reserves pending driver cheques.
 require __DIR__ . '/src/Domain/CreditNoteService.php';
 require_once __DIR__ . '/src/Domain/OrderFinancialPosition.php';
 require __DIR__ . '/src/Domain/RefundService.php';
@@ -41,7 +42,7 @@ require __DIR__ . '/src/Domain/DocumentSellerSnapshot.php';
 
 use App\Core\Auth; use App\Core\Config; use App\Core\Database; use App\Core\HttpException;
 use App\Domain\CreditNoteService; use App\Domain\DeliveryReconciliationService;
-use App\Domain\DocumentSellerSnapshot; use App\Domain\OrderService; use App\Domain\VehiclePlanService;
+use App\Domain\DocumentSellerSnapshot; use App\Domain\InvoiceIssueSnapshot; use App\Domain\OrderService; use App\Domain\VehiclePlanService;
 use App\Support\CompanyLogo; use App\Support\Money; use App\Support\Uuid;
 Config::load('/nonexistent.env');
 
@@ -61,7 +62,7 @@ function assertTrue(bool $cond, string $message): void { if (!$cond) { throw new
 // =============================================================================
 // Fixtures — one tenant, one retailer, one product; each check builds its own order(s).
 // =============================================================================
-foreach (['document_seller_snapshots', 'delivery_rejection_returns', 'partial_delivery_closures', 'credit_note_items',
+foreach (['invoice_issue_snapshots', 'document_seller_snapshots', 'delivery_rejection_returns', 'partial_delivery_closures', 'credit_note_items',
     'credit_notes', 'delivery_event_items', 'delivery_events', 'vehicle_plan_order_items', 'vehicle_plan_orders',
     'vehicle_plan_stops', 'vehicle_plans', 'drivers', 'vehicles', 'payments', 'order_status_history', 'notifications',
     'stock_movements', 'invoices', 'order_items', 'orders', 'products', 'retailer_addresses', 'retailers', 'units',
@@ -453,6 +454,87 @@ check('10. The backfill script (run via CLI) is idempotent and reports the corre
     $out2 = shell_exec('cd ' . escapeshellarg(__DIR__) . " && $env php scripts/backfill_document_seller_snapshots.php --actor=" . ADMIN_A . ' 2>&1');
     assertTrue(str_contains((string) $out2, 'captured: 0'), "second run must capture nothing new: $out2");
     assertTrue(str_contains((string) $out2, 'READY'), "second run must still end READY: $out2");
+});
+
+// =============================================================================
+// 11. Buyer details + India business date frozen at issue (InvoiceIssueSnapshot, 2026-10-05 local candidate)
+// =============================================================================
+
+const RETAILER_SNAP = 'c0000000-0000-0000-0000-00000000c011';
+const ADDRESS_SNAP = 'c0000000-0000-0000-0000-00000000ad11';
+
+check('11a. Dispatch freezes buyer name/GSTIN/address line 1 and the India date; later retailer edits never reach it', function () {
+    asAdmin();
+    Database::insert('retailers', ['id' => RETAILER_SNAP, 'tenant_id' => T_A, 'code' => 'R-SNAP', 'shop_name' => 'श्री गणेश ट्रेडर्स', 'gstin' => '27AAAAA1234A1ZO', 'is_active' => 1]);
+    Database::insert('retailer_addresses', ['id' => ADDRESS_SNAP, 'retailer_id' => RETAILER_SNAP, 'address_line1' => 'Plot 5, Original Road',
+        'address_line2' => 'Line two never printed', 'city' => 'Pune', 'state_code' => '27', 'pincode' => '411026', 'is_default' => 1]);
+    $o = order(RETAILER_SNAP, '3');
+    deliverLegacy($o);
+    $invoice = Database::selectOne('SELECT * FROM invoices WHERE order_id = :o', ['o' => $o]);
+    $snap = InvoiceIssueSnapshot::find(T_A, $invoice['id']);
+    assertTrue($snap !== null, 'snapshot written at dispatch');
+    assertSame(['श्री गणेश ट्रेडर्स', '27AAAAA1234A1ZO', 'Plot 5, Original Road', 'Pune', '411026', '27', 'Asia/Kolkata'],
+        [$snap['party_name'], $snap['gstin'], $snap['address_line1'], $snap['city'], $snap['pincode'], $snap['state_code'], $snap['business_timezone']], 'frozen buyer');
+    assertSame(InvoiceIssueSnapshot::businessDate((string) $invoice['invoice_date']), $snap['invoice_business_date'], 'India date of the stored issuance timestamp');
+
+    Database::update('retailers', ['shop_name' => 'RENAMED SHOP', 'gstin' => '27BBBBB1234B1ZM'], 'id = :id', ['id' => RETAILER_SNAP]);
+    Database::update('retailer_addresses', ['address_line1' => 'New Road', 'city' => 'Mumbai', 'pincode' => '400001'], 'id = :id', ['id' => ADDRESS_SNAP]);
+    assertSame($snap, InvoiceIssueSnapshot::find(T_A, $invoice['id']), 'snapshot unchanged after retailer + address edits');
+    assertSame('1', (string) Database::scalar('SELECT COUNT(*) FROM invoice_issue_snapshots WHERE invoice_id = :i', ['i' => $invoice['id']]), 'exactly one row');
+});
+
+check('11b. The invoice PDF renders the frozen buyer and business date, not the edited retailer', function () {
+    $o = (string) Database::scalar('SELECT id FROM orders WHERE retailer_id = :r ORDER BY created_at DESC LIMIT 1', ['r' => RETAILER_SNAP]);
+    $order = Database::selectOne('SELECT o.*, NULL AS executive_name FROM orders o WHERE id = :o', ['o' => $o]);
+    $invoice = Database::selectOne('SELECT * FROM invoices WHERE order_id = :o', ['o' => $o]);
+    // Force a business date distinct from the UTC date so the test proves which one is printed.
+    Database::run("UPDATE invoices SET invoice_date = '2026-09-14 19:00:00' WHERE id = :i", ['i' => $invoice['id']]);
+    Database::run("UPDATE invoice_issue_snapshots SET invoice_business_date = '2026-09-15' WHERE invoice_id = :i", ['i' => $invoice['id']]);
+    $invoice = Database::selectOne('SELECT * FROM invoices WHERE order_id = :o', ['o' => $o]);
+    $retailer = Database::selectOne('SELECT * FROM retailers WHERE id = :r', ['r' => RETAILER_SNAP]);
+    $address = Database::selectOne('SELECT * FROM retailer_addresses WHERE id = :a', ['a' => ADDRESS_SNAP]);
+    $items = Database::select('SELECT * FROM order_items WHERE order_id = :o ORDER BY created_at', ['o' => $o]);
+    [$retailer, $address, $invoice] = InvoiceIssueSnapshot::applyToDocument(InvoiceIssueSnapshot::find(T_A, $invoice['id']), $retailer, $address, $invoice);
+    $tenant = DocumentSellerSnapshot::find(T_A, 'INVOICE', $invoice['id']);
+    $pdf = \App\Domain\DocumentBuilder::taxInvoice($order, $items, $invoice, $tenant, $retailer, $address, null);
+    $path = tempnam(sys_get_temp_dir(), 'dhpdf');
+    file_put_contents($path, $pdf);
+    $text = (string) shell_exec('pdftotext -layout ' . escapeshellarg($path) . ' - 2>/dev/null');
+    unlink($path);
+    assertTrue($text !== '', 'pdftotext produced text');
+    assertTrue(str_contains($text, 'Plot 5, Original Road'), 'frozen address line 1 printed');
+    assertTrue(!str_contains($text, 'New Road') && !str_contains($text, 'RENAMED SHOP'), 'edited retailer must not be printed');
+    assertTrue(str_contains($text, '27AAAAA1234A1ZO'), 'frozen GSTIN printed');
+    assertTrue(str_contains($text, '15 Sep 2026') && !str_contains($text, '14 Sep 2026'), 'business date printed, not the UTC date');
+});
+
+check('11c. DocumentController applies the snapshot on the invoice path (source contract)', function () {
+    $src = (string) file_get_contents(__DIR__ . '/src/Http/Controllers/DocumentController.php');
+    assertTrue(str_contains($src, 'InvoiceIssueSnapshot::applyToDocument(') && str_contains($src, 'InvoiceIssueSnapshot::find(Auth::tenantId(), $invoice[\'id\'])'), 'invoice() wiring');
+    $builder = (string) file_get_contents(__DIR__ . '/src/Domain/DocumentBuilder.php');
+    assertTrue(str_contains($builder, "\$invoice['business_date'] ?? \$invoice['invoice_date']"), 'taxInvoice() prints business_date when present');
+});
+
+check('11d. A legacy invoice (no snapshot) renders exactly as before: live retailer, original printed date', function () {
+    $retailer = ['shop_name' => 'Live Shop', 'gstin' => null];
+    $address = ['address_line1' => 'Live Road', 'city' => 'Pune', 'pincode' => '411001'];
+    $invoice = ['id' => 'x', 'invoice_date' => '2026-09-14 19:00:00.000'];
+    assertSame([$retailer, $address, $invoice], InvoiceIssueSnapshot::applyToDocument(null, $retailer, $address, $invoice), 'unchanged inputs');
+});
+
+check('11e. If the buyer snapshot cannot be captured, the invoice insert rolls back with it', function () {
+    $fakeInvoiceId = Uuid::v4();
+    try {
+        Database::transaction(function () use ($fakeInvoiceId): void {
+            Database::insert('invoices', ['id' => $fakeInvoiceId, 'tenant_id' => T_A, 'order_id' => Uuid::v4(), 'retailer_id' => RETAILER_SNAP,
+                'invoice_number' => 'FAKE-' . substr($fakeInvoiceId, 0, 8)]);
+            InvoiceIssueSnapshot::captureAtIssue(T_A, $fakeInvoiceId, '00000000-0000-0000-0000-000000000000', null); // retailer does not exist -> throws
+        });
+        throw new \LogicException('capture should have thrown');
+    } catch (\RuntimeException $e) {
+    }
+    assertSame('0', (string) Database::scalar('SELECT COUNT(*) FROM invoices WHERE id = :i', ['i' => $fakeInvoiceId]), 'invoice rolled back');
+    assertSame('0', (string) Database::scalar('SELECT COUNT(*) FROM invoice_issue_snapshots WHERE invoice_id = :i', ['i' => $fakeInvoiceId]), 'no orphan snapshot');
 });
 
 echo "\n$pass passed, $fail failed\n";

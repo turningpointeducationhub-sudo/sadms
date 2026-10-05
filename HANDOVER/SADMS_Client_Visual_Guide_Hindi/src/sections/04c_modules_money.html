@@ -1,0 +1,91 @@
+<h2 id="s4-money">4.4 पैसा</h2>
+
+<div class="card"><div class="ch"><h3>Payment summary — Add payment / Reverse <span class="tag live">लाइव</span></h3><div class="path">Orders › ऑर्डर › Payment summary<br/>Add: Admin, SE (अपने) · Reverse: Admin</div></div><div class="cb"><div class="kv">
+<b>उद्देश्य</b><span>ऑफ़िस या एग्जीक्यूटिव को मिला पैसा ऑर्डर पर दर्ज करना; गलत प्रविष्टि उलटना।</span>
+<b>पूर्व-शर्तें</b><span>ऑर्डर Approved या आगे (अग्रिम भी चलता है); रकम ≤ बकाया।</span>
+<b>ज़रूरी जानकारी</b><span>रकम, तारीख (भविष्य की नहीं), तरीका: Cash / UPI / Cheque (चेक नंबर) / Bank transfer (UTR)।</span>
+<b>कदम</b><span><span class="btn">Add payment</span> → भरें → Save। उलटना: पंक्ति → <span class="btn">Reverse</span> → कारण।</span>
+<b>परिणाम</b><span>बकाया और Payment status तुरंत दोबारा गणना। भुगतान-पंक्ति कभी मिटती / बदलती नहीं — उलटने पर कारण, समय, व्यक्ति दर्ज।</span>
+<b>जाँचें</b><span>एक साथ आए दो भुगतान मिलकर बकाया से ऊपर नहीं जा सकते।</span>
+<b>आम गलती</b><span>ड्राइवर द्वारा पहले ही दर्ज Cash / UPI को ऑफ़िस में दोबारा Add payment करना — दोहरी प्रविष्टि। पहले Delivery outcomes देखें।</span>
+<b>जुड़े मॉड्यूल</b><span>Invoice, Delivery outcomes, Credit note, Refund, Payment / Collection Summary</span>
+<b>प्रभाव</b><span class="fx"><span>स्टॉक</span><span>Invoice</span><span>डिलीवरी</span><span class="on">बकाया</span><span>लक्ष्य</span><span>Incentive</span></span>
+</div></div></div>
+
+<div class="card"><div class="ch"><h3>Credit note <span class="tag live">लाइव</span></h3><div class="path">Orders › ऑर्डर › Credit note › Issue credit note<br/>Super Admin</div></div><div class="cb"><div class="kv">
+<b>उद्देश्य</b><span>Invoice की जो मात्रा कभी नहीं दी जाएगी, उसका मूल्य ग्राहक के खाते से घटाना।</span>
+<b>पूर्व-शर्तें</b><span>Invoice मौजूद; मात्रा <b>Close Remaining Quantity</b> से बंद; पहले के क्रेडिट नोट घटाकर बची मात्रा; कारण।</span>
+<b>परिणाम</b><span>शुद्ध प्राप्य घटता; बकाया, Refund due और Payment status दोबारा गणना (उदाहरण E: ₹400)। Invoice, भुगतान, स्टॉक नहीं बदलते। जारी नोट रद्द करने का रास्ता नहीं।</span>
+<b>गणना</b><span>ऑर्डर-लाइन की जमी दर और कर से; हर कर-घटक अलग गोल होता है, इसलिए GST वाले उत्पाद पर कुछ पैसे का अंतर संभव। <span class="tag code">कोड</span></span>
+<b>आम गलती</b><span>Close किए बिना क्रेडिट नोट ढूँढना।</span>
+<b>प्रभाव</b><span class="fx"><span>स्टॉक</span><span>Invoice</span><span>डिलीवरी</span><span class="on">बकाया</span><span>लक्ष्य</span><span>Incentive</span></span>
+</div></div></div>
+
+<div class="card"><div class="ch"><h3>Refund register <span class="tag live">लाइव</span></h3><div class="path">ऑर्डर › Credit note कार्ड › Record completed refund / Correct refund<br/>Super Admin</div></div><div class="cb"><div class="kv">
+<b>उद्देश्य</b><span>ग्राहक को SADMS के <b>बाहर</b> (नकद या बैंक से) लौटाया गया पैसा दर्ज करना। SADMS स्वयं कोई पैसा नहीं भेजता।</span>
+<b>पूर्व-शर्तें</b><span>Refund due &gt; 0 (जैसे अग्रिम के बाद क्रेडिट नोट); रकम ≤ Refund due; तरीका Cash (वाउचर नंबर) या Bank transfer (UTR) — संदर्भ अनूठा।</span>
+<b>परिणाम</b><span>Refund due घटता; Payment status Paid (उदाहरण J)। सुधार: "Correct refund" → कारण → Void entry या Save correction; पुरानी प्रविष्टि इतिहास में रहती है।</span>
+<b>आम गलती</b><span>पैसा लौटाने से पहले ही "completed" दर्ज करना।</span>
+<b>प्रभाव</b><span class="fx"><span>स्टॉक</span><span>Invoice</span><span>डिलीवरी</span><span class="on">Refund due</span><span>लक्ष्य</span><span>Incentive</span></span>
+</div></div></div>
+
+<h2 id="s4-team">4.5 फ़ील्ड-टीम, लक्ष्य और प्रोत्साहन</h2>
+
+<div class="card"><div class="ch"><h3>Attendance <span class="tag live">लाइव</span></h3><div class="path">Attendance<br/>पंच: Sales Executive · इतिहास व दैनिक लक्ष्य: Admin</div></div><div class="cb"><div class="kv">
+<b>उद्देश्य</b><span>फ़ील्ड उपस्थिति: Punch in / Punch out, सेल्फ़ी और स्थान।</span>
+<b>कदम</b><span>सुबह <span class="btn">Punch in</span> (सेल्फ़ी) → शाम <span class="btn">Punch out</span> (सेल्फ़ी; आज का लक्ष्य / उपलब्धि)। Admin: "Assign daily target", सबका इतिहास।</span>
+<b>परिणाम</b><span>Punch in पर उस दिन की बीट सक्रिय। Punch out न होने पर रात 00:15 IST का सर्वर-काम उस दिन को INCOMPLETE करता है।</span>
+<b>आम गलती</b><span>Punch out भूलना; फ़ोन पर कैमरा / स्थान की अनुमति न देना।</span>
+<b>प्रभाव</b><span class="fx"><span>स्टॉक</span><span>Invoice</span><span>डिलीवरी</span><span>बकाया</span><span>लक्ष्य</span><span>Incentive</span></span>
+</div></div></div>
+
+<div class="card"><div class="ch"><h3>My Beat Today <span class="tag live">लाइव</span></h3><div class="path">My Beat Today<br/>Sales Executive (निर्णय: Admin)</div></div><div class="cb"><div class="kv">
+<b>उद्देश्य</b><span>आज की बीट और उसकी दुकानों की "Working list"।</span>
+<b>पूर्व-शर्तें</b><span>Punch in ("Punch in to set your active beat.")।</span>
+<b>कदम</b><span>सूची से दुकान → New Order। बीट बदलनी हो तो अनुरोध; Admin स्वीकृत करे तो "Changed from default"।</span>
+<b>प्रभाव</b><span class="fx"><span>स्टॉक</span><span>Invoice</span><span>डिलीवरी</span><span>बकाया</span><span>लक्ष्य</span><span>Incentive</span></span>
+</div></div></div>
+
+<div class="card"><div class="ch"><h3>Targets <span class="tag live">लाइव</span> <span class="tag off">अगस्त के बाद खाली</span></h3><div class="path">Performance › Targets<br/>देखना: Admin, SE (अपने)</div></div><div class="cb"><div class="kv">
+<b>उद्देश्य</b><span>एग्जीक्यूटिव के वज़न (KG), राजस्व और ऑर्डर-संख्या लक्ष्य बनाम उपलब्धि।</span>
+<b>पूर्व-शर्तें</b><span>उस अवधि की लक्ष्य-पंक्तियाँ बनी हों।</span>
+<b>परिणाम</b><span>उपलब्धि <b>दी गई (delivered) मात्रा और मूल्य</b> से जुड़ती है — आंशिक डिलीवरी में भी दिया हिस्सा गिना जाता है (उदाहरण C: 6 KG, ₹600)। <span class="tag test">परीक्षण</span></span>
+<b>आज की स्थिति</b><span>लक्ष्य केवल 31-08-2026 तक के हैं; उसके बाद पैनल खाली। नए लक्ष्य कैसे बनें, यह निर्णय लंबित (अनुभाग 11)।</span>
+<b>प्रभाव</b><span class="fx"><span>स्टॉक</span><span>Invoice</span><span>डिलीवरी</span><span>बकाया</span><span class="on">लक्ष्य</span><span>Incentive</span></span>
+</div></div></div>
+
+<div class="card"><div class="ch"><h3>Incentives <span class="tag live">स्क्रीन लाइव</span> <span class="tag off">कोई सक्रिय योजना नहीं</span></h3><div class="path">Performance › Incentives › Incentive schemes<br/>योजना: Admin · देखना: SE (अपने)</div></div><div class="cb"><div class="kv">
+<b>उद्देश्य</b><span>प्रोत्साहन योजना (प्रति KG, Bag-स्लैब, लक्ष्य-% आदि; ब्रांड / श्रेणी / क्षेत्र पर) और हर एग्जीक्यूटिव की कमाई।</span>
+<b>पूर्व-शर्तें</b><span>सक्रिय योजना: Scheme name, Incentive rule, Rate, Runs from / until, Applies to।</span>
+<b>परिणाम</b><span>गणना केवल <span class="st">Delivered</span> ऑर्डरों पर, ऑर्डर की गई मात्रा से। आंशिक डिलीवरी के बाद बंद किया गया ऑर्डर (Out for Delivery रहता है) कुछ नहीं कमाता (उदाहरण E)। <span class="tag test">परीक्षण</span></span>
+<b>आज की स्थिति</b><span>उत्पादन में <b>कोई सक्रिय योजना नहीं</b>, इसलिए अभी किसी की कमाई नहीं दिखेगी। उदाहरणों में ₹1 / KG की काल्पनिक योजना है।</span>
+<b>प्रभाव</b><span class="fx"><span>स्टॉक</span><span>Invoice</span><span>डिलीवरी</span><span>बकाया</span><span>लक्ष्य</span><span class="on">Incentive</span></span>
+</div></div></div>
+
+<div class="card"><div class="ch"><h3>सूचनाएँ (Notifications) <span class="tag code">कोड</span></h3><div class="path">ऊपर की घंटी<br/>Retailer (यदि लॉगिन) · उसका Sales Executive</div></div><div class="cb"><div class="kv">
+<b>उद्देश्य</b><span>ऑर्डर का हर स्टेटस-बदलाव ऐप के अंदर सूचना के रूप में।</span>
+<b>ध्यान दें</b><span>कोई SMS या ईमेल नहीं भेजा जाता।</span>
+<b>प्रभाव</b><span class="fx"><span>स्टॉक</span><span>Invoice</span><span>डिलीवरी</span><span>बकाया</span><span>लक्ष्य</span><span>Incentive</span></span>
+</div></div></div>
+
+<h2 id="s4-reports">4.6 रिपोर्ट और निर्यात</h2>
+<p>सभी रिपोर्ट केवल पढ़ती हैं — कोई रिपोर्ट स्टॉक, पैसा या स्टेटस नहीं बदलती। हर रिपोर्ट किस डेटा पर आधारित है, यह अनुभाग 8.4 में है।</p>
+<table>
+<thead><tr><th style="width:120pt">मॉड्यूल</th><th style="width:85pt">कौन</th><th>उद्देश्य और कदम</th><th style="width:120pt">आम गलती</th></tr></thead>
+<tbody>
+<tr><th>Sales Reports</th><td>Admin, SE (अपने)</td><td>अवधि + "Group by" (12 आयाम: उत्पाद, श्रेणी, ब्रांड, दुकान, एग्जीक्यूटिव, क्षेत्र, बीट आदि) → तालिका → CSV।</td><td>इसे शुद्ध (क्रेडिट नोट घटाकर) बिक्री समझना।</td></tr>
+<tr><th>Order Summary</th><td>Admin</td><td>स्टेटस-वार ऑर्डर गिनती व मूल्य; विस्तृत Excel।</td><td>फ़िल्टर में स्टेटस न देखना।</td></tr>
+<tr><th>Payment / Collection Summary</th><td>Admin, SE (अपने)</td><td>ऑर्डर-वार कुल, मिला, बकाया, Payment status; किससे वसूली बाकी।</td><td>चेक (CHEQUE_PENDING) को मिला पैसा मानना।</td></tr>
+<tr><th>Vehicle Plan Summary</th><td>Admin</td><td>तारीख-वार ट्रिप, Order Details, Client Report, Excel।</td><td>Complete Plan से पहले अंतिम मानना।</td></tr>
+<tr><th>Orders Export</th><td>Admin, SE, Retailer</td><td>Orders सूची से CSV / Excel — वही ऑर्डर जो आपको दिखते हैं।</td><td>—</td></tr>
+<tr><th>CA / Tally Export</th><td>Admin</td><td>Invoice date से / तक (+ Retailer वैकल्पिक) → Preview (errors / warnings) → <span class="btn">Generate Excel</span> → Download → CA के import के बाद <span class="btn">CA confirmed imported</span>। विवरण अनुभाग 8.3।</td><td>इसे सीधा Tally कनेक्शन समझना।</td></tr>
+</tbody></table>
+
+<h2 id="s4-ops">4.7 सर्वर पर अपने-आप चलने वाले काम</h2>
+<div class="card"><div class="ch"><h3>बैकअप, ऑफ़-साइट प्रति और स्वास्थ्य-जाँच <span class="tag live">लाइव · 05-10-2026 को जाँचा</span></h3><div class="path">कोई स्क्रीन नहीं<br/>सर्वर (अपने-आप) · मालिक: मासिक restore जाँच</div></div><div class="cb"><div class="kv">
+<b>रोज़</b><span>03:00 IST डेटाबेस + डिलीवरी-प्रमाण फ़ाइलों का सर्वर-बैकअप → 03:45 IST एन्क्रिप्टेड प्रति Google Drive पर (हर फ़ाइल का मिलान) → 05:00 IST स्वास्थ्य-जाँच। विफलता पर Healthchecks.io से ईमेल-अलर्ट।</span>
+<b>साप्ताहिक</b><span>रविवार-रात (सोमवार 05:15 IST) सारांश-डाइजेस्ट।</span>
+<b>अन्य</b><span>00:15 IST Attendance दिन-समाप्ति।</span>
+<b>नवीनतम स्थिति</b><span>04-10-2026 का सेट SUCCESS; Google Drive प्रति VERIFIED; स्वास्थ्य-जाँच में समस्याएँ 0; साप्ताहिक डाइजेस्ट 04-10-2026 को चला। (05-10-2026 08:45 UTC, केवल-पढ़ने वाली जाँच)</span>
+<b>Restore जाँच</b><span>आख़िरी सफल: 29-09-2026। अगली देय: <b>29-10-2026 तक</b>। पुराने बैकअप की स्वचालित सफ़ाई जानबूझकर बंद है।</span>
+</div></div></div>

@@ -7,6 +7,9 @@ import { AppShell } from '@/components/layout/AppShell';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { EmptyState, LoadingBlock } from '@/components/ui';
 import { useAuth } from '@/store/auth';
+import { installToastPolicy } from '@/lib/toastPolicy';
+
+installToastPolicy();
 
 /**
  * Every route is its own chunk, loaded only when visited.
@@ -53,6 +56,8 @@ const VehiclePlanDetailPage = React.lazy(() =>
   import('@/pages/VehiclePlanDetailPage').then((m) => ({ default: m.VehiclePlanDetailPage })));
 const VehiclePlanSummaryPage = React.lazy(() =>
   import('@/pages/VehiclePlanSummaryPage').then((m) => ({ default: m.VehiclePlanSummaryPage })));
+const CaTallyExportPage = React.lazy(() =>
+  import('@/pages/CaTallyExportPage').then((m) => ({ default: m.CaTallyExportPage })));
 const DriversPage = React.lazy(() => import('@/pages/DriversPage').then((m) => ({ default: m.DriversPage })));
 const CompanySettingsPage = React.lazy(() => import('@/pages/CompanySettingsPage').then((m) => ({ default: m.CompanySettingsPage })));
 const GodownsPage = React.lazy(() => import('@/pages/GodownsPage').then((m) => ({ default: m.GodownsPage })));
@@ -412,6 +417,16 @@ export function AppRoutes() {
         }
       />
 
+      {/* CA / Tally sales export (local build 2026-10-04). SUPER_ADMIN only; the API enforces the same. */}
+      <Route
+        path="/ca-tally-export"
+        element={
+          <RequireAuth roles={['SUPER_ADMIN']}>
+            <CaTallyExportPage />
+          </RequireAuth>
+        }
+      />
+
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
     </React.Suspense>
@@ -434,8 +449,21 @@ export function App() {
         </BrowserRouter>
       </ErrorBoundary>
       {/* Toasts are the only feedback channel for a save that fails after the
-          dialog has closed, so they mount once at the root. */}
-      <Toaster position="top-right" richColors closeButton />
+          dialog has closed, so they mount once at the root.
+          They float just under the sticky header (never over its menus), and
+          ToastDock in AppShell reserves their height so the page — and any
+          open dialog — moves down instead of hiding under them; no corner was
+          free of buttons on every screen. toastPolicy.ts caps repeated
+          successes to one and keeps errors on screen longer. */}
+      <Toaster
+        position="top-right"
+        offset={{ top: 64, right: 16 }}
+        mobileOffset={{ top: 64, left: 12, right: 12 }}
+        richColors
+        closeButton
+        visibleToasts={3}
+        className="app-toaster"
+      />
     </QueryClientProvider>
   );
 }

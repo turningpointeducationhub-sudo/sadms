@@ -1,0 +1,12 @@
+-- Rollback guidance for 2026_10_05_invoice_issue_snapshots.sql — deliberately NON-DESTRUCTIVE (revised 2026-10-05).
+--
+-- Do NOT drop invoice_issue_snapshots. Its rows are the only record of the buyer details and India business date
+-- each invoice was issued with since the release. Dropping it would permanently lose what those invoices showed.
+--
+-- A code rollback needs no schema change: the old code never reads or writes this table. Restoring old code does
+-- have consequences for invoices issued after the release (reprints show live retailer data and the UTC date) —
+-- see .release-audit/ca-tally-export/README.md §7.5 for the recommended partial rollback that keeps the read path.
+--
+-- If removal is ever genuinely required, that is a separate, owner-approved decision taken after a full dump:
+--   mysqldump <db> invoice_issue_snapshots > invoice_issue_snapshots_<timestamp>.sql
+SELECT 'No schema rollback: keep invoice_issue_snapshots (see README §7.5).' AS note;

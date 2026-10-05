@@ -1,0 +1,21 @@
+%%{init: {"flowchart": {"nodeSpacing": 30, "rankSpacing": 34}}}%%
+%% ऑर्डर स्टेटस — कौन बदलता है
+flowchart TD
+  PE["Pending"] -->|"Admin: Approved"| AP["Approved"]
+  AP -->|"Admin: Packed"| PK["Packed"]
+  PK -->|"Admin: Dispatch Vehicle<br/>(या Dispatched बटन)"| DS["Dispatched<br/>अपने-आप: Invoice बनता · स्टॉक घटता"]
+  DS -->|"ड्राइवर: Partial<br/>(या Admin बटन)"| OF["Out for Delivery"]
+  DS -->|"ड्राइवर: Full"| DV["Delivered"]
+  OF -->|"ड्राइवर: बाकी Full<br/>(नई ट्रिप पर)"| DV
+  OF -.->|"Admin: Delivered बटन — केवल<br/>जब मात्रा-वार कुछ दर्ज न हो"| DV
+  CXN["Pending / Approved / Packed से<br/>SE · Retailer · Admin"] --> CX["Cancelled"]
+  DS -->|"केवल Admin<br/>Invoice रहता है"| CX
+  PE -.->|"केवल API — स्क्रीन बटन नहीं"| RJ["Rejected"]
+  classDef done fill:#e9f6ef,stroke:#1d6b3a
+  classDef bad fill:#fdecec,stroke:#a3262a
+  classDef mid fill:#fff5e0,stroke:#9a5b00
+  classDef note fill:#ffffff,stroke:#8d9ab0,stroke-dasharray:4 3
+  class DV done
+  class CX,RJ bad
+  class OF mid
+  class CXN note

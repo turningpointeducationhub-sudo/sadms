@@ -646,7 +646,9 @@ check('33. No Driver write route beyond the four approved delivery actions', fun
     // update and reasoning. The 4th new Phase 6E1 route (authenticated
     // evidence viewing) is deliberately outside '/driver/' entirely, so it
     // never appears in this count either.
-    assertSame(9, count($driverPortalLines), '2 existing GET + 4 delivery-action POST routes + 3 Proof-of-Delivery routes (Phase 6E1), nothing more');
+    // Updated for P21 (2026-10-02): +2 approved DRIVER-only routes — POST .../orders/{orderId}/delivery-quote (read-only)
+    // and POST .../orders/{orderId}/complete-delivery (the Delivered screen). Still a closed list: any other new route fails.
+    assertSame(11, count($driverPortalLines), '2 existing GET + 4 delivery-action POST routes + 3 Proof-of-Delivery routes (Phase 6E1) + 2 P21 routes, nothing more');
     foreach ($driverPortalLines as $line) {
         assertTrue(str_contains($line, "'DRIVER'"), "every Driver Portal route must stay DRIVER-only: $line");
     }

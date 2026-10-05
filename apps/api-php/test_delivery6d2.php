@@ -279,8 +279,14 @@ check('9. routes.php still registers exactly the same six DRIVER-scoped routes (
     // '/driver/' (both roles reach it), which is why it is a 'DRIVER'
     // substring hit here but not a '/driver/' line hit in
     // test_delivery6a.php test 19 / test_delivery6b.php test 33.
-    assertSame(10, $driverRouteCount, '6 pre-existing DRIVER routes + 3 new Phase 6E1 /driver/ routes + 1 Phase 6E1 shared-role view route — the history-window change itself touched a query, not the route table');
-    assertTrue(!preg_match('#/driver/.*complete#', $routesFile), 'no Driver-facing complete route exists anywhere');
+    // Updated for P21 (2026-10-02): +2 approved DRIVER-only routes — POST .../orders/{orderId}/delivery-quote (read-only)
+    // and POST .../orders/{orderId}/complete-delivery (the Delivered screen). Still a closed list: any other new route fails.
+    assertSame(12, $driverRouteCount, '6 pre-existing DRIVER routes + 3 new Phase 6E1 /driver/ routes + 1 Phase 6E1 shared-role view route — the history-window change itself touched a query, not the route table');
+    // P21: the intent is "a driver can never complete a TRIP" (plan completion stays SUPER_ADMIN-only). P21's
+    // per-order .../orders/{orderId}/complete-delivery is a delivery action, not plan completion, so the pattern now
+    // targets a plan-level complete route under /driver/ specifically.
+    assertTrue(!preg_match('#/driver/vehicle-plans/\{id\}/complete\b#', $routesFile), 'no Driver-facing plan-complete route exists anywhere');
+    assertTrue(!preg_match("#'/driver/[^']*complete'[^\n]*'SUPER_ADMIN'|'/vehicle-plans/\{id\}/complete'[^\n]*'DRIVER'#", $routesFile), 'plan completion is not reachable by a driver');
 });
 
 echo "\n$pass passed, $fail failed\n";

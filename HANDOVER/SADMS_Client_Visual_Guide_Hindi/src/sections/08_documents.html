@@ -1,0 +1,62 @@
+<h1 id="s8"><span class="num">8.</span> दस्तावेज़, रिपोर्ट और निर्यात</h1>
+
+<h2 id="s8-docs">8.1 Bill, Challan, Tax Invoice और Credit note — अंतर</h2>
+<table class="keep">
+<thead><tr><th style="width:70pt"></th><th>Bill</th><th>Challan</th><th>Tax Invoice</th><th>Credit note</th></tr></thead>
+<tbody>
+<tr><th>क्या है</th><td>ऑर्डर का विवरण (दर, मात्रा, कुल)</td><td>माल के साथ जाने वाला डिलीवरी-कागज़</td><td>GST कर-बीजक — कानूनी बिक्री-दस्तावेज़</td><td>Invoice की राशि घटाने वाला दस्तावेज़</td></tr>
+<tr><th>कब बनता है</th><td>ऑर्डर बनते ही (हर स्टेटस में खुलता है)</td><td>ऑर्डर पेज से</td><td><b>डिस्पैच पर अपने-आप</b>, प्रति ऑर्डर एक</td><td>Close Remaining के बाद, Admin जारी करे</td></tr>
+<tr><th>संख्या</th><td>ऑर्डर संख्या (SO/…)</td><td>ऑर्डर संख्या</td><td>INV/वर्ष/क्रम</td><td>अलग क्रम</td></tr>
+<tr><th>पैसे पर असर</th><td>नहीं</td><td>नहीं</td><td>बकाया का आधार बनता है</td><td>शुद्ध प्राप्य घटता है</td></tr>
+<tr><th>कौन खोल सकता है</th><td>Admin, SE, Retailer</td><td>Admin, SE, Retailer</td><td>Admin, SE, Retailer (अपने)</td><td>केवल Admin</td></tr>
+<tr><th>ध्यान दें</th><td>रेट-अनुरोध लंबित हो तो बंद</td><td>—</td><td>डिस्पैच से पहले "not found"</td><td>जारी होने के बाद रद्द नहीं होता</td></tr>
+</tbody></table>
+<div class="box warn"><span class="h">ध्यान दें</span><p>उत्पादन में कंपनी GSTIN और पता अभी <b>सेट नहीं</b> हैं, इसलिए Invoice पर विक्रेता-विवरण अधूरा छपेगा। GST अनुपालन के लिए Company Settings पूरी करना ज़रूरी है (अनुभाग 11)।</p></div>
+
+<h2 id="s8-snap">8.2 "जमा हुआ" विवरण (Snapshot) — बाद के बदलाव पुराने दस्तावेज़ नहीं बदलते</h2>
+<table class="keep">
+<thead><tr><th style="width:110pt">कब</th><th>क्या जम जाता है</th><th style="width:150pt">इसका मतलब</th></tr></thead>
+<tbody>
+<tr><th>ऑर्डर बनते समय</th><td>हर लाइन की दर, छूट, GST दर, इकाई, वज़न, उत्पाद का नाम</td><td>उत्पाद की दर या GST बाद में बदलने से पुराना ऑर्डर / Invoice नहीं बदलता। <span class="tag code">कोड</span></td></tr>
+<tr><th>Invoice / Credit note जारी होते समय</th><td>विक्रेता-विवरण (Company Settings)</td><td>सेटिंग बदलने पर पुराना दस्तावेज़ दोबारा छापने पर भी पुराना विवरण। <span class="tag code">कोड</span></td></tr>
+<tr><th>Invoice जारी होते समय — 4/5 अक्टूबर 2026 की रिलीज़ से</th><td>खरीदार (दुकान) का नाम, GSTIN, पता और भारतीय समय की Invoice तारीख</td><td>दुकान का रिकॉर्ड बाद में बदले, तो भी Invoice वही रहे। <span class="tag live">लाइव</span></td></tr>
+</tbody></table>
+<p>उत्पादन में अब तक केवल <b>2</b> Invoice इस नए खरीदार-snapshot के साथ जारी हुए हैं; बाकी (लगभग 1,117) पुराने ("legacy") हैं — उनमें खरीदार का वर्तमान रिकॉर्ड इस्तेमाल होता है, और CA / Tally Export हर ऐसे Invoice को "legacy" चिह्नित करता है। पहली असली डिस्पैच के बाद snapshot और PDF की जाँच अभी <span class="tag unv">लंबित</span> है।</p>
+
+<h2 id="s8-ca">8.3 CA / Tally Export — फ़ाइल, सीधा कनेक्शन नहीं <span class="tag live">लाइव · 04-10-2026</span></h2>
+<div class="strip">
+  <div><b>1. तारीख चुनें</b>Invoice date from / to<br/>(Retailer वैकल्पिक)</div>
+  <div><b>2. Preview</b>errors और warnings पढ़ें</div>
+  <div><b>3. Generate Excel</b>21 कॉलम, बैच संख्या</div>
+  <div><b>4. Download</b>CA को भेजें</div>
+  <div><b>5. CA import</b>CA अपने Tally में (SADMS के बाहर)</div>
+  <div><b>6. CA confirmed imported</b>CA की पुष्टि के बाद</div>
+</div>
+<div class="cols2">
+<div class="box ok"><span class="h">फ़ाइल में शामिल</span><ul>
+<li>चुनी अवधि के हर Invoice की <b>पूरी जारी राशि</b> — भुगतान हुआ हो या नहीं।</li>
+<li>Invoice के समय जमी दरें, कर-योग्य राशि, CGST / SGST / IGST।</li>
+<li>नए Invoice: जमा खरीदार-विवरण; पुराने: वर्तमान रिकॉर्ड + "legacy" चिह्न।</li>
+</ul></div>
+<div class="box bad"><span class="h">फ़ाइल में नहीं</span><ul>
+<li>भुगतान, लंबित चेक, क्रेडिट नोट, रिफंड — इन्हें CA अलग से दर्ज करे।</li>
+<li>रद्द (Cancelled) ऑर्डर के Invoice — "excluded" सूची में दिखते हैं।</li>
+<li>Tally में सीधा भेजना — SADMS ऐसा नहीं करता।</li>
+</ul></div>
+</div>
+<div class="box warn"><span class="h">स्थिति (05-10-2026)</span>
+<p>पहला बैच <b>B0001</b> बनाया गया है, पर CA ने अभी import नहीं किया। CA के Tally में <b>परीक्षण-import अभी लंबित</b> है — तब तक इस फ़ाइल को "अपुष्ट" मानें। एक ही Invoice दो बार import न हो, इसके लिए स्क्रीन की "overlap" चेतावनी और बैच-इतिहास देखें।</p></div>
+
+<h2 id="s8-basis">8.4 हर रिपोर्ट किस आधार पर बनती है</h2>
+<table>
+<thead><tr><th style="width:120pt">रिपोर्ट</th><th>किन ऑर्डरों / रिकॉर्ड से</th><th style="width:150pt">ध्यान दें</th></tr></thead>
+<tbody>
+<tr><th>Dashboard, Sales Reports</th><td>Approved, Packed, Dispatched, Out for Delivery, Delivered ऑर्डरों की <b>ऑर्डर की गई</b> लाइनों का मूल्य</td><td>क्रेडिट नोट या आंशिक डिलीवरी घटाकर नहीं; Cancelled शामिल नहीं।</td></tr>
+<tr><th>Order Summary</th><td>चुने स्टेटस के ऑर्डर — गिनती और मूल्य; विस्तृत Excel</td><td>स्टेटस फ़िल्टर देखें।</td></tr>
+<tr><th>Payment / Collection Summary</th><td>हर ऑर्डर: कुल, सक्रिय भुगतान, क्रेडिट नोट, रिफंड → बकाया और Payment status (Unpaid / Partial / Paid / Refund due / Credited)</td><td>लंबित चेक "मिला" नहीं; रिवर्स भुगतान नहीं गिना।</td></tr>
+<tr><th>Vehicle Plan Summary, Client Report</th><td>Vehicle Plans, उनके ऑर्डर और डिलीवरी-परिणाम</td><td>Complete Plan से पहले आँकड़े अधूरे।</td></tr>
+<tr><th>Orders Export (CSV / Excel)</th><td>Orders सूची — जो उपयोगकर्ता को दिखते हैं</td><td>SE को केवल अपने।</td></tr>
+<tr><th>CA / Tally Export</th><td>Invoice तारीख की अवधि के Invoice, पूरी जारी राशि</td><td>भुगतान / क्रेडिट नोट नहीं पढ़ता।</td></tr>
+<tr><th>Targets</th><td>दी गई (delivered) मात्रा, वज़न और मूल्य</td><td>आंशिक डिलीवरी का दिया हिस्सा भी गिनता है।</td></tr>
+<tr><th>Incentives</th><td>केवल Delivered ऑर्डर, ऑर्डर की गई मात्रा, सक्रिय योजना</td><td>बंद (Closed) ऑर्डर नहीं गिनते।</td></tr>
+</tbody></table>

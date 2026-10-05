@@ -1,0 +1,23 @@
+%%{init: {"flowchart": {"nodeSpacing": 18, "rankSpacing": 26}}}%%
+%% Super Admin — काम का क्रम (दो हिस्से: डिस्पैच तक, फिर डिस्पैच के बाद)
+flowchart LR
+  subgraph P1["सुबह: ऑर्डर से डिस्पैच तक"]
+    direction TB
+    A1["Login → Dashboard<br/>आज के ऑर्डर"] --> A2["Orders: Pending ऑर्डर खोलें"]
+    A2 --> A3["रेट-अनुरोध<br/>लंबित?"]
+    A3 -- "हाँ" --> A4["Rate request:<br/>Approve / Reject"] --> A5
+    A3 -- "नहीं" --> A5["Approved बटन"]
+    A5 --> A6["माल तैयार → Packed"]
+    A6 --> A7["Vehicle Plans: वाहन + ड्राइवर<br/>+ ऑर्डर → Save Draft"]
+    A7 --> A8["Mark as Planned →<br/>Dispatch Vehicle"]
+  end
+  subgraph P2["शाम: डिस्पैच के बाद"]
+    direction TB
+    A9["ड्राइवर लौटे →<br/>Complete Plan"] --> A10["Delivery outcomes:<br/>Mark cleared / bounced"]
+    A10 --> A11["Delivery Reconciliation:<br/>Return · Close · Release"]
+    A11 --> A12["Payment summary:<br/>Add payment · Credit note · Refund"]
+    A12 --> A13["Reports ·<br/>CA / Tally Export"]
+  end
+  P1 ==> P2
+  classDef q fill:#fff5e0,stroke:#9a5b00
+  class A3 q

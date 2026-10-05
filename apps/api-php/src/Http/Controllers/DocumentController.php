@@ -9,6 +9,7 @@ use App\Core\HttpException;
 use App\Core\Request;
 use App\Domain\DocumentBuilder;
 use App\Domain\DocumentSellerSnapshot;
+use App\Domain\InvoiceIssueSnapshot;
 
 final class DocumentController
 {
@@ -30,6 +31,11 @@ final class DocumentController
         // whose tenant record could have changed since.
         $snapshot = DocumentSellerSnapshot::find(Auth::tenantId(), 'INVOICE', $invoice['id']);
         $tenant = $snapshot ?? $tenant;
+
+        // Buyer details and business date frozen at issue (2026-10-05). A legacy invoice with no snapshot keeps
+        // rendering exactly as before: live retailer/address and its original printed date.
+        [$retailer, $address, $invoice] = InvoiceIssueSnapshot::applyToDocument(
+            InvoiceIssueSnapshot::find(Auth::tenantId(), $invoice['id']), $retailer, $address, $invoice);
 
         Audit::record('printed', 'invoice', $order['id'], 'Printed tax invoice ' . $invoice['invoice_number']);
 

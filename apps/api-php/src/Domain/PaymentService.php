@@ -140,6 +140,25 @@ final class PaymentService
                         . $position['outstanding'] . '.');
             }
 
+            /*
+             * P21b — a cheque a driver collected at the door (delivery_collections, CHEQUE_PENDING) is not money
+             * received yet, but it already covers part of this balance. Without this check the office/Sales Executive
+             * could record a second payment for the same amount, and the cheque could then never be recorded when it
+             * clears. The cheque being cleared right now (DeliveryCollectionService::clearCheque) is the one exception.
+             * Same order lock as every other money write, so this cannot race a driver submit or another payment.
+             */
+            $pendingCheques = DeliveryCollectionService::pendingChequeTotal($tenantId, $orderId, $data['clearingCollectionId'] ?? null);
+            if (Money::compare($pendingCheques, '0') > 0) {
+                $available = Money::sub($position['outstanding'], $pendingCheques);
+                if (Money::compare($amount, $available) > 0) {
+                    throw HttpException::conflict(
+                        Money::money($pendingCheques) . ' of this balance is covered by a cheque a driver collected that is still waiting '
+                        . 'to clear. Mark that cheque cleared or bounced first (Order → Driver deliveries). At most '
+                        . (Money::compare($available, '0') > 0 ? Money::money($available) : '0.00') . ' can be recorded now.'
+                    );
+                }
+            }
+
             $id = Uuid::v4();
 
             Database::insert('payments', [

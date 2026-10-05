@@ -1,0 +1,94 @@
+<h1 id="s4"><span class="num">4.</span> मॉड्यूल-अनुसार कार्य</h1>
+<p>हर मॉड्यूल का कार्ड एक ही क्रम में है: <b>उद्देश्य → पूर्व-शर्तें → कदम → परिणाम → जुड़े मॉड्यूल</b>, साथ में ज़रूरी जाँचें (validations) और आम गलतियाँ। कार्ड के नीचे की <b>प्रभाव-पट्टी</b> बताती है कि यह काम किन चीज़ों को बदलता है — नीली गोली = बदलता है, धूसर = नहीं।</p>
+<div class="fx" style="justify-content:center;margin-bottom:8pt"><span class="on">स्टॉक</span><span class="on">Invoice</span><span class="on">डिलीवरी</span><span class="on">बकाया</span><span class="on">लक्ष्य</span><span class="on">Incentive</span></div>
+
+<h2 id="s4-setup">4.1 शुरुआत और सेटअप</h2>
+
+<div class="card"><div class="ch"><h3>Login और पासवर्ड <span class="tag live">लाइव</span></h3><div class="path">Login पेज · Change password<br/>सभी भूमिकाएँ</div></div><div class="cb"><div class="kv">
+<b>उद्देश्य</b><span>हर व्यक्ति अपने खाते से, अपनी भूमिका में प्रवेश करे।</span>
+<b>पूर्व-शर्तें</b><span>Super Admin ने खाता बनाया हो: Sales Executives (Email used to sign in + Initial password), Drivers (Login email वैकल्पिक — "No login" भी संभव), Retailers (Enable retailer portal login + Portal password)।</span>
+<b>कदम</b><span>लॉगिन-ID और पासवर्ड → Sign in। पहली बार में पासवर्ड बदलना पड़ता है। भूला पासवर्ड: Super Admin संबंधित मास्टर में <span class="btn">Reset password</span>।</span>
+<b>परिणाम</b><span>भूमिका के अनुसार मेनू खुलता है; ड्राइवर सीधे My Deliveries पर।</span>
+<b>जाँचें</b><span>निष्क्रिय (inactive / suspended) खाता लॉगिन नहीं कर सकता।</span>
+<b>आम गलती</b><span>एक ही लॉगिन कई लोगों में बाँटना — फिर किसने क्या किया, ऑडिट से पता नहीं चलता। <b>Super Admin का लॉगिन कभी साझा न करें।</b></span>
+<b>जुड़े मॉड्यूल</b><span>Sales Executives, Drivers, Retailers</span>
+<b>प्रभाव</b><span class="fx"><span>स्टॉक</span><span>Invoice</span><span>डिलीवरी</span><span>बकाया</span><span>लक्ष्य</span><span>Incentive</span></span>
+</div></div></div>
+
+<div class="card"><div class="ch"><h3>Dashboard <span class="tag live">लाइव</span></h3><div class="path">Dashboard<br/>Super Admin · Sales Executive · Retailer</div></div><div class="cb"><div class="kv">
+<b>उद्देश्य</b><span>एक नज़र में बिक्री: आज / महीना / कुल, स्टेटस-चार्ट, 30 दिन का रुझान, शीर्ष उत्पाद / दुकान / एग्जीक्यूटिव।</span>
+<b>आधार</b><span>Approved से Delivered तक के ऑर्डरों का ऑर्डर-मूल्य (Cancelled नहीं)। Sales Executive को केवल अपने आँकड़े; Retailer का अलग छोटा डैशबोर्ड।</span>
+<b>आम गलती</b><span>डैशबोर्ड की बिक्री को "वसूली" समझना — यह ऑर्डर-मूल्य है, न कि मिला हुआ पैसा (वसूली: Payment / Collection Summary)।</span>
+<b>प्रभाव</b><span class="fx"><span>स्टॉक</span><span>Invoice</span><span>डिलीवरी</span><span>बकाया</span><span>लक्ष्य</span><span>Incentive</span></span>
+</div></div></div>
+
+<div class="card"><div class="ch"><h3>Company Settings <span class="tag live">लाइव</span> <span class="tag unv">जानकारी अधूरी</span></h3><div class="path">Field structure › Company Settings<br/>Super Admin</div></div><div class="cb"><div class="kv">
+<b>उद्देश्य</b><span>Invoice, Credit note, Bill, Challan पर छपने वाला विक्रेता-विवरण (नाम, GSTIN, PAN, पता, लोगो) और ड्राइवर की UPI स्क्रीन के लिए <b>UPI payment details</b> (Business UPI ID, Payee name)।</span>
+<b>पूर्व-शर्तें</b><span>कंपनी के सही कानूनी विवरण।</span>
+<b>कदम</b><span>फ़ील्ड भरें → Save। ऊपर "Documents are missing seller details" दिखे तो कौन-सा विवरण बाकी है, वह पढ़ें।</span>
+<b>परिणाम</b><span>केवल <b>आगे जारी होने वाले</b> दस्तावेज़ों पर नया विवरण। पहले जारी दस्तावेज़ अपना पुराना (जमा हुआ) विवरण रखते हैं।</span>
+<b>जाँचें</b><span>यदि कोई पुराना Invoice / Credit note बिना जमा-विवरण के है, तो सहेजना रुकता है और "Saving is not available yet" दिखता है — तब डेवलपर की एक-बार की प्रक्रिया चाहिए। उत्पादन में यह संदेश आता है या नहीं, इस गाइड में <span class="tag unv">असत्यापित</span>।</span>
+<b>आज की स्थिति</b><span>05-10-2026: कंपनी GSTIN और पता <b>सेट नहीं</b>; UPI details <b>सेट नहीं</b> (ड्राइवर को "contact Admin" दिखता है)।</span>
+<b>जुड़े मॉड्यूल</b><span>Invoice / Credit note PDF, CA / Tally Export (GSTIN), My Deliveries (UPI)</span>
+<b>प्रभाव</b><span class="fx"><span>स्टॉक</span><span class="on">Invoice (आगे के)</span><span>डिलीवरी</span><span>बकाया</span><span>लक्ष्य</span><span>Incentive</span></span>
+</div></div></div>
+
+<div class="card"><div class="ch"><h3>Categories · Brands · Units · GST Rates <span class="tag live">लाइव</span></h3><div class="path">Catalogue setup<br/>लिखना: Super Admin</div></div><div class="cb"><div class="kv">
+<b>उद्देश्य</b><span>उत्पादों को श्रेणी, ब्रांड, इकाई और GST दर देना; रिपोर्ट का "Group by" भी इन्हीं से।</span>
+<b>कदम</b><span>मेनू खोलें → नया जोड़ें / बदलें / निष्क्रिय करें।</span>
+<b>परिणाम</b><span>GST दर और इकाई ऑर्डर बनते समय ऑर्डर-लाइन पर <b>जम जाती है</b> — बाद में दर बदलने से पुराने ऑर्डर / Invoice नहीं बदलते। <span class="tag code">कोड</span></span>
+<b>आम गलती</b><span>GST दर बदलकर सोचना कि पुराने ऑर्डर भी बदल जाएँगे।</span>
+<b>जुड़े मॉड्यूल</b><span>Products, Sales Reports, Incentive scheme (ब्रांड / श्रेणी पर)</span>
+<b>प्रभाव</b><span class="fx"><span>स्टॉक</span><span>Invoice</span><span>डिलीवरी</span><span>बकाया</span><span>लक्ष्य</span><span>Incentive</span></span>
+</div></div></div>
+
+<div class="card"><div class="ch"><h3>Areas · Routes / Beats <span class="tag live">लाइव</span></h3><div class="path">Field structure › Areas / Routes / Beats<br/>Super Admin</div></div><div class="cb"><div class="kv">
+<b>उद्देश्य</b><span>शहर / क्षेत्र को बीट (रूट) में बाँटना; हर दुकान एक बीट पर; हर Sales Executive को सप्ताह के दिन-वार बीट।</span>
+<b>कदम</b><span>Area बनाएँ → Route / Beat बनाएँ → Sales Executives में दिन-वार बीट दें → Retailers में दुकान की बीट चुनें।</span>
+<b>परिणाम</b><span>Punch in पर उस दिन की बीट सक्रिय होती है; My Beat Today में उसी बीट की दुकानें।</span>
+<b>आम गलती</b><span>दुकान को गलत बीट पर रखना — तब वह एग्जीक्यूटिव की आज की सूची में नहीं आती।</span>
+<b>जुड़े मॉड्यूल</b><span>Retailers, Sales Executives, Attendance, My Beat Today, Sales Reports</span>
+<b>प्रभाव</b><span class="fx"><span>स्टॉक</span><span>Invoice</span><span>डिलीवरी</span><span>बकाया</span><span>लक्ष्य</span><span>Incentive</span></span>
+</div></div></div>
+
+<div class="card"><div class="ch"><h3>Products और स्टॉक (Add stock) <span class="tag live">लाइव</span></h3><div class="path">Masters › Products<br/>लिखना: Super Admin · देखना: सभी (Driver नहीं)</div></div><div class="cb"><div class="kv">
+<b>उद्देश्य</b><span>बेचे जाने वाले उत्पाद, उनकी दर और स्टॉक।</span>
+<b>ज़रूरी जानकारी</b><span>Product name, SKU, Unit of measure, Weight (KG), GST rate, <b>Prices include GST</b> (डिफ़ॉल्ट चालू), Retailer price (PTR), MRP, Minimum order qty, Opening stock; वैकल्पिक: Brand, Category, HSN code, Bag size, छवि।</span>
+<b>कदम</b><span>नया उत्पाद: फ़ॉर्म भरें → Save। स्टॉक: पंक्ति पर <span class="btn">Add stock</span> → Movement type (Purchase (stock in) / Adjustment / Damage / loss / Return) → Quantity → Remarks।</span>
+<b>परिणाम</b><span>पूरे व्यवसाय का <b>एक ही</b> स्टॉक-आँकड़ा (गोदाम-वार नहीं)। हर बदलाव स्टॉक-इतिहास में दर्ज।</span>
+<b>जाँचें</b><span>स्टॉक शून्य से नीचे नहीं जा सकता। ऑर्डर में मात्रा Minimum order qty से कम नहीं।</span>
+<b>आम गलती</b><span>"Prices include GST" समझे बिना दर डालना: चालू हो तो ₹100 में GST शामिल है; बंद हो तो ₹100 + GST (उदाहरण T, अनुभाग 7)।</span>
+<b>जुड़े मॉड्यूल</b><span>New Order, Vehicle Plans (डिस्पैच पर स्टॉक घटता), Receive Rejected Return (Restock), Incentives (KG)</span>
+<b>प्रभाव</b><span class="fx"><span class="on">स्टॉक</span><span>Invoice</span><span>डिलीवरी</span><span>बकाया</span><span>लक्ष्य</span><span>Incentive</span></span>
+</div></div></div>
+
+<div class="card"><div class="ch"><h3>Retailers (दुकानें) और क्रेडिट-सीमा <span class="tag live">लाइव</span></h3><div class="path">Masters › Retailers<br/>Super Admin सभी · Sales Executive अपनी बीट</div></div><div class="cb"><div class="kv">
+<b>उद्देश्य</b><span>दुकानों का रिकॉर्ड — किसे माल जाता है, किसका बकाया है।</span>
+<b>ज़रूरी जानकारी</b><span>Shop name, Mobile number (10 अंक), Beat, Salesperson, Address line 1, City; वैकल्पिक: Owner name, GSTIN, Credit limit (₹), Credit days, छवि / GPS।</span>
+<b>कदम</b><span>Retailers → जोड़ें → फ़ॉर्म → Save। Sales Executive केवल अपनी बीट में और अपने नाम पर दुकान जोड़ता है।</span>
+<b>परिणाम</b><span>दुकान ऑर्डर और ट्रिप के लिए उपलब्ध। Credit limit &gt; 0 हो तो नए ऑर्डर पर सीमा-जाँच।</span>
+<b>जाँचें</b><span>Credit limit: (दुकान का अभी का बकाया + नया ऑर्डर) सीमा से ऊपर हो तो ऑर्डर मना — संदेश "…against a credit limit of … Collect payment or raise the limit first." (उदाहरण K)। सीमा 0 = कोई सीमा नहीं।</span>
+<b>आज की स्थिति</b><span>1,086 दुकानें; किसी पर भी क्रेडिट-सीमा सेट नहीं।</span>
+<b>आम गलती</b><span>एक ही दुकान दो बार बनाना (अलग नाम-वर्तनी से) — बकाया दो जगह बँट जाता है।</span>
+<b>जुड़े मॉड्यूल</b><span>Routes / Beats, Sales Executives, New Order, Payment / Collection Summary, Retailer login</span>
+<b>प्रभाव</b><span class="fx"><span>स्टॉक</span><span>Invoice</span><span>डिलीवरी</span><span class="on">बकाया-सीमा</span><span>लक्ष्य</span><span>Incentive</span></span>
+</div></div></div>
+
+<div class="card"><div class="ch"><h3>Sales Executives <span class="tag live">लाइव</span></h3><div class="path">Masters › Sales Executives<br/>Super Admin</div></div><div class="cb"><div class="kv">
+<b>उद्देश्य</b><span>फ़ील्ड टीम के खाते, क्षेत्र और दिन-वार बीट।</span>
+<b>ज़रूरी जानकारी</b><span>Full name, Employee code, Mobile number (ठीक 10 अंक), Email (used to sign in), Initial password; वैकल्पिक: Designation, Reports to, Areas covered, Joining date, Profile photo।</span>
+<b>कदम</b><span>जोड़ें → Save → बीट-सारणी (सप्ताह के दिन-वार) भरें। ज़रूरत पर <span class="btn">Reset password</span> या Account active बंद।</span>
+<b>परिणाम</b><span>एग्जीक्यूटिव लॉगिन कर सकता है; दुकानें व ऑर्डर उसके नाम पर।</span>
+<b>आम गलती</b><span>कर्मचारी छोड़े तो खाता चालू छोड़ देना — Account active बंद करें।</span>
+<b>जुड़े मॉड्यूल</b><span>Retailers, Attendance, My Beat Today, Targets, Incentives, Sales Reports</span>
+<b>प्रभाव</b><span class="fx"><span>स्टॉक</span><span>Invoice</span><span>डिलीवरी</span><span>बकाया</span><span>लक्ष्य</span><span>Incentive</span></span>
+</div></div></div>
+
+<div class="card"><div class="ch"><h3>Vehicles · Drivers · Godowns <span class="tag live">लाइव</span></h3><div class="path">Masters › Vehicles / Drivers / Godowns<br/>Super Admin</div></div><div class="cb"><div class="kv">
+<b>उद्देश्य</b><span>ट्रिप के लिए गाड़ी (Registration number, Vehicle type, Max weight), ड्राइवर (Name, Phone, License number, लॉगिन वैकल्पिक) और गोदाम (ट्रिप का शुरुआती स्थान, Latitude / Longitude)।</span>
+<b>परिणाम</b><span>Vehicle Plan में गाड़ी व ड्राइवर चुने जा सकते हैं। लॉगिन वाला ड्राइवर My Deliveries में अपनी ट्रिप देखता है।</span>
+<b>ध्यान दें</b><span>Godown केवल स्थान है — <b>गोदाम-वार स्टॉक नहीं</b> रखा जाता। <span class="tag code">कोड</span></span>
+<b>आम गलती</b><span>ड्राइवर का लॉगिन बनाए बिना ट्रिप देना — तब डिलीवरी स्क्रीन पर दर्ज नहीं हो सकती।</span>
+<b>जुड़े मॉड्यूल</b><span>Vehicle Plans, My Deliveries, Vehicle Plan Summary</span>
+<b>प्रभाव</b><span class="fx"><span>स्टॉक</span><span>Invoice</span><span>डिलीवरी</span><span>बकाया</span><span>लक्ष्य</span><span>Incentive</span></span>
+</div></div></div>
