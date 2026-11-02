@@ -29,7 +29,9 @@
     tip: 0,
     note: "",
     placing: false,
-    loc: store.get("loc", null)        // { lat, lng, text } from the location pop-up
+    loc: store.get("loc", null),       // { lat, lng, text } from the location pop-up
+    buyAgain: [],                      // product ids from the customer's recent orders
+    recent: store.get("recent", [])    // recent search words
   };
   let byId = new Map();
   let catById = new Map();
@@ -102,7 +104,22 @@
       state.user = await api("GET", "me");
       state.addresses = (await api("GET", "addresses")).addresses;
       if (!state.addresses.some((a) => a.id === state.addressId)) state.addressId = state.addresses.length ? state.addresses[0].id : null;
+      loadBuyAgain().catch(() => {});
     } catch (e) { if (e.status !== 401) throw e; }
+  }
+  // Products from the customer's recent orders, newest first, for the "Buy again" row.
+  async function loadBuyAgain() {
+    const data = await api("GET", "orders");
+    const seen = new Set();
+    data.orders.filter((o) => o.status !== "cancelled").forEach((o) => o.items.forEach((i) => seen.add(i.product_id)));
+    state.buyAgain = [...seen];
+    if (route().name === "home") renderRoute();
+  }
+  function rememberSearch(q) {
+    q = String(q || "").trim();
+    if (q.length < 2) return;
+    state.recent = [q].concat(state.recent.filter((x) => x.toLowerCase() !== q.toLowerCase())).slice(0, 8);
+    store.set("recent", state.recent);
   }
 
   // ---------- delivery slots ----------
@@ -124,9 +141,11 @@
     const p = byId.get(String(id));
     if (!p) return;
     if (n > p.max_qty) { toast(p.max_qty ? `Only ${p.max_qty} available` : "Out of stock"); n = p.max_qty; }
+    const before = qty(id);
     if (n <= 0) delete state.cart[id]; else state.cart[id] = n;
+    if (n > before) { try { navigator.vibrate && navigator.vibrate(12); } catch (e) { /* no vibration */ } }
     saveCart();
-    refreshCartUI();
+    refreshCartUI(n > before);
   }
   function cartLines() {
     return Object.entries(state.cart).map(([id, q]) => ({ p: byId.get(id), q })).filter((l) => l.p);
@@ -152,14 +171,21 @@
     return `<div class="stepper"><button type="button" data-dec="${p.id}" aria-label="Remove one">−</button><span>${q}</span><button type="button" data-inc="${p.id}" aria-label="Add one">+</button></div>`;
   }
 
-  function refreshCartUI() {
+  function refreshCartUI(added) {
     $$("[data-ctl]").forEach((el) => { const p = byId.get(el.dataset.ctl); if (p) el.innerHTML = control(p); });
     const b = bill();
     $("#cartBtnText").innerHTML = b.count
       ? `<span class="two-line"><span>${b.count} item${b.count > 1 ? "s" : ""}</span><span>${rupee(b.items)}</span></span>`
       : "My Cart";
-    $("#cartBar").hidden = b.count === 0 || route().name === "checkout";
+    const bar = $("#cartBar");
+    bar.hidden = b.count === 0 || route().name === "checkout";
     $("#cartBarItems").textContent = `${b.count} item${b.count > 1 ? "s" : ""} · ${rupee(b.items)}`;
+    if (state.config) {
+      const need = state.config.free_delivery_at - b.items;
+      $("#cartBarHint").textContent = need > 0 ? `Add ${rupee(need)} more for FREE delivery` : "🎉 FREE delivery unlocked";
+    }
+    $("#cartBarPics").innerHTML = cartLines().slice(-3).reverse().map((l) => `<span class="mini-pic">${pic(l.p)}</span>`).join("");
+    if (added && !bar.hidden) { bar.classList.remove("bump"); void bar.offsetWidth; bar.classList.add("bump"); }
     if ($("#cartDrawer").classList.contains("open")) renderCart();
     if (route().name === "checkout" && !state.placing) renderRoute();
   }
@@ -247,6 +273,7 @@
     if (r.name !== "search") $("#searchInput").value = "";
     $("#cartBar").hidden = bill().count === 0 || r.name === "checkout";
     $$("[data-tab]").forEach((a) => a.classList.toggle("on", a.dataset.tab === TAB_OF[r.name]));
+    document.body.classList.toggle("on-checkout", r.name === "checkout");
     const sync = { home: viewHome, categories: viewCategories, category: viewCategory, search: viewSearch, checkout: viewCheckout, profile: viewProfile };
     if (sync[r.name]) {
       app.innerHTML = sync[r.name](r);
@@ -295,6 +322,8 @@
   function viewHome() {
     const c = state.config;
     const brands = [...new Set(state.products.map((p) => p.brand).filter(Boolean))];
+    const again = state.buyAgain.map((id) => byId.get(String(id))).filter((p) => p && p.in_stock).slice(0, 12);
+    const deals = state.products.filter((p) => p.in_stock && off(p) >= 8).sort((a, b) => off(b) - off(a)).slice(0, 12);
     const rails = state.categories.map((cat) => {
       const list = state.products.filter((p) => p.category_id === cat.id);
       if (!list.length) return "";
@@ -305,25 +334,32 @@
     }).join("");
     return `
       ${storeNotice()}
-      <section class="hero">
+      <section class="hero hero-compact">
         <div>
           <h1>${esc(c.company_name)}</h1>
-          <p>${esc(c.tagline)}. Pick a delivery time that suits you, every day from ${hourText(c.open_hour)} to ${hourText(c.close_hour)}. Free delivery on orders above ${rupee(c.free_delivery_at)}.</p>
-          <a class="btn" href="#/categories">Shop now</a>
+          <p>${esc(c.tagline)}. Free delivery above ${rupee(c.free_delivery_at)}.</p>
         </div>
-        <div class="hero-art" aria-hidden="true">🚚📦</div>
+        <a class="btn" href="#/categories">Shop now</a>
       </section>
-      <div class="promo-row">
-        <div class="promo"><span class="big">📅</span><div><b>Delivery when you want</b><br><span>Choose a delivery time today or later, 7 days a week</span></div></div>
-        <div class="promo"><span class="big">🏷️</span><div><b>Best prices</b><br><span>Great offers below MRP on everyday products</span></div></div>
-        <div class="promo"><span class="big">🚚</span><div><b>Free delivery</b><br><span>On every order above ${rupee(c.free_delivery_at)}</span></div></div>
-      </div>
-      <section class="section">
+      <section class="section first">
         <div class="section-head"><h2>Shop by category</h2><a href="#/categories">see all</a></div>
         <div class="cat-grid">
           ${state.categories.map((cat) => `<a class="cat-tile" href="#/c/${cat.id}"><div class="pic" style="background:${esc(cat.tint)}">${pic(cat)}</div><span>${esc(cat.name)}</span></a>`).join("")}
         </div>
       </section>
+      ${again.length ? `<section class="section">
+        <div class="section-head"><h2>Buy again</h2><a href="#/orders">your orders</a></div>
+        <div class="rail">${again.map(card).join("")}</div>
+      </section>` : ""}
+      <div class="offer-strip">
+        <div class="offer"><b>Delivery when you want</b><span>Pick a time slot, ${hourText(c.open_hour)} – ${hourText(c.close_hour)}, 7 days</span></div>
+        <div class="offer"><b>Free delivery</b><span>On orders above ${rupee(c.free_delivery_at)}</span></div>
+        <div class="offer"><b>Below MRP</b><span>Great prices on everyday essentials</span></div>
+      </div>
+      ${deals.length ? `<section class="section">
+        <div class="section-head"><h2>Top deals</h2></div>
+        <div class="rail">${deals.map(card).join("")}</div>
+      </section>` : ""}
       ${brands.length ? `<section class="section">
         <div class="section-head"><h2>Shop by brand</h2></div>
         <div class="tips">${brands.map((b) => `<button class="chip" type="button" data-go="#/search?q=${encodeURIComponent(b)}">${esc(b)}</button>`).join("")}</div>
@@ -468,8 +504,12 @@
     if (document.activeElement !== input) input.value = q;
     if (!q) {
       const popular = [...new Set(state.products.map((p) => p.brand).filter(Boolean))].slice(0, 10);
-      return `<section><div class="section-head"><h2>Popular searches</h2></div>
-        <div class="tips">${popular.map((t) => `<button class="chip" type="button" data-go="#/search?q=${encodeURIComponent(t)}">🔍 ${esc(t)}</button>`).join("")}</div></section>`;
+      return `${state.recent.length ? `<section><div class="section-head"><h2>Recent searches</h2><button class="linkish" type="button" data-clear-recent>Clear</button></div>
+          <div class="tips">${state.recent.map((t) => `<button class="chip" type="button" data-go="#/search?q=${encodeURIComponent(t)}">🕘 ${esc(t)}</button>`).join("")}</div></section>` : ""}
+        <section class="section${state.recent.length ? "" : " first"}"><div class="section-head"><h2>Popular searches</h2></div>
+        <div class="tips">${popular.map((t) => `<button class="chip" type="button" data-go="#/search?q=${encodeURIComponent(t)}">🔍 ${esc(t)}</button>`).join("")}</div></section>
+        <section class="section"><div class="section-head"><h2>Browse categories</h2></div>
+        <div class="cat-grid">${state.categories.map((cat) => `<a class="cat-tile" href="#/c/${cat.id}"><div class="pic" style="background:${esc(cat.tint)}">${pic(cat)}</div><span>${esc(cat.name)}</span></a>`).join("")}</div></section>`;
     }
     const base = baseList(r);
     if (!base.length) return `<div class="empty"><div class="big">🔍</div><h2>No results for "${esc(q)}"</h2><p>Try another product or brand name.</p></div>`;
@@ -587,7 +627,7 @@
     if (!methods.some((m) => m.id === state.payment)) state.payment = methods.length ? methods[0].id : null;
     const byDay = state.slots.reduce((m, x) => { (m[x.day] = m[x.day] || []).push(x); return m; }, {});
     const minShort = c.min_order > 0 && b.items < c.min_order;
-    const blocked = !c.accepting_orders || !s || !addr || !state.payment || minShort;
+    const blocked = !c.accepting_orders || !s || !state.payment || minShort;
     return `${storeNotice()}<div class="checkout">
       <div class="stack">
         <h1>Checkout</h1>
@@ -642,6 +682,7 @@
   }
 
   async function placeOrder() {
+    if (!(state.addresses || []).some((a) => a.id === state.addressId)) { openAddress(); return; }
     const btn = $("#placeOrder");
     const slot = currentSlot();
     if (!slot || state.placing) return;
@@ -666,6 +707,7 @@
       loadSlots().catch(() => {});
       refreshCartUI();
       location.hash = "#/order/" + o.id;
+      loadBuyAgain().catch(() => {});
       toast("Order placed!");
     } catch (e) {
       state.placing = false;
@@ -674,7 +716,7 @@
       refreshCartUI();
       renderRoute();
       const box = $("#placeError");
-      if (box) box.innerHTML = `<div class="notice warn">${esc(e.message)}</div>`;
+      if (box) { box.innerHTML = `<div class="notice warn">${esc(e.message)}</div>`; box.scrollIntoView({ behavior: "smooth", block: "center" }); }
       else toast(e.message);
     }
   }
@@ -745,6 +787,14 @@
   }
 
   // ---------- cart drawer ----------
+  // "You might also like": other products from the same categories as the cart.
+  function suggestions(lines) {
+    const inCart = new Set(lines.map((l) => l.p.id));
+    const cats = new Set(lines.map((l) => l.p.category_id));
+    const list = state.products.filter((p) => p.in_stock && !inCart.has(p.id) && cats.has(p.category_id)).slice(0, 8);
+    if (!list.length) return "";
+    return `<div class="panel"><h3>You might also like</h3><div class="rail" style="grid-auto-columns:140px">${list.map(card).join("")}</div></div>`;
+  }
   function renderCart() {
     const lines = cartLines();
     const body = $("#cartBody");
@@ -761,6 +811,7 @@
         <div style="margin-top:8px">${lines.map(lineItem).join("")}</div>
       </div>
       ${freeDeliveryNudge(b)}
+      ${suggestions(lines)}
       ${billPanel(b)}
       ${tipPanel()}
       <div class="panel"><h3>Cancellation policy</h3><p class="muted" style="margin:0">You can cancel free of charge until your order is packed.</p></div>`;
@@ -995,16 +1046,17 @@
 
   function updateHeader() {
     const a = (state.addresses || []).find((x) => x.id === state.addressId);
-    $("#addrLabel").textContent = a ? a.label : state.loc ? "📍 Current location" : (state.user ? "Add address" : "Log in");
-    $("#addrLine").textContent = a ? a.line : state.loc ? (state.loc.text || "Location on") : "to set your delivery address";
+    $("#addrLabel").textContent = a ? a.label : state.loc ? "📍 Current location" : "Select delivery location";
+    $("#addrLine").textContent = a ? a.line : state.loc ? (state.loc.text || "Location on") : "Tap to set your address";
     $("#etaTitle").textContent = state.config ? nextDeliveryText() : "";
   }
 
   // ---------- events ----------
   document.addEventListener("click", async (e) => {
-    const t = e.target.closest("[data-add],[data-inc],[data-dec],[data-open],[data-go],[data-slot],[data-tip],[data-checkout],[data-close-cart],[data-close-modal],[data-address],[data-reorder],[data-login],[data-logout],[data-cancel],[data-del-addr],[data-retry],[data-filter],[data-clear-filters],[data-theme-set],[data-locate],[data-rate]");
+    const t = e.target.closest("[data-add],[data-inc],[data-dec],[data-open],[data-go],[data-slot],[data-tip],[data-checkout],[data-close-cart],[data-close-modal],[data-address],[data-reorder],[data-login],[data-logout],[data-cancel],[data-del-addr],[data-retry],[data-filter],[data-clear-filters],[data-theme-set],[data-locate],[data-rate],[data-clear-recent]");
     if (!t) return;
     const d = t.dataset;
+    if ((d.add || d.open) && route().name === "search") rememberSearch(route().params.get("q"));
     if (d.add) { setQty(d.add, 1); }
     else if (d.inc) { setQty(d.inc, qty(d.inc) + 1); }
     else if (d.dec) { setQty(d.dec, qty(d.dec) - 1); }
@@ -1031,7 +1083,7 @@
     else if ("login" in d) { openLogin(); }
     else if ("logout" in d) {
       try { await api("POST", "auth/logout"); } catch (x) { /* already logged out */ }
-      setToken(null); state.user = null; state.addresses = null; updateHeader(); location.hash = "#/"; toast("Logged out");
+      setToken(null); state.user = null; state.addresses = null; state.buyAgain = []; updateHeader(); location.hash = "#/"; toast("Logged out");
     }
     else if (d.cancel) {
       if (!confirm("Cancel this order?")) return;
@@ -1051,6 +1103,7 @@
     }
     else if ("retry" in d) { start(); }
     else if (d.filter) { openFilter(d.filter); }
+    else if ("clearRecent" in d) { state.recent = []; store.set("recent", []); renderRoute(); }
     else if ("clearFilters" in d) {
       const r = route(); const p = new URLSearchParams(r.params);
       ["sort", "qty", "price", "brand"].forEach((k) => p.delete(k));
@@ -1101,13 +1154,13 @@
     }, 150);
   });
   searchInput.addEventListener("focus", () => { if (route().name !== "search") location.hash = "#/search"; });
-  $("#searchForm").addEventListener("submit", (e) => { e.preventDefault(); searchInput.blur(); });
+  $("#searchForm").addEventListener("submit", (e) => { e.preventDefault(); rememberSearch(searchInput.value); searchInput.blur(); });
 
   window.addEventListener("hashchange", () => { closeModal(); renderRoute(); window.scrollTo(0, 0); });
 
   // ---------- start ----------
   async function start() {
-    $("#app").innerHTML = `<div class="empty"><div class="spinner"></div><p>Loading…</p></div>`;
+    $("#app").innerHTML = `<div class="sk sk-hero"></div><div class="sk-cats">${'<div class="sk"></div>'.repeat(8)}</div><div class="sk-rail">${'<div class="sk"></div>'.repeat(4)}</div>`;
     try {
       const [config] = await Promise.all([api("GET", "config"), loadCatalog(), loadSlots(), loadAccount()]);
       state.config = config;
