@@ -226,10 +226,25 @@ function copy_photo(string $from, string $uploads, string $prefix): ?string
     }
     $info = @getimagesizefromstring($data);
     $types = [IMAGETYPE_JPEG => 'jpg', IMAGETYPE_PNG => 'png', IMAGETYPE_WEBP => 'webp'];
-    if (!$info || !isset($types[$info[2]])) {
+    $isAvif = defined('IMAGETYPE_AVIF') && $info && $info[2] === IMAGETYPE_AVIF;
+    if (!$info || (!isset($types[$info[2]]) && !$isAvif)) {
         return null;
     }
     $name = $prefix . '-' . bin2hex(random_bytes(6));
+    // AVIF photos are converted to JPG (browsers and the admin panel handle JPG everywhere).
+    if ($isAvif) {
+        $img = function_exists('imagecreatefromstring') ? @imagecreatefromstring($data) : false;
+        if (!$img) {
+            return null;
+        }
+        $scale = min(1, 1000 / max($info[0], $info[1]));
+        $w = (int) round($info[0] * $scale);
+        $h = (int) round($info[1] * $scale);
+        $dst = imagecreatetruecolor($w, $h);
+        imagefill($dst, 0, 0, imagecolorallocate($dst, 255, 255, 255));
+        imagecopyresampled($dst, $img, 0, 0, 0, 0, $w, $h, $info[0], $info[1]);
+        return imagejpeg($dst, "$uploads/$name.jpg", 85) ? "$name.jpg" : null;
+    }
     if (function_exists('imagecreatefromstring') && max($info[0], $info[1]) > 1000 && ($img = @imagecreatefromstring($data))) {
         $scale = 1000 / max($info[0], $info[1]);
         $w = (int) round($info[0] * $scale);
