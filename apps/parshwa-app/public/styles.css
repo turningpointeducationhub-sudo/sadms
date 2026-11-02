@@ -17,8 +17,11 @@
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   color: var(--ink);
 }
+/* The customer shop is always light. Only the admin panel follows the device's dark mode. */
+:root { color-scheme: light; }
 @media (prefers-color-scheme: dark) {
-  :root {
+  body.admin {
+    color-scheme: dark;
     --brand: #9b85ff;
     --brand-dark: #b7a8ff;
     --brand-soft: #2a2440;
@@ -357,7 +360,7 @@ main { max-width: 1240px; margin: 0 auto; padding: 20px 16px 120px; outline: non
 /* ---------- live data states ---------- */
 .notice { background: var(--brand-soft); color: var(--ink); border-radius: 12px; padding: 12px 14px; font-size: 14px; margin-bottom: 14px; line-height: 1.4; }
 .notice.warn { background: #fdecea; color: #a12a1a; }
-@media (prefers-color-scheme: dark) { .notice.warn { background: #3a1d19; color: #ffb4a8; } }
+@media (prefers-color-scheme: dark) { .admin .notice.warn { background: #3a1d19; color: #ffb4a8; } }
 .modal-card .notice, .drawer .notice, #placeError .notice { margin: 0 0 12px; }
 .spinner { width: 34px; height: 34px; margin: 0 auto 10px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--brand); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
