@@ -125,7 +125,7 @@
     $$("[data-nav]").forEach((a) => a.classList.toggle("on", a.dataset.nav === r.page));
     const pages = { dashboard: pageDashboard, orders: pageOrders, products: pageProducts, categories: pageCategories, customers: pageCustomers, settings: pageSettings,
       staff: pageStaff, activity: pageActivity, picking: pagePicking, collections: pageCollections, deliveries: pageDeliveries, invoice: pageInvoice, me: pageMe,
-      stock: pageStock, brands: pageBrands, areas: pageAreas };
+      stock: pageStock, brands: pageBrands, areas: pageAreas, reports: pageReports };
     const role = state.admin ? state.admin.role : "owner";
     const allowed = { delivery: ["deliveries", "me"], packer: ["dashboard", "orders", "picking", "invoice", "me"] }[role];
     if (allowed && !allowed.includes(r.page)) { location.hash = "#/" + allowed[0]; return; }
@@ -147,7 +147,8 @@
 
   // ---------- dashboard ----------
   async function pageDashboard() {
-    const d = await api("GET", "admin/dashboard");
+    const canSee = ["owner", "manager"].includes(state.admin.role);
+    const [d, ch] = await Promise.all([api("GET", "admin/dashboard"), canSee ? api("GET", "admin/dashboard/charts").catch(() => null) : null]);
     updateBadge(d.open_total);
     const order = ["placed", "confirmed", "packed", "out_for_delivery"];
     return `
@@ -160,6 +161,7 @@
         <div class="stat"><div class="k">Orders to handle</div><div class="v">${d.open_total}</div></div>
         <div class="stat"><div class="k">Customers</div><div class="v">${d.customers_total}</div></div>
       </div>
+      ${ch ? dashCharts(ch) : ""}
       <div class="two-col">
         <div class="panel"><h3>Orders to handle</h3>
           ${order.map((s) => `<a class="kv" href="#/orders?status=${s}"><span>${pill(s)}</span><b>${d.open_by_status[s] || 0}</b></a>`).join("")}
@@ -174,7 +176,17 @@
         </div>
       </div>`;
   }
+  function dashCharts(ch) {
+    return `
+      <div class="panel rep"><div class="rep-head"><h3>Sales, last 30 days <span class="muted">${rupee(ch.total)} · ${ch.orders} order${ch.orders === 1 ? "" : "s"}</span></h3><a class="btn sm ghost" href="#/reports?${new URLSearchParams({ from: ch.from, to: ch.to })}">Full report →</a></div>
+        ${salesChartHtml("chDash", ch.days, false)}</div>
+      <div class="two-col dash-charts">
+        <div class="panel"><h3>Orders by hour of the day <span class="muted">last 30 days</span></h3>${ch.orders ? hoursChartHtml("chHours", ch.hours) : `<p class="muted">No orders yet.</p>`}</div>
+        <div class="panel"><h3>Top products <span class="muted">last 30 days, by sales</span></h3>${hbars(ch.top_products.map((p) => ({ label: p.name, sub: p.size, value: p.sales, title: p.qty + " sold" })))}</div>
+      </div>`;
+  }
   pageDashboard.after = () => {
+    drawCharts();
     const sw = $("#storeOpen");
     if (sw) sw.addEventListener("change", async () => {
       try {
@@ -822,6 +834,7 @@
 
   // ---------- customers ----------
   async function pageCustomers(r) {
+    if (r.id) return pageCustomer(r);
     const q = r.params.get("q") || "";
     const d = await api("GET", "admin/customers" + (q ? "?q=" + encodeURIComponent(q) : ""));
     return `
@@ -831,20 +844,265 @@
         <thead><tr><th>Customer</th><th class="num">Orders</th><th class="num">Spent</th><th class="hide-sm">Last order</th><th class="hide-sm">Joined</th><th></th></tr></thead>
         <tbody>${d.customers.length ? d.customers.map((c) => `
           <tr>
-            <td><b>${esc(c.name || "—")}</b><div class="sub"><a href="tel:+91${esc(c.phone)}">${esc(c.phone)}</a></div></td>
+            <td><a href="#/customers/${c.id}"><b>${esc(c.name || "—")}</b></a><div class="sub"><a href="tel:+91${esc(c.phone)}">${esc(c.phone)}</a></div></td>
             <td class="num"><a href="#/orders?status=&q=${esc(c.phone)}">${c.order_count}</a></td>
             <td class="num">${rupee(c.spent)}</td>
             <td class="hide-sm">${when(c.last_order_at)}</td>
             <td class="hide-sm">${when(c.joined_at)}</td>
-            <td class="num"><button class="btn sm ${c.blocked ? "" : "ghost"}" type="button" data-block="${c.id}" data-blocked="${c.blocked ? 1 : 0}">${c.blocked ? "Unblock" : "Block"}</button></td>
+            <td class="num"><a class="btn sm ghost" href="#/customers/${c.id}">View</a> <button class="btn sm ${c.blocked ? "" : "ghost"}" type="button" data-block="${c.id}" data-blocked="${c.blocked ? 1 : 0}">${c.blocked ? "Unblock" : "Block"}</button></td>
           </tr>`).join("") : `<tr><td colspan="6" class="empty-row">No customers yet.</td></tr>`}</tbody>
       </table></div>`;
   }
-  pageCustomers.after = () => {
+  pageCustomers.after = (r) => {
+    if (r.id) return pageCustomer.after(r);
     $("#custFilters").addEventListener("submit", (e) => {
       e.preventDefault();
       const q = new FormData(e.target).get("q").trim();
       location.hash = "#/customers" + (q ? "?q=" + encodeURIComponent(q) : "");
+    });
+  };
+
+  // ---------- charts (inline SVG, one series, hover tooltip, table view) ----------
+  const charts = {};
+  const compact = (v) => v >= 100000 ? "₹" + +(v / 100000).toFixed(1) + "L" : v >= 10000 ? "₹" + +(v / 1000).toFixed(1) + "K" : "₹" + Math.round(v).toLocaleString("en-IN");
+  const niceStep = (raw) => { const p = Math.pow(10, Math.floor(Math.log10(raw))); for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= raw) return m * p; return 10 * p; };
+  const dayShort = (d) => new Date(d + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  const dayLong = (d) => new Date(d + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+  const monthName = (m) => new Date(m + "-01T00:00:00").toLocaleDateString("en-IN", { month: "short", year: "numeric" });
+  const hourName = (h) => (h % 12 || 12) + (h < 12 ? "am" : "pm");
+
+  // points: [{label (axis), value, tip (html)}]; opts: {money, height, desc}
+  function chartBox(id, points, opts = {}) {
+    charts[id] = { points, opts };
+    return `<div class="chart" id="${id}" data-chart role="img" aria-label="${esc(opts.desc || "Chart")}"></div>`;
+  }
+  function drawChart(el) {
+    const c = charts[el.id];
+    if (!c || !el.isConnected) return;
+    const { points, opts } = c;
+    const W = Math.max(260, el.clientWidth), H = opts.height || 220;
+    const fmt = opts.money ? compact : (v) => Math.round(v).toLocaleString("en-IN");
+    const padL = opts.money ? 56 : 36, padR = 8, padT = 22, padB = 26;
+    const iw = W - padL - padR, ih = H - padT - padB, n = points.length;
+    const max = Math.max(0, ...points.map((p) => p.value));
+    const ticks = opts.money ? 4 : Math.min(4, Math.max(1, max));
+    const step = niceStep((max || 1) / ticks);
+    const top = Math.max(step, Math.ceil(max / step) * step);
+    const y = (v) => padT + ih - (v / top) * ih;
+    const band = iw / n, bw = Math.max(2, Math.min(24, band - 2));
+    let svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true">`;
+    for (let t = 0; t <= top + 1e-9; t += step) {
+      svg += `<line class="grid" x1="${padL}" x2="${W - padR}" y1="${y(t) + .5}" y2="${y(t) + .5}"/><text class="ax" x="${padL - 8}" y="${y(t) + 4}" text-anchor="end">${fmt(t)}</text>`;
+    }
+    svg += `<rect class="hov" x="0" y="${padT}" width="0" height="${ih}" rx="4"/>`;
+    const every = Math.ceil(n / Math.max(1, Math.floor(iw / 58)));
+    let peak = -1;
+    points.forEach((p, i) => { if (p.value > 0 && (peak < 0 || p.value > points[peak].value)) peak = i; });
+    points.forEach((p, i) => {
+      const x = padL + band * i + (band - bw) / 2;
+      if (p.value > 0) {
+        const y0 = padT + ih, yt = y(p.value), r = Math.min(4, bw / 2, y0 - yt);
+        svg += `<path class="bar" d="M${x},${y0}V${yt + r}Q${x},${yt} ${x + r},${yt}H${x + bw - r}Q${x + bw},${yt} ${x + bw},${yt + r}V${y0}Z"/>`;
+      }
+      if (i % every === 0) svg += `<text class="ax" x="${padL + band * i + band / 2}" y="${H - 8}" text-anchor="middle">${esc(p.label)}</text>`;
+    });
+    if (peak >= 0) {
+      const px = Math.min(Math.max(padL + band * peak + band / 2, padL + 24), W - padR - 24);
+      svg += `<text class="peak" x="${px}" y="${y(points[peak].value) - 6}" text-anchor="middle">${fmt(points[peak].value)}</text>`;
+    }
+    points.forEach((p, i) => { svg += `<rect class="hit" data-i="${i}" x="${padL + band * i}" y="${padT}" width="${band}" height="${ih + padB}"/>`; });
+    svg += `</svg><div class="chart-tip" hidden></div>`;
+    el.innerHTML = svg;
+    const tip = el.querySelector(".chart-tip"), hov = el.querySelector(".hov");
+    const show = (i) => {
+      const p = points[i];
+      tip.innerHTML = p.tip; tip.hidden = false;
+      hov.setAttribute("x", padL + band * i + (band - Math.min(band, bw + 8)) / 2); hov.setAttribute("width", Math.min(band, bw + 8));
+      const cx = padL + band * i + band / 2;
+      tip.style.left = Math.min(Math.max(cx - tip.offsetWidth / 2, 0), W - tip.offsetWidth) + "px";
+      tip.style.top = Math.max(0, y(p.value) - tip.offsetHeight - 10) + "px";
+    };
+    const hide = () => { tip.hidden = true; hov.setAttribute("width", 0); };
+    el.querySelectorAll(".hit").forEach((h) => {
+      h.addEventListener("pointerenter", () => show(Number(h.dataset.i)));
+      h.addEventListener("pointerdown", () => show(Number(h.dataset.i)));
+    });
+    el.querySelector("svg").addEventListener("pointerleave", hide);
+  }
+  function drawCharts() { $$(".chart[data-chart]").forEach(drawChart); }
+  let chartResize;
+  window.addEventListener("resize", () => { clearTimeout(chartResize); chartResize = setTimeout(drawCharts, 150); });
+
+  // Ranked horizontal bars (HTML), value at the bar tip.
+  function hbars(rows, money = true) {
+    if (!rows.length) return `<p class="muted">Nothing sold in this period yet.</p>`;
+    const max = Math.max(...rows.map((r) => r.value)) || 1;
+    return `<div class="hbars">${rows.map((r) => `
+      <div class="hbar" title="${esc(r.title || "")}"><span class="hb-name">${esc(r.label)}${r.sub ? ` <small>${esc(r.sub)}</small>` : ""}</span>
+        <span class="hb-track"><i style="width:calc((100% - 76px) * ${(r.value / max).toFixed(4)})"></i><b>${money ? rupee(r.value) : r.value.toLocaleString("en-IN")}</b></span></div>`).join("")}</div>`;
+  }
+  const tableView = (head, rows) => `<details class="chart-table"><summary>Show as table</summary><div class="table-wrap"><table class="t"><thead><tr>${head.map((h, i) => `<th class="${i ? "num" : ""}">${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((v, i) => `<td class="${i ? "num" : ""}">${esc(v)}</td>`).join("")}</tr>`).join("")}</tbody></table></div></details>`;
+
+  function salesChartHtml(id, rows, monthly) {
+    const pts = rows.map((r) => ({
+      label: monthly ? monthName(r.month) : dayShort(r.date), value: r.total,
+      tip: `<b>${esc(monthly ? monthName(r.month) : dayLong(r.date))}</b><br>${rupee(r.total)} · ${r.orders} order${r.orders === 1 ? "" : "s"}`
+    }));
+    return chartBox(id, pts, { money: true, desc: "Sales by " + (monthly ? "month" : "day") }) +
+      tableView([monthly ? "Month" : "Date", "Orders", "Sales"], rows.map((r) => [monthly ? monthName(r.month) : dayLong(r.date), r.orders, rupee(r.total)]));
+  }
+  function hoursChartHtml(id, hours) {
+    const pts = hours.map((h) => ({ label: hourName(h.hour), value: h.orders, tip: `<b>${hourName(h.hour)} – ${hourName((h.hour + 1) % 24)}</b><br>${h.orders} order${h.orders === 1 ? "" : "s"} · ${rupee(h.total)}` }));
+    return chartBox(id, pts, { height: 190, desc: "Orders by hour of the day" }) +
+      tableView(["Hour", "Orders", "Sales"], hours.filter((h) => h.orders).map((h) => [hourName(h.hour) + " – " + hourName((h.hour + 1) % 24), h.orders, rupee(h.total)]));
+  }
+
+  // ---------- reports ----------
+  const isoDate = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  function presetRange(k) {
+    const now = new Date(); const t = isoDate(now);
+    const back = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return isoDate(d); };
+    if (k === "today") return [t, t];
+    if (k === "yesterday") return [back(1), back(1)];
+    if (k === "7") return [back(6), t];
+    if (k === "30") return [back(29), t];
+    if (k === "month") return [t.slice(0, 8) + "01", t];
+    if (k === "lastmonth") { const a = new Date(now.getFullYear(), now.getMonth() - 1, 1), b = new Date(now.getFullYear(), now.getMonth(), 0); return [isoDate(a), isoDate(b)]; }
+    if (k === "fy") { const y = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1; return [y + "-04-01", t]; }
+    return null;
+  }
+  const PRESETS = [["today", "Today"], ["yesterday", "Yesterday"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["month", "This month"], ["lastmonth", "Last month"], ["fy", "This financial year"]];
+  function downloadCsv(name, rows) {
+    const blob = new Blob(["﻿" + rows.map((r) => r.map(csvCell).join(",")).join("\r\n")], { type: "text/csv" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  const pct = (a, b) => b ? (Math.round((a / b) * 1000) / 10) + "%" : "0%";
+
+  async function pageReports(r) {
+    const def = presetRange("month");
+    const from = r.params.get("from") || def[0], to = r.params.get("to") || def[1];
+    const basis = r.params.get("basis") === "delivered" ? "delivered" : "placed";
+    const d = await api("GET", `admin/reports?from=${from}&to=${to}&basis=${basis}`);
+    const s = d.summary;
+    const monthly = d.by_day.length > 62;
+    const timeRows = monthly ? d.by_month : d.by_day;
+    const sumCat = d.categories.reduce((a, c) => a + c.sales, 0);
+    const gstTot = d.gst.reduce((a, g) => ({ taxable: a.taxable + g.taxable, cgst: a.cgst + g.cgst, sgst: a.sgst + g.sgst, tax: a.tax + g.tax, total: a.total + g.total }), { taxable: 0, cgst: 0, sgst: 0, tax: 0, total: 0 });
+    const r2 = (v) => Math.round(v * 100) / 100;
+    const csv = {
+      sales: [[monthly ? "Month" : "Date", "Orders", "Items (₹)", "Delivery & fees (₹)", "Tips (₹)", "Total (₹)"]].concat(timeRows.map((x) => [monthly ? x.month : x.date, x.orders, x.items, x.fees, x.tips, x.total])),
+      products: [["Product", "Size", "Qty sold", "Orders", "Sales (₹)"]].concat(d.products.map((p) => [p.name, p.size, p.qty, p.orders, p.sales])),
+      categories: [["Category", "Qty sold", "Sales (₹)", "Share"]].concat(d.categories.map((c) => [c.category, c.qty, c.sales, pct(c.sales, sumCat)])),
+      payments: [["Payment", "Orders", "Total (₹)"]].concat(d.payments.map((p) => [p.method, p.orders, p.total])),
+      gst: [["GST rate %", "Taxable value (₹)", "CGST (₹)", "SGST (₹)", "Total tax (₹)", "Sales incl. GST (₹)"]].concat(d.gst.map((g) => [g.rate, g.taxable, g.cgst, g.sgst, g.tax, g.total]), [["Total", r2(gstTot.taxable), r2(gstTot.cgst), r2(gstTot.sgst), r2(gstTot.tax), r2(gstTot.total)]]),
+      hsn: [["HSN", "GST rate %", "Qty", "Taxable value (₹)", "CGST (₹)", "SGST (₹)", "Sales incl. GST (₹)"]].concat(d.hsn.map((h) => [h.hsn || "Not set", h.rate, h.qty, h.taxable, h.cgst, h.sgst, h.total]))
+    };
+    pageReports.csv = csv; pageReports.range = `${d.from}_to_${d.to}`;
+    pageReports.summaryRows = [["Report", `${d.from} to ${d.to}`], ["Counting", basis === "delivered" ? "Delivered orders" : "All orders except cancelled"],
+      ["Sales (₹)", s.total], ["Orders", s.orders], ["Average order (₹)", s.avg_order], ["Items value (₹)", s.items], ["Delivery & fees (₹)", s.fees], ["Tips (₹)", s.tips],
+      ["Units sold", s.units], ["Customers who ordered", s.customers], ["New sign-ups", s.new_customers], ["Cancelled orders", s.cancelled_orders], ["Cancelled value (₹)", s.cancelled_total]];
+    const active = PRESETS.find(([k]) => { const p = presetRange(k); return p[0] === d.from && p[1] === d.to; });
+    const dl = (k) => `<button class="btn sm ghost" type="button" data-csv="${k}">⬇ CSV</button>`;
+    const sec = (title, k, body, sub = "") => `<div class="panel rep"><div class="rep-head"><h3>${title}${sub ? ` <span class="muted">${sub}</span>` : ""}</h3>${dl(k)}</div>${body}</div>`;
+    const tbl = (head, rows, foot) => `<div class="table-wrap"><table class="t"><thead><tr>${head.map((h, i) => `<th class="${i && !h.startsWith("!") ? "num" : ""}">${esc(h.replace(/^!/, ""))}</th>`).join("")}</tr></thead><tbody>${rows.length ? rows.join("") : `<tr><td colspan="${head.length}" class="empty-row">Nothing in this period.</td></tr>`}</tbody>${foot || ""}</table></div>`;
+    return `
+      <div class="page-head"><h1>Reports</h1><div class="actions"><button class="btn sm" type="button" id="csvAll">⬇ Download full report</button></div></div>
+      <div class="tabs">${PRESETS.map(([k, t]) => `<a class="chip ${active && active[0] === k ? "on" : ""}" href="#/reports?${new URLSearchParams({ from: presetRange(k)[0], to: presetRange(k)[1], basis })}">${t}</a>`).join("")}</div>
+      <form class="filters" id="repFilters">
+        <label class="inline">From <input type="date" name="from" value="${esc(d.from)}" required></label>
+        <label class="inline">To <input type="date" name="to" value="${esc(d.to)}" required></label>
+        <select name="basis" aria-label="Which orders to count"><option value="placed" ${basis === "placed" ? "selected" : ""}>All orders except cancelled</option><option value="delivered" ${basis === "delivered" ? "selected" : ""}>Delivered orders only</option></select>
+        <button class="btn sm" type="submit">Show</button>
+      </form>
+      <div class="stats">
+        <div class="stat"><div class="k">Sales</div><div class="v">${rupee(s.total)}</div><div class="d">${s.orders} order${s.orders === 1 ? "" : "s"}</div></div>
+        <div class="stat"><div class="k">Average order</div><div class="v">${rupee(s.avg_order)}</div><div class="d">${s.units.toLocaleString("en-IN")} items sold</div></div>
+        <div class="stat"><div class="k">Customers who ordered</div><div class="v">${s.customers}</div><div class="d">${s.new_customers} new sign-up${s.new_customers === 1 ? "" : "s"}</div></div>
+        <div class="stat"><div class="k">Cancelled</div><div class="v">${s.cancelled_orders}</div><div class="d">${rupee(s.cancelled_total)} not sold</div></div>
+      </div>
+      <div class="panel rep"><div class="rep-head"><h3>Sales by ${monthly ? "month" : "day"} <span class="muted">${esc(dayShort(d.from))} – ${esc(dayShort(d.to))}</span></h3>${dl("sales")}</div>
+        ${s.orders ? salesChartHtml("chSales", timeRows, monthly) : `<p class="muted">No orders in this period.</p>`}
+        <div class="rep-split"><div class="kv"><span>Items</span><b>${rupee(s.items)}</b></div><div class="kv"><span>Delivery, handling & small-cart fees</span><b>${rupee(s.fees)}</b></div><div class="kv"><span>Tips for partners</span><b>${rupee(s.tips)}</b></div><div class="kv"><span>Customers saved vs MRP</span><b>${rupee(s.savings)}</b></div></div>
+      </div>
+      <div class="two-col">
+        ${sec("Best-selling products", "products", hbars(d.products.slice(0, 10).map((p) => ({ label: p.name, sub: p.size, value: p.sales, title: `${p.qty} sold in ${p.orders} order(s)` }))) +
+          (d.products.length ? tableView(["Product", "Qty", "Orders", "Sales"], d.products.map((p) => [p.name + (p.size ? " · " + p.size : ""), p.qty, p.orders, rupee(p.sales)])) : ""), "by sales")}
+        ${sec("Categories", "categories", tbl(["Category", "Qty", "Sales", "Share"], d.categories.map((c) => `<tr><td>${esc(c.category)}</td><td class="num">${c.qty}</td><td class="num">${rupee(c.sales)}</td><td class="num">${pct(c.sales, sumCat)}</td></tr>`)))}
+      </div>
+      <div class="two-col">
+        ${sec("Payments", "payments", tbl(["Payment", "Orders", "Total"], d.payments.map((p) => `<tr><td>${esc(p.method)}</td><td class="num">${p.orders}</td><td class="num">${rupee(p.total)}</td></tr>`)))}
+        ${sec("GST summary", "gst", tbl(["Rate", "Taxable", "CGST", "SGST", "Total"], d.gst.map((g) => `<tr><td>${g.rate}%</td><td class="num">${rupee(g.taxable)}</td><td class="num">${rupee(g.cgst)}</td><td class="num">${rupee(g.sgst)}</td><td class="num">${rupee(g.total)}</td></tr>`),
+          d.gst.length ? `<tfoot><tr><th>Total</th><th class="num">${rupee(gstTot.taxable)}</th><th class="num">${rupee(gstTot.cgst)}</th><th class="num">${rupee(gstTot.sgst)}</th><th class="num">${rupee(gstTot.total)}</th></tr></tfoot>` : "") +
+          `<p class="hint">Item prices include GST, worked out the same way as on invoices. Delivery fees and tips are not included.</p>`, "on items")}
+      </div>
+      ${sec("HSN summary", "hsn", tbl(["!HSN", "Rate", "Qty", "Taxable", "CGST", "SGST", "Total"], d.hsn.map((h) => `<tr><td>${h.hsn ? esc(h.hsn) : `<span class="muted">Not set</span>`}</td><td class="num">${h.rate}%</td><td class="num">${h.qty}</td><td class="num">${rupee(h.taxable)}</td><td class="num">${rupee(h.cgst)}</td><td class="num">${rupee(h.sgst)}</td><td class="num">${rupee(h.total)}</td></tr>`)), "for GST returns")}`;
+  }
+  pageReports.after = () => {
+    drawCharts();
+    $("#repFilters").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      location.hash = "#/reports?" + new URLSearchParams({ from: f.get("from"), to: f.get("to"), basis: f.get("basis") });
+    });
+    $$("[data-csv]").forEach((b) => b.addEventListener("click", () => downloadCsv(`${b.dataset.csv}-${pageReports.range}.csv`, pageReports.csv[b.dataset.csv])));
+    $("#csvAll").addEventListener("click", () => {
+      const c = pageReports.csv; let rows = [["Summary"]].concat(pageReports.summaryRows);
+      [["Sales", "sales"], ["Best-selling products", "products"], ["Categories", "categories"], ["Payments", "payments"], ["GST summary", "gst"], ["HSN summary", "hsn"]].forEach(([t, k]) => { rows = rows.concat([[], [t]], c[k]); });
+      downloadCsv(`report-${pageReports.range}.csv`, rows);
+    });
+  };
+
+  // ---------- customer details ----------
+  async function pageCustomer(r) {
+    const d = await api("GET", "admin/customers/" + r.id);
+    const c = d.customer, s = d.stats;
+    const open = d.orders.filter((o) => !["delivered", "cancelled"].includes(o.status)).length;
+    return `
+      <div class="page-head"><h1><a class="back" href="#/customers" aria-label="Back to customers">←</a> ${esc(c.name || "Customer")} ${c.blocked ? pill("cancelled", "Blocked") : ""}</h1>
+        <div class="actions">
+          <a class="btn sm ghost" href="tel:+91${esc(c.phone)}">📞 Call</a>
+          <a class="btn sm ghost" href="https://wa.me/91${esc(c.phone)}" target="_blank" rel="noopener">WhatsApp</a>
+          <button class="btn sm ${c.blocked ? "" : "ghost"}" type="button" data-block="${c.id}" data-blocked="${c.blocked ? 1 : 0}">${c.blocked ? "Unblock" : "Block"}</button>
+        </div></div>
+      <div class="stats">
+        <div class="stat"><div class="k">Orders</div><div class="v">${s.orders}</div><div class="d">${s.delivered} delivered${s.cancelled ? ` · ${s.cancelled} cancelled` : ""}</div></div>
+        <div class="stat"><div class="k">Total spent</div><div class="v">${rupee(s.spent)}</div><div class="d">on delivered orders</div></div>
+        <div class="stat"><div class="k">Average order</div><div class="v">${rupee(s.avg_order)}</div><div class="d">delivered orders</div></div>
+        <div class="stat"><div class="k">Open orders</div><div class="v">${open}</div><div class="d">${rupee(s.open_value)} on the way</div></div>
+      </div>
+      <div class="two-col">
+        <div class="panel"><h3>Details</h3>
+          <div class="kv"><span>Phone</span><b><a href="tel:+91${esc(c.phone)}">${esc(c.phone)}</a></b></div>
+          <div class="kv"><span>Joined</span><b>${when(c.joined_at)}</b></div>
+          <div class="kv"><span>Last login</span><b>${when(c.last_login_at)}</b></div>
+          <div class="kv"><span>First order</span><b>${when(s.first_order_at)}</b></div>
+          <div class="kv"><span>Last order</span><b>${when(s.last_order_at)}</b></div>
+          <form id="custNote" style="margin-top:12px">
+            <div class="field"><label for="cNote">Private note <span class="muted">(only staff see this)</span></label>
+              <textarea id="cNote" name="note" rows="3" maxlength="500" placeholder="e.g. Prefers evening delivery. Ring the bell twice.">${esc(c.note)}</textarea></div>
+            <button class="btn sm" type="submit">Save note</button>
+          </form>
+        </div>
+        <div class="panel"><h3>Addresses</h3>
+          ${d.addresses.length ? d.addresses.map((a) => `<div class="kv"><span><b>${esc(a.label)}</b><br><span class="muted">${esc(a.line)}${a.pincode && !a.line.includes(a.pincode) ? " · " + esc(a.pincode) : ""}</span></span>${a.has_location ? `<a class="btn sm ghost" href="https://maps.google.com/?q=${a.lat},${a.lng}" target="_blank" rel="noopener">Map</a>` : ""}</div>`).join("") : `<p class="muted">No saved addresses.</p>`}
+          <h3 style="margin-top:16px">Usually buys</h3>
+          ${d.top_products.length ? d.top_products.map((p) => `<div class="kv"><span>${esc(p.name)} <span class="muted">${esc(p.size)}</span></span><b>${p.times}× · ${p.qty} pcs</b></div>`).join("") : `<p class="muted">Nothing bought yet.</p>`}
+        </div>
+      </div>
+      <div class="panel rep"><h3>Orders <span class="muted">(${d.orders.length})</span></h3>
+        <div class="table-wrap"><table class="t">
+          <thead><tr><th>Order</th><th class="hide-sm">Placed</th><th class="hide-sm">Delivery</th><th class="num">Total</th><th class="hide-sm">Payment</th><th>Status</th></tr></thead>
+          <tbody>${d.orders.length ? d.orders.map((o) => `<tr class="click" data-order="${o.id}"><td><b>${esc(o.number)}</b></td><td class="hide-sm">${when(o.created_at)}</td><td class="hide-sm">${esc(o.slot)}</td><td class="num">${rupee(o.total)}</td><td class="hide-sm">${esc(o.payment)}${o.paid ? " · Paid" : ""}</td><td>${pill(o.status)}</td></tr>`).join("") : `<tr><td colspan="6" class="empty-row">No orders yet.</td></tr>`}</tbody>
+        </table></div></div>`;
+  }
+  pageCustomer.after = (r) => {
+    $("#custNote").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = e.target.querySelector("button"); btn.disabled = true;
+      try { await api("PATCH", "admin/customers/" + r.id, { note: $("#cNote").value }); toast("Note saved"); }
+      catch (err) { toast(err.message); } finally { btn.disabled = false; }
     });
   };
 

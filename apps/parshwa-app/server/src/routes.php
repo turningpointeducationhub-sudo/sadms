@@ -4,7 +4,7 @@ declare(strict_types=1);
 /** [method, path pattern, handler]. {id} matches a number. */
 function routes(): array
 {
-    return array_merge(admin_ops_routes(), phase2_routes(), base_routes());
+    return array_merge(admin_ops_routes(), phase2_routes(), phase3_routes(), base_routes());
 }
 
 function base_routes(): array
@@ -331,7 +331,16 @@ function base_routes(): array
         }],
         ['PATCH', '/admin/customers/{id}', function ($id) {
             require_admin();
-            $blocked = input_bool(body(), 'blocked');
+            $b = body();
+            if (!one('SELECT id FROM customers WHERE id = ?', [$id])) {
+                fail(404, 'not_found', 'Customer not found.');
+            }
+            if (array_key_exists('note', $b)) {
+                $note = (string) input_str($b, 'note', 500, false);
+                q('UPDATE customers SET note = ? WHERE id = ?', [$note, $id]);
+                log_activity('customer.note', 'customer', $id, 'Updated note');
+            }
+            $blocked = input_bool($b, 'blocked');
             if ($blocked !== null) {
                 $c = one('SELECT phone FROM customers WHERE id = ?', [$id]);
                 log_activity($blocked ? 'customer.block' : 'customer.unblock', 'customer', $id, ($blocked ? 'Blocked ' : 'Unblocked ') . ($c['phone'] ?? "#$id"));

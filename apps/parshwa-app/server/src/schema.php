@@ -287,6 +287,7 @@ function schema_upgrade(): array
         ['products', 'gst_rate', 'DECIMAL(5,2) NOT NULL DEFAULT 0'],
         ['addresses', 'pincode', "VARCHAR(6) NOT NULL DEFAULT ''"],
         ['orders', 'address_pin', "VARCHAR(6) NOT NULL DEFAULT ''"],
+        ['customers', 'note', "VARCHAR(500) NOT NULL DEFAULT ''"],
     ];
     foreach ($columns as [$table, $column, $type]) {
         if (!column_exists($table, $column)) {
