@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Builds data.js from a product CSV (for example the product list exported from SADMS).
+// Builds data.js from a product CSV (your product list and selling prices for this app).
 //
 //   node import-products.mjs products.csv
 //
@@ -7,7 +7,7 @@
 //   sku, name, category, brand, price, mrp
 // Optional columns:
 //   size (pack size such as "500 g"), emoji (picture shown on the card)
-// "price" is what the customer pays (the SADMS retailer price); "mrp" is the printed MRP.
+// "price" is what the customer pays in this app; "mrp" is the printed MRP.
 // Categories and their order come from the CSV. The company name and address placeholder
 // already in data.js are kept.
 import { readFileSync, writeFileSync } from "node:fs";

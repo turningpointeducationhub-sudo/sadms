@@ -62,9 +62,9 @@ h1, h2, h3 { margin: 0; }
 .logo-text small { font-size: 11px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; color: var(--ink-2); }
 .eta {
   background: none; border: 0; text-align: left; padding: 4px 0; display: flex; flex-direction: column;
-  min-width: 0; max-width: 240px; flex-shrink: 1;
+  min-width: 0; max-width: 270px; flex-shrink: 1;
 }
-.eta-time { font-weight: 800; font-size: 17px; }
+.eta-time { font-weight: 800; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .eta-addr { font-size: 13px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .search {
   flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0;
@@ -340,7 +340,7 @@ main { max-width: 1240px; margin: 0 auto; padding: 20px 16px 120px; outline: non
   .hero { padding: 20px; min-height: 0; }
   .hero-art { display: none; }
   .promo-row { grid-template-columns: 1fr; }
-  .promo { min-height: 0; flex-direction: row; align-items: center; gap: 12px; }
+  .promo { min-height: 0; flex-direction: row; align-items: center; justify-content: flex-start; gap: 12px; }
   .cat-grid { grid-template-columns: repeat(4, 1fr); gap: 10px; }
   .cat-tile .pic { font-size: 30px; border-radius: 12px; }
   .cat-tile span { font-size: 11px; }

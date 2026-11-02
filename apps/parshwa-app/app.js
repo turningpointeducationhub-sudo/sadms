@@ -7,19 +7,28 @@
   const byId = new Map(products.map((p) => [p.id, p]));
   const catById = new Map(categories.map((c) => [c.id, c]));
 
-  const FREE_DELIVERY_AT = 500;
-  const DELIVERY_FEE = 40;
-  const MIN_ORDER = 100;
+  // Charges (change these to set your own rules)
+  const FREE_DELIVERY_AT = 199;   // free delivery when items total reaches this
+  const DELIVERY_FEE = 30;        // delivery fee below that
+  const HANDLING_FEE = 4;         // per order
+  const SMALL_CART_BELOW = 99;    // small-cart fee applies below this items total
+  const SMALL_CART_FEE = 20;
+  const TIPS = [0, 20, 30, 50];
+  // Delivery slots: 2-hour windows every day between these hours; today's slots need this much notice.
+  const OPEN_HOUR = 8;
+  const CLOSE_HOUR = 22;
+  const SLOT_HOURS = 2;
+  const NOTICE_HOURS = 1;
+  const DAYS_AHEAD = 3;
   // Status steps. "at" is seconds after ordering: the prototype moves through them quickly so the flow can be seen.
   const STAGES = [
     { at: 0, title: "Order placed", note: "We have received your order" },
     { at: 6, title: "Order confirmed", note: "Parshwa Trading Company has accepted your order" },
-    { at: 14, title: "Packed", note: "Your items are packed at our warehouse" },
-    { at: 24, title: "Out for delivery", note: "Your order is on the delivery vehicle" },
+    { at: 14, title: "Packed", note: "Your items are packed and ready" },
+    { at: 24, title: "Out for delivery", note: "Your delivery partner is on the way" },
     { at: 36, title: "Delivered", note: "Delivered. Thank you!" }
   ];
   const DRIVERS = ["Ravi K.", "Imran S.", "Deepak M.", "Suresh P.", "Arjun R."];
-  const SLOT_TIMES = [["morning", "9 AM – 1 PM"], ["evening", "3 PM – 7 PM"]];
 
   // ---------- storage ----------
   const store = {
@@ -42,7 +51,8 @@
     orders: store.get("orders", []),
     payment: "upi",
     slotId: null,
-    note: ""
+    note: "",
+    tip: 0
   };
   function save() {
     store.set("cart", state.cart);
@@ -68,34 +78,36 @@
     toast._t = setTimeout(() => t.classList.remove("show"), 1800);
   }
 
-  // ---------- delivery slots (next 3 delivery days, Sundays closed) ----------
-  function deliveryDays() {
-    const days = [];
-    const d = new Date();
-    d.setHours(0, 0, 0, 0);
-    while (days.length < 3) {
-      d.setDate(d.getDate() + 1);
-      if (d.getDay() !== 0) days.push(new Date(d));
-    }
-    return days;
-  }
+  // ---------- delivery slots (every day, 2-hour windows) ----------
+  const hourText = (h) => (h % 12 || 12) + (h < 12 || h === 24 ? " AM" : " PM");
   function dayLabel(d) {
-    const tomorrow = new Date(); tomorrow.setHours(0, 0, 0, 0); tomorrow.setDate(tomorrow.getDate() + 1);
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const diff = Math.round((d - today) / 86400000);
     const date = d.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
-    return d.getTime() === tomorrow.getTime() ? "Tomorrow, " + date : date;
+    return diff === 0 ? "Today" : diff === 1 ? "Tomorrow, " + date : date;
   }
   function slots() {
-    return deliveryDays().flatMap((d) => SLOT_TIMES.map(([k, t]) => ({
-      id: d.toISOString().slice(0, 10) + "-" + k, day: dayLabel(d), time: t, label: dayLabel(d) + " · " + t
-    })));
+    const now = new Date();
+    const out = [];
+    for (let i = 0; i < DAYS_AHEAD; i++) {
+      const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + i);
+      for (let h = OPEN_HOUR; h + SLOT_HOURS <= CLOSE_HOUR; h += SLOT_HOURS) {
+        const start = new Date(d); start.setHours(h);
+        if (start - now < NOTICE_HOURS * 3600000) continue;
+        const time = hourText(h) + " – " + hourText(h + SLOT_HOURS);
+        const day = dayLabel(d);
+        out.push({ id: d.toDateString() + "@" + h, day, time, label: day + ", " + time });
+      }
+    }
+    return out;
   }
   function currentSlot() {
     const all = slots();
-    return all.find((s) => s.id === state.slotId) || all[0];
+    return all.find((x) => x.id === state.slotId) || all[0];
   }
   function nextDeliveryText() {
-    const day = currentSlot().day;
-    return day.startsWith("Tomorrow") ? "Delivery tomorrow" : "Delivery on " + day;
+    const x = currentSlot();
+    return (x.day === "Today" ? "Delivery today, " : x.day.startsWith("Tomorrow") ? "Delivery tomorrow, " : "Delivery " + x.day + ", ") + x.time;
   }
 
   // ---------- cart ----------
@@ -112,12 +124,16 @@
       .map(([id, q]) => ({ p: byId.get(id), q }))
       .filter((l) => l.p);
   }
-  function bill(lines = cartLines()) {
+  function bill(lines = cartLines(), tip = state.tip) {
     const items = lines.reduce((s, l) => s + l.p.price * l.q, 0);
     const mrp = lines.reduce((s, l) => s + l.p.mrp * l.q, 0);
     const count = lines.reduce((s, l) => s + l.q, 0);
-    const delivery = items === 0 || items >= FREE_DELIVERY_AT ? 0 : DELIVERY_FEE;
-    return { items, mrp, count, delivery, total: items + delivery, saved: mrp - items };
+    const empty = items === 0;
+    const delivery = empty || items >= FREE_DELIVERY_AT ? 0 : DELIVERY_FEE;
+    const handling = empty ? 0 : HANDLING_FEE;
+    const smallCart = !empty && items < SMALL_CART_BELOW ? SMALL_CART_FEE : 0;
+    tip = empty ? 0 : tip;
+    return { items, mrp, count, delivery, handling, smallCart, tip, total: items + delivery + handling + smallCart + tip, saved: mrp - items };
   }
 
   function control(p) {
@@ -195,14 +211,14 @@
       <section class="hero">
         <div>
           <h1>${esc(company.name)}</h1>
-          <p>${esc(company.tagline)}. Order today and get it ${esc(currentSlot().day.startsWith("Tomorrow") ? "tomorrow" : "on " + currentSlot().day)}. Free delivery on orders above ${rupee(FREE_DELIVERY_AT)}.</p>
+          <p>${esc(company.tagline)}. Pick a delivery time that suits you, every day from ${hourText(OPEN_HOUR)} to ${hourText(CLOSE_HOUR)}. Free delivery on orders above ${rupee(FREE_DELIVERY_AT)}.</p>
           <a class="btn" href="#/c/${encodeURIComponent(categories[0].id)}">Shop now</a>
         </div>
         <div class="hero-art" aria-hidden="true">🚚📦</div>
       </section>
       <div class="promo-row">
-        <div class="promo"><span class="big">📅</span><div><b>Scheduled delivery</b><br><span>Choose a morning or evening slot that suits you</span></div></div>
-        <div class="promo"><span class="big">🏷️</span><div><b>Below MRP</b><br><span>Distributor prices on every product</span></div></div>
+        <div class="promo"><span class="big">📅</span><div><b>Delivery when you want</b><br><span>Choose a 2-hour slot today or later, 7 days a week</span></div></div>
+        <div class="promo"><span class="big">🏷️</span><div><b>Best prices</b><br><span>Great offers below MRP on everyday products</span></div></div>
         <div class="promo"><span class="big">🚚</span><div><b>Free delivery</b><br><span>On every order above ${rupee(FREE_DELIVERY_AT)}</span></div></div>
       </div>
       <section class="section">
@@ -278,14 +294,23 @@
       <h3>Bill details</h3>
       <div class="bill-row"><span>Items total ${b.saved > 0 ? `<s class="muted">${rupee(b.mrp)}</s>` : ""}</span><span>${rupee(b.items)}</span></div>
       <div class="bill-row"><span>Delivery charge</span><span>${b.delivery ? rupee(b.delivery) : `<span class="free">FREE</span>`}</span></div>
+      ${b.handling ? `<div class="bill-row"><span>Handling charge</span><span>${rupee(b.handling)}</span></div>` : ""}
+      ${b.smallCart ? `<div class="bill-row"><span>Small cart charge <small>(below ${rupee(SMALL_CART_BELOW)})</small></span><span>${rupee(b.smallCart)}</span></div>` : ""}
+      ${b.tip ? `<div class="bill-row"><span>Tip for delivery partner</span><span>${rupee(b.tip)}</span></div>` : ""}
       <div class="bill-row total"><span>Grand total</span><span>${rupee(b.total)}</span></div>
-      <div class="muted" style="font-size:12px;margin-top:4px">Prices include GST. A GST invoice is sent with your delivery.</div>
+      <div class="muted" style="font-size:12px;margin-top:4px">Prices include all taxes.</div>
     </div>`;
   }
   function freeDeliveryNudge(b) {
     if (b.items >= FREE_DELIVERY_AT) return `<div class="saving">🎉 You get FREE delivery${b.saved > 0 ? ` and save ${rupee(b.saved)} on MRP` : ""}</div>`;
     const pct = Math.round((b.items / FREE_DELIVERY_AT) * 100);
     return `<div class="panel"><div class="muted">Add items worth <b>${rupee(FREE_DELIVERY_AT - b.items)}</b> more for FREE delivery</div><div class="progress"><i style="width:${pct}%"></i></div></div>`;
+  }
+  function tipPanel() {
+    return `<div class="panel"><h3>Tip your delivery partner</h3>
+      <p class="muted" style="margin:0 0 10px">The whole tip goes to your delivery partner.</p>
+      <div class="tips">${TIPS.map((t) => `<button class="chip ${state.tip === t ? "on" : ""}" type="button" data-tip="${t}">${t ? rupee(t) : "No tip"}</button>`).join("")}</div>
+    </div>`;
   }
   function slotSummary() {
     const s = currentSlot();
@@ -301,11 +326,10 @@
     const s = currentSlot();
     const pays = [
       ["upi", "📱", "UPI", "Pay with any UPI app"],
-      ["cod", "💵", "Cash on delivery", "Pay when your order arrives"],
-      ["credit", "📒", "Credit account", "Add to your account with Parshwa Trading Company"]
+      ["card", "💳", "Credit / Debit card", "Visa, Mastercard, RuPay"],
+      ["cod", "💵", "Cash on delivery", "Pay when your order arrives"]
     ];
     const byDay = slots().reduce((m, x) => { (m[x.day] = m[x.day] || []).push(x); return m; }, {});
-    const short = b.items < MIN_ORDER;
     return `<div class="checkout">
       <div class="stack">
         <h1>Checkout</h1>
@@ -315,14 +339,15 @@
           <button class="btn ghost" type="button" data-address style="height:38px">Change</button></div>
         </div>
         <div class="panel">
-          <h3>Choose a delivery slot</h3>
+          <h3>Choose a delivery time</h3>
           ${Object.entries(byDay).map(([day, list]) => `<div style="margin-bottom:10px"><div class="muted" style="font-weight:700;margin-bottom:6px">${esc(day)}</div>
             <div class="tips">${list.map((x) => `<button class="chip ${x.id === s.id ? "on" : ""}" type="button" data-slot="${esc(x.id)}">${esc(x.time)}</button>`).join("")}</div></div>`).join("")}
         </div>
         <div class="panel">
           <h3>Note for delivery (optional)</h3>
-          <div class="field" style="margin:0"><textarea id="orderNote" rows="2" maxlength="200" placeholder="e.g. Call before arriving, deliver at back gate">${esc(state.note)}</textarea></div>
+          <div class="field" style="margin:0"><textarea id="orderNote" rows="2" maxlength="200" placeholder="e.g. Leave at the door, don't ring the bell">${esc(state.note)}</textarea></div>
         </div>
+        ${tipPanel()}
         <div class="panel">
           <h3>Payment method</h3>
           ${pays.map(([k, ico, t, d]) => `<label class="opt ${state.payment === k ? "on" : ""}"><input type="radio" name="pay" value="${k}" ${state.payment === k ? "checked" : ""}><span class="ico">${ico}</span><span><div class="t">${t}</div><div class="d">${d}</div></span></label>`).join("")}
@@ -336,8 +361,7 @@
         </div>
         ${freeDeliveryNudge(b)}
         ${billPanel(b)}
-        ${short ? `<div class="panel muted">Minimum order is ${rupee(MIN_ORDER)}. Add ${rupee(MIN_ORDER - b.items)} more to place your order.</div>` : ""}
-        <button class="btn block split" type="button" id="placeOrder" ${short ? "disabled" : ""}>
+        <button class="btn block split" type="button" id="placeOrder">
           <span class="sm">${rupee(b.total)}<small>TOTAL</small></span><span>Place order ›</span>
         </button>
       </div>
@@ -374,6 +398,7 @@
       state.orders.unshift(order);
       state.cart = {};
       state.note = "";
+      state.tip = 0;
       save();
       refreshCartUI();
       location.hash = "#/order/" + encodeURIComponent(order.id);
@@ -394,7 +419,7 @@
     STAGES.forEach((s, i) => { if (secs >= s.at) idx = i; });
     return { idx, done: idx === STAGES.length - 1 };
   }
-  const payLabel = { upi: "UPI", cod: "cash on delivery", credit: "credit account" };
+  const payLabel = { upi: "UPI", card: "card", cod: "cash on delivery" };
 
   function viewOrder(r) {
     const o = state.orders.find((x) => x.id === r.id);
@@ -432,11 +457,11 @@
         </div>
         <div class="map" aria-hidden="true">
           <div class="route"><i style="width:${((truck - 12) / 76) * 100}%"></i></div>
-          <div class="pin" style="left:12%">🏬</div>
+          <div class="pin" style="left:12%">🏪</div>
           <div class="pin" style="left:88%">🏠</div>
-          <div class="rider" style="left:${truck}%">🚚</div>
+          <div class="rider" style="left:${truck}%">🛵</div>
         </div>
-        ${pr.idx === 3 ? `<div class="panel rider-card" style="margin-top:14px"><div class="av">🧑</div><div class="grow"><b>${esc(o.driver)}</b><div class="muted">Your delivery driver</div></div><button class="btn ghost" type="button" data-call style="height:38px">📞 Call</button></div>` : ""}
+        ${pr.idx === 3 ? `<div class="panel rider-card" style="margin-top:14px"><div class="av">🧑</div><div class="grow"><b>${esc(o.driver)}</b><div class="muted">Your delivery partner</div></div><button class="btn ghost" type="button" data-call style="height:38px">📞 Call</button></div>` : ""}
         <p class="muted" style="margin:10px 2px 0">Prototype: the status moves quickly so you can see each step.</p>`;
       $("#trackSteps").innerHTML = STAGES.map((s, i) => `<li class="${i < pr.idx || pr.done ? "done" : i === pr.idx ? "now" : ""}"><span class="dot">${i < pr.idx || pr.done ? "✓" : i + 1}</span><div><b>${s.title}</b><span>${s.note}</span></div></li>`).join("");
       if (pr.done) clearInterval(ticker);
@@ -477,6 +502,7 @@
       </div>
       ${freeDeliveryNudge(b)}
       ${billPanel(b)}
+      ${tipPanel()}
       <div class="panel"><h3>Cancellation policy</h3><p class="muted" style="margin:0">You can cancel free of charge until the order is packed.</p></div>`;
     foot.innerHTML = `<button class="btn block split" type="button" data-checkout>
       <span class="sm">${rupee(b.total)}<small>TOTAL</small></span><span>${state.user ? "Proceed ›" : "Login to proceed ›"}</span></button>`;
@@ -516,7 +542,7 @@
         <div data-ctl="${esc(p.id)}">${control(p)}</div>
       </div>
       ${similar.length ? `<h3 style="margin:18px 0 10px;font-size:15px">More in ${esc(catById.get(p.cat).name)}</h3><div class="rail" style="grid-auto-columns:150px">${similar.map(card).join("")}</div>` : ""}
-      <div class="pd-notes">Product code ${esc(p.sku)}. Sold and delivered by ${esc(company.name)}. Next delivery: ${esc(currentSlot().label)}.</div>`);
+      <div class="pd-notes">Sold and delivered by ${esc(company.name)}. Next delivery: ${esc(currentSlot().label)}.</div>`);
   }
 
   function openAddress() {
@@ -526,8 +552,8 @@
       ${list}
       <h3 style="margin:18px 0 10px;font-size:15px">Add a new address</h3>
       <form id="addrForm">
-        <div class="field"><label for="aLabel">Save as</label><input id="aLabel" required maxlength="30" placeholder="e.g. Shop, Home, Godown"></div>
-        <div class="field"><label for="aLine">Full address</label><input id="aLine" required maxlength="160" placeholder="Shop / building, street, area, city, PIN"></div>
+        <div class="field"><label for="aLabel">Save as</label><input id="aLabel" required maxlength="30" placeholder="e.g. Home, Work, Mom's place"></div>
+        <div class="field"><label for="aLine">Full address</label><input id="aLine" required maxlength="160" placeholder="Flat / house no., building, area, city, PIN"></div>
         <button class="btn block" type="submit">Save address</button>
       </form>`);
     $$('input[name="addr"]').forEach((el) => el.addEventListener("change", () => {
@@ -584,7 +610,7 @@
 
   // ---------- events ----------
   document.addEventListener("click", (e) => {
-    const t = e.target.closest("[data-add],[data-inc],[data-dec],[data-open],[data-go],[data-slot],[data-checkout],[data-close-cart],[data-close-modal],[data-address],[data-reorder],[data-call],[data-login]");
+    const t = e.target.closest("[data-add],[data-inc],[data-dec],[data-open],[data-go],[data-slot],[data-tip],[data-checkout],[data-close-cart],[data-close-modal],[data-address],[data-reorder],[data-call],[data-login]");
     if (!t) return;
     const d = t.dataset;
     if (d.add) { setQty(d.add, 1); }
@@ -593,6 +619,7 @@
     else if (d.open) { openProduct(d.open); }
     else if (d.go) { closeModal(); location.hash = d.go; }
     else if (d.slot) { state.slotId = d.slot; updateHeader(); renderRoute(); }
+    else if (d.tip != null) { state.tip = Number(d.tip); if ($("#cartDrawer").classList.contains("open")) renderCart(); if (route().name === "checkout") renderRoute(); }
     else if ("checkout" in d) {
       const go = () => { closeCart(); location.hash = "#/checkout"; };
       if (state.user) go(); else openLogin(go);
@@ -645,6 +672,9 @@
   setInterval(() => { hintI = (hintI + 1) % hints.length; searchInput.placeholder = `Search "${hints[hintI]}"`; }, 2500);
 
   window.addEventListener("hashchange", () => { closeModal(); renderRoute(); window.scrollTo(0, 0); });
+
+  // keep header slot current if the page stays open past a slot's cut-off
+  setInterval(updateHeader, 60000);
 
   document.title = company.name;
   updateHeader();
