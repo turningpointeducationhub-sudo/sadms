@@ -23,7 +23,10 @@
   const STATUS = { placed: "New", confirmed: "Confirmed", packed: "Packed", out_for_delivery: "Out for delivery", delivered: "Delivered", cancelled: "Cancelled" };
   const ACTION = { confirmed: "Accept order", packed: "Mark packed", out_for_delivery: "Send out for delivery", delivered: "Mark delivered", cancelled: "Cancel order" };
   const pill = (st, label) => `<span class="pill ${esc(st)}">${esc(label || STATUS[st] || st)}</span>`;
-  const thumb = (p) => `<div class="thumbcell">${p.image_url ? `<img src="${esc(p.image_url)}" alt="">` : esc(p.emoji)}</div>`;
+  // No photo yet: show the item's initials on a soft tile (no icons).
+  const initials = (name) => String(name || "?").replace(/[^\p{L}\p{N}\s]/gu, " ").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
+  const pic = (p) => p.image_url ? `<img src="${esc(p.image_url)}" alt="">` : `<span class="ini">${esc(initials(p.name))}</span>`;
+  const thumb = (p) => `<div class="thumbcell">${pic(p)}</div>`;
 
   function toast(msg) {
     const t = $("#toast");
@@ -254,7 +257,7 @@
         </div>
         <div class="panel">
           <h3>Items (${o.item_count})</h3>
-          ${o.items.map((i) => `<div class="line-item"><div class="pic">${esc(i.emoji)}</div><div class="info"><div>${esc(i.name)}</div><div>${esc(i.size)} · ${esc(i.sku)} · ${rupee(i.price)} each</div></div><b>× ${i.qty}</b><b style="min-width:70px;text-align:right">${rupee(i.price * i.qty)}</b></div>`).join("")}
+          ${o.items.map((i) => `<div class="line-item"><div class="pic">${pic(i)}</div><div class="info"><div>${esc(i.name)}</div><div>${esc(i.size)} · ${esc(i.sku)} · ${rupee(i.price)} each</div></div><b>× ${i.qty}</b><b style="min-width:70px;text-align:right">${rupee(i.price * i.qty)}</b></div>`).join("")}
         </div>
         <div class="panel">
           <h3>Bill</h3>
@@ -612,8 +615,8 @@
   function csvCell(v) { v = String(v == null ? "" : v); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
   function exportCsv() {
     const catName = new Map(state.categories.map((c) => [c.id, c.name]));
-    const rows = [["sku", "name", "category", "brand", "size", "price", "mrp", "stock", "emoji", "active"]]
-      .concat(state.products.map((p) => [p.sku, p.name, catName.get(p.category_id) || "", p.brand, p.size, p.price, p.mrp, p.stock, p.emoji, p.active ? "yes" : "no"]));
+    const rows = [["sku", "name", "category", "brand", "size", "price", "mrp", "stock", "active"]]
+      .concat(state.products.map((p) => [p.sku, p.name, catName.get(p.category_id) || "", p.brand, p.size, p.price, p.mrp, p.stock, p.active ? "yes" : "no"]));
     const blob = new Blob(["﻿" + rows.map((r) => r.map(csvCell).join(",")).join("\r\n")], { type: "text/csv" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -642,7 +645,7 @@
   }
   function importCsv() {
     openModal(`<h2>Import products from CSV</h2>
-      <p class="muted" style="margin-top:0">Columns: <b>sku, name, category, price</b>, and optionally <b>brand, size, mrp, stock, emoji, active</b>. Products with an existing code are updated; new codes are added. New category names are created automatically.</p>
+      <p class="muted" style="margin-top:0">Columns: <b>sku, name, category, price</b>, and optionally <b>brand, size, mrp, stock, active</b>. Add photos afterwards with <b>📷 Bulk photos</b>. Products with an existing code are updated; new codes are added. New category names are created automatically.</p>
       <p class="muted">Tip: click <b>Export CSV</b> first to get a file in the right format, edit it in Excel or Google Sheets, then import it here.</p>
       <div class="field"><label for="csvIn">CSV file</label><input id="csvIn" type="file" accept=".csv,text/csv"></div>
       <div id="csvOut"></div>`);
@@ -681,7 +684,7 @@
         <thead><tr><th></th><th>Name</th><th class="num">Products</th><th class="num hide-sm">Order</th><th>In shop</th><th></th></tr></thead>
         <tbody>${d.categories.length ? d.categories.map((c) => `
           <tr>
-            <td><div class="thumbcell" style="background:${esc(c.tint)}">${c.image_url ? `<img src="${esc(c.image_url)}" alt="">` : esc(c.emoji)}</div></td>
+            <td><div class="thumbcell" style="background:${esc(c.tint)}">${pic(c)}</div></td>
             <td><b>${esc(c.name)}</b></td>
             <td class="num"><a href="#/products?cat=${c.id}">${c.product_count}</a></td>
             <td class="num hide-sm">${c.sort_order}</td>

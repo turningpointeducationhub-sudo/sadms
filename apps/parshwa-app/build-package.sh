@@ -19,6 +19,11 @@ mkdir -p "$pkg/public_html" "$pkg/parshwa-server"
   --exclude='./tests' --exclude='./dev-router.php' .) | (cd "$pkg/parshwa-server" && tar xf -)
 cp INSTALL.txt "$pkg/INSTALL.txt"
 
+# Stamp a new version on CSS/JS links so browsers and caches load the new files after an update.
+version="$(date +%Y%m%d%H%M%S)"
+sed -i.bak "s/__V__/$version/g" "$pkg/public_html/index.html" "$pkg/public_html/admin/index.html"
+rm -f "$pkg/public_html/index.html.bak" "$pkg/public_html/admin/index.html.bak"
+
 mkdir -p dist
 out="dist/parshwa-upload-$(date +%Y%m%d).zip"
 rm -f "$out"

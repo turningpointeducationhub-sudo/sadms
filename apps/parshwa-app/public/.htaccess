@@ -3,3 +3,9 @@
 DirectoryIndex index.html
 RewriteEngine On
 AddType application/manifest+json .webmanifest
+# Always re-check pages, so updates show without clearing the cache.
+<IfModule mod_headers.c>
+  <FilesMatch "\.(html|webmanifest)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+</IfModule>

@@ -39,7 +39,9 @@
   const rupee = (n) => "₹" + (Math.round(n * 100) / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 });
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const off = (p) => (p.mrp > p.price ? Math.round(((p.mrp - p.price) / p.mrp) * 100) : 0);
-  const pic = (p, cls = "") => p.image_url ? `<img class="${cls}" src="${esc(p.image_url)}" alt="" loading="lazy">` : esc(p.emoji);
+  // No photo yet: show the item's initials on a soft tile (no icons).
+  const initials = (name) => String(name || "?").replace(/[^\p{L}\p{N}\s]/gu, " ").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
+  const pic = (p, cls = "") => p.image_url ? `<img class="${cls}" src="${esc(p.image_url)}" alt="" loading="lazy">` : `<span class="ini">${esc(initials(p.name))}</span>`;
 
   function toast(msg) {
     const t = $("#toast");
@@ -523,7 +525,7 @@
         <div class="panel"><h3>Order ${esc(o.number)}</h3>
           <div class="muted">Delivering to <b>${esc(o.address.label)}</b>, ${esc(o.address.line)}</div>
           ${o.note ? `<div class="muted" style="margin-top:6px">Note: ${esc(o.note)}</div>` : ""}
-          <div style="margin-top:8px">${o.items.map((i) => `<div class="line-item"><div class="pic">${esc(i.emoji)}</div><div class="info"><div>${esc(i.name)}</div><div>${esc(i.size)} × ${i.qty}</div></div><b>${rupee(i.price * i.qty)}</b></div>`).join("")}</div>
+          <div style="margin-top:8px">${o.items.map((i) => `<div class="line-item"><div class="pic">${pic(i)}</div><div class="info"><div>${esc(i.name)}</div><div>${esc(i.size)} × ${i.qty}</div></div><b>${rupee(i.price * i.qty)}</b></div>`).join("")}</div>
         </div>
         ${billPanel(Object.assign({}, o.bill))}
         <div class="panel muted">Payment: ${esc(o.payment_label)} · ${o.payment_status === "paid" ? "Paid" : "To pay on delivery"}</div>
@@ -541,7 +543,7 @@
         const when = new Date(o.created_at.replace(" ", "T")).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
         const live = !["delivered", "cancelled"].includes(o.status);
         return `<a class="panel order-row" href="#/order/${o.id}">
-          <div class="pics">${o.items.slice(0, 3).map((i) => esc(i.emoji)).join("")}</div>
+          <div class="pics">${o.items.slice(0, 3).map((i) => `<span class="mini-pic">${pic(i)}</span>`).join("")}</div>
           <div class="grow"><div>${rupee(o.bill.total)} · ${o.item_count} item${o.item_count > 1 ? "s" : ""}</div><div>Ordered ${when} · ${esc(o.number)}</div></div>
           <span class="status-pill ${live ? "live" : o.status === "cancelled" ? "cancel" : ""}">${esc(o.status_label)}</span>
         </a>`;

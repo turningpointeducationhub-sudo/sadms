@@ -181,7 +181,7 @@ function order_load(int $id): array
 
 function order_out(array $o, bool $admin = false): array
 {
-    $items = all('SELECT * FROM order_items WHERE order_id = ? ORDER BY id', [$o['id']]);
+    $items = all('SELECT oi.*, p.image AS product_image FROM order_items oi LEFT JOIN products p ON p.id = oi.product_id WHERE oi.order_id = ? ORDER BY oi.id', [$o['id']]);
     $events = all('SELECT status, note, actor, created_at FROM order_events WHERE order_id = ? ORDER BY id', [$o['id']]);
     $out = [
         'id' => (int) $o['id'],
@@ -215,6 +215,7 @@ function order_out(array $o, bool $admin = false): array
             'name' => $i['name'],
             'size' => $i['size'],
             'emoji' => $i['emoji'],
+            'image_url' => image_url($i['product_image'] ?? null),
             'price' => rupees((int) $i['price_paise']),
             'mrp' => rupees((int) $i['mrp_paise']),
             'qty' => (int) $i['qty'],
