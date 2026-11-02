@@ -125,7 +125,7 @@
     $$("[data-nav]").forEach((a) => a.classList.toggle("on", a.dataset.nav === r.page));
     const pages = { dashboard: pageDashboard, orders: pageOrders, products: pageProducts, categories: pageCategories, customers: pageCustomers, settings: pageSettings,
       staff: pageStaff, activity: pageActivity, picking: pagePicking, collections: pageCollections, deliveries: pageDeliveries, invoice: pageInvoice, me: pageMe,
-      stock: pageStock, brands: pageBrands, areas: pageAreas, reports: pageReports, coupons: pageCoupons, banners: pageBanners };
+      stock: pageStock, brands: pageBrands, areas: pageAreas, reports: pageReports, coupons: pageCoupons, banners: pageBanners, routes: pageRoutes, returns: pageReturns, "credit-note": pageCreditNote };
     const role = state.admin ? state.admin.role : "owner";
     const allowed = { delivery: ["deliveries", "me"], packer: ["dashboard", "orders", "picking", "invoice", "me"] }[role];
     if (allowed && !allowed.includes(r.page)) { location.hash = "#/" + allowed[0]; return; }
@@ -165,6 +165,7 @@
       <div class="two-col">
         <div class="panel"><h3>Orders to handle</h3>
           ${order.map((s) => `<a class="kv" href="#/orders?status=${s}"><span>${pill(s)}</span><b>${d.open_by_status[s] || 0}</b></a>`).join("")}
+          ${d.returns_open ? `<a class="kv" href="#/returns?status=open"><span>${pill("placed", "Returns")}</span><b>${d.returns_open}</b></a>` : ""}
           <a class="btn sm ghost block" href="#/orders?status=open" style="margin-top:10px">See all open orders</a>
         </div>
         <div class="panel"><h3>Deliveries today</h3>
@@ -337,9 +338,12 @@
           ${o.bill.discount ? `<div class="bill-row"><span>Coupon <b>${esc(o.bill.coupon)}</b>${o.bill.coupon_kind === "free_delivery" ? " (free delivery)" : ""}</span><span>−${rupee(o.bill.discount)}</span></div>` : ""}
           <div class="bill-row total"><span>Total</span><span>${rupee(o.bill.total)}</span></div>
         </div>
+        ${(o.returns || []).length || (canEdit && o.status === "delivered") ? `<div class="panel no-print"><h3>Returns</h3>
+          ${(o.returns || []).map((x) => `<a class="kv" href="#/returns?status=" data-ret="${x.id}"><span><b>${esc(x.number)}</b> · ${x.items.map((i) => `${esc(i.name)} × ${i.qty}`).join(", ")}</span><span>${esc(x.status_label)}</span></a>`).join("")}
+          ${canEdit && o.status === "delivered" ? `<button class="btn sm ghost block" type="button" data-mkret="${o.id}" style="margin-top:8px">↩ Create return</button>` : ""}</div>` : ""}
         ${canEdit && !["delivered", "cancelled"].includes(o.status) ? `<div class="panel no-print"><h3>Delivery partner</h3>
           <div class="kv"><span>${o.delivery_partner ? esc(o.delivery_partner) : '<span class="muted">Not assigned</span>'}</span><button class="btn sm ghost" type="button" data-assign="${o.id}">${o.partner_id ? "Change" : "Assign"}</button></div></div>` : ""}
-        ${o.collected_method ? `<div class="panel"><div class="kv"><span>Collected at delivery</span><b>${o.collected_method === "online" ? "Paid online" : esc(o.collected_method.toUpperCase()) + " · " + rupee(o.bill.total)}${o.collected_method === "cash" ? (o.cash_settled ? " · handed over ✓" : " · with partner") : ""}</b></div></div>` : ""}
+        ${o.collected_method ? `<div class="panel"><div class="kv"><span>Collected at delivery</span><b>${o.collected_method === "online" ? "Paid online" : esc(o.collected_method.toUpperCase()) + " · " + rupee(o.to_collect)}${o.collected_method === "cash" ? (o.cash_settled ? " · handed over ✓" : " · with partner") : ""}</b></div></div>` : ""}
         ${canEdit ? `<form class="panel no-print" id="orderMeta">
           <h3>Notes & payment</h3>
           <div class="field"><label for="omNote">Private note (only admins see this)</label><textarea id="omNote" rows="2" maxlength="500">${esc(o.admin_note)}</textarea></div>
@@ -998,12 +1002,13 @@
       categories: [["Category", "Qty sold", "Sales (₹)", "Share"]].concat(d.categories.map((c) => [c.category, c.qty, c.sales, pct(c.sales, sumCat)])),
       payments: [["Payment", "Orders", "Total (₹)"]].concat(d.payments.map((p) => [p.method, p.orders, p.total])),
       gst: [["GST rate %", "Taxable value (₹)", "CGST (₹)", "SGST (₹)", "Total tax (₹)", "Sales incl. GST (₹)"]].concat(d.gst.map((g) => [g.rate, g.taxable, g.cgst, g.sgst, g.tax, g.total]), [["Total", r2(gstTot.taxable), r2(gstTot.cgst), r2(gstTot.sgst), r2(gstTot.tax), r2(gstTot.total)]]),
+      returns: [["Return", "Order", "Date", "Reason", "Refund (₹)", "Refunded by"]].concat(d.returns.map((x) => [x.number, x.order_number, x.date, x.reason, x.refund, x.method])),
       coupons: [["Coupon", "Orders", "Discount (₹)", "Order value (₹)"]].concat(d.coupons.map((c) => [c.code, c.orders, c.discount, c.total])),
       hsn: [["HSN", "GST rate %", "Qty", "Taxable value (₹)", "CGST (₹)", "SGST (₹)", "Sales incl. GST (₹)"]].concat(d.hsn.map((h) => [h.hsn || "Not set", h.rate, h.qty, h.taxable, h.cgst, h.sgst, h.total]))
     };
     pageReports.csv = csv; pageReports.range = `${d.from}_to_${d.to}`;
     pageReports.summaryRows = [["Report", `${d.from} to ${d.to}`], ["Counting", basis === "delivered" ? "Delivered orders" : "All orders except cancelled"],
-      ["Sales (₹)", s.total], ["Orders", s.orders], ["Average order (₹)", s.avg_order], ["Items value (₹)", s.items], ["Delivery & fees (₹)", s.fees], ["Tips (₹)", s.tips], ["Coupon discounts (₹)", s.discounts],
+      ["Sales (₹)", s.total], ["Orders", s.orders], ["Average order (₹)", s.avg_order], ["Items value (₹)", s.items], ["Delivery & fees (₹)", s.fees], ["Tips (₹)", s.tips], ["Coupon discounts (₹)", s.discounts], ["Returns", s.returns], ["Refunds (₹)", s.refunds], ["Net sales after refunds (₹)", s.net_total],
       ["Units sold", s.units], ["Customers who ordered", s.customers], ["New sign-ups", s.new_customers], ["Cancelled orders", s.cancelled_orders], ["Cancelled value (₹)", s.cancelled_total]];
     const active = PRESETS.find(([k]) => { const p = presetRange(k); return p[0] === d.from && p[1] === d.to; });
     const dl = (k) => `<button class="btn sm ghost" type="button" data-csv="${k}">⬇ CSV</button>`;
@@ -1026,7 +1031,7 @@
       </div>
       <div class="panel rep"><div class="rep-head"><h3>Sales by ${monthly ? "month" : "day"} <span class="muted">${esc(dayShort(d.from))} – ${esc(dayShort(d.to))}</span></h3>${dl("sales")}</div>
         ${s.orders ? salesChartHtml("chSales", timeRows, monthly) : `<p class="muted">No orders in this period.</p>`}
-        <div class="rep-split"><div class="kv"><span>Items</span><b>${rupee(s.items)}</b></div><div class="kv"><span>Delivery, handling & small-cart fees</span><b>${rupee(s.fees)}</b></div><div class="kv"><span>Tips for partners</span><b>${rupee(s.tips)}</b></div><div class="kv"><span>Customers saved vs MRP</span><b>${rupee(s.savings)}</b></div><div class="kv"><span>Coupon discounts</span><b>${s.discounts ? "−" + rupee(s.discounts) : rupee(0)}</b></div></div>
+        <div class="rep-split"><div class="kv"><span>Items</span><b>${rupee(s.items)}</b></div><div class="kv"><span>Delivery, handling & small-cart fees</span><b>${rupee(s.fees)}</b></div><div class="kv"><span>Tips for partners</span><b>${rupee(s.tips)}</b></div><div class="kv"><span>Customers saved vs MRP</span><b>${rupee(s.savings)}</b></div><div class="kv"><span>Coupon discounts</span><b>${s.discounts ? "−" + rupee(s.discounts) : rupee(0)}</b></div><div class="kv"><span>Refunds for returns (${s.returns})</span><b>${s.refunds ? "−" + rupee(s.refunds) : rupee(0)}</b></div><div class="kv"><span><b>Net sales after refunds</b></span><b>${rupee(s.net_total)}</b></div></div>
       </div>
       <div class="two-col">
         ${sec("Best-selling products", "products", hbars(d.products.slice(0, 10).map((p) => ({ label: p.name, sub: p.size, value: p.sales, title: `${p.qty} sold in ${p.orders} order(s)` }))) +
@@ -1037,8 +1042,9 @@
         ${sec("Payments", "payments", tbl(["Payment", "Orders", "Total"], d.payments.map((p) => `<tr><td>${esc(p.method)}</td><td class="num">${p.orders}</td><td class="num">${rupee(p.total)}</td></tr>`)))}
         ${sec("GST summary", "gst", tbl(["Rate", "Taxable", "CGST", "SGST", "Total"], d.gst.map((g) => `<tr><td>${g.rate}%</td><td class="num">${rupee(g.taxable)}</td><td class="num">${rupee(g.cgst)}</td><td class="num">${rupee(g.sgst)}</td><td class="num">${rupee(g.total)}</td></tr>`),
           d.gst.length ? `<tfoot><tr><th>Total</th><th class="num">${rupee(gstTot.taxable)}</th><th class="num">${rupee(gstTot.cgst)}</th><th class="num">${rupee(gstTot.sgst)}</th><th class="num">${rupee(gstTot.total)}</th></tr></tfoot>` : "") +
-          `<p class="hint">Item prices include GST, worked out the same way as on invoices (coupon discounts lower the taxable value). Delivery fees and tips are not included.</p>`, "on items")}
+          `<p class="hint">Item prices include GST, worked out the same way as on invoices (coupon discounts lower the taxable value; credit notes for returns are taken off). Delivery fees and tips are not included.</p>`, "on items")}
       </div>
+      ${d.returns.length ? sec("Returns", "returns", tbl(["!Return", "!Order", "!Date", "!Reason", "Refund"], d.returns.map((x) => `<tr class="click" data-ret="${x.id}"><td><b>${esc(x.number)}</b></td><td>${esc(x.order_number)}</td><td>${esc(x.date)}</td><td>${esc(x.reason)}</td><td class="num">${rupee(x.refund)}<div class="sub">${esc(x.method)}</div></td></tr>`)), "completed in this period") : ""}
       ${d.coupons.length ? sec("Coupons used", "coupons", tbl(["!Code", "Orders", "Discount", "Order value"], d.coupons.map((c) => `<tr><td><b class="code-tag">${esc(c.code)}</b></td><td class="num">${c.orders}</td><td class="num">${rupee(c.discount)}</td><td class="num">${rupee(c.total)}</td></tr>`))) : ""}
       ${sec("HSN summary", "hsn", tbl(["!HSN", "Rate", "Qty", "Taxable", "CGST", "SGST", "Total"], d.hsn.map((h) => `<tr><td>${h.hsn ? esc(h.hsn) : `<span class="muted">Not set</span>`}</td><td class="num">${h.rate}%</td><td class="num">${h.qty}</td><td class="num">${rupee(h.taxable)}</td><td class="num">${rupee(h.cgst)}</td><td class="num">${rupee(h.sgst)}</td><td class="num">${rupee(h.total)}</td></tr>`)), "for GST returns")}`;
   }
@@ -1052,7 +1058,7 @@
     $$("[data-csv]").forEach((b) => b.addEventListener("click", () => downloadCsv(`${b.dataset.csv}-${pageReports.range}.csv`, pageReports.csv[b.dataset.csv])));
     $("#csvAll").addEventListener("click", () => {
       const c = pageReports.csv; let rows = [["Summary"]].concat(pageReports.summaryRows);
-      [["Sales", "sales"], ["Best-selling products", "products"], ["Categories", "categories"], ["Payments", "payments"], ["GST summary", "gst"], ["Coupons used", "coupons"], ["HSN summary", "hsn"]].forEach(([t, k]) => { rows = rows.concat([[], [t]], c[k]); });
+      [["Sales", "sales"], ["Best-selling products", "products"], ["Categories", "categories"], ["Payments", "payments"], ["GST summary", "gst"], ["Coupons used", "coupons"], ["Returns", "returns"], ["HSN summary", "hsn"]].forEach(([t, k]) => { rows = rows.concat([[], [t]], c[k]); });
       downloadCsv(`report-${pageReports.range}.csv`, rows);
     });
   };
@@ -1255,6 +1261,8 @@
     if (del) del.addEventListener("click", async () => { if (!confirm("Delete this banner?")) return; try { await api("DELETE", "admin/banners/" + b.id); closeModal(); toast("Deleted"); render(); } catch (err) { formError($("#bnErr"), err.message); } });
   }
   document.addEventListener("click", (e) => {
+    const rr = e.target.closest("[data-ret],[data-mkret]");
+    if (rr) { if (rr.dataset.ret) openReturn(Number(rr.dataset.ret)); else createReturn(Number(rr.dataset.mkret)); return; }
     const t = e.target.closest("[data-coupon-new],[data-coupon-edit],[data-banner-new],[data-banner-edit]");
     if (!t) return;
     const d = t.dataset;
@@ -1263,6 +1271,144 @@
     else if ("bannerNew" in d) editBanner(null);
     else if (d.bannerEdit) editBanner(state.banners.find((b) => b.id === Number(d.bannerEdit)));
   });
+
+  // ---------- delivery routes (owner / manager) ----------
+  async function pageRoutes(r) {
+    const date = r.params.get("date") || today();
+    const d = await api("GET", "admin/routes?date=" + date);
+    state.routes = d.routes;
+    const plus = (n) => { const x = new Date(date + "T00:00:00"); x.setDate(x.getDate() + n); return isoDate(x); };
+    return `<div class="page-head"><h1>Delivery routes</h1>
+        <div class="actions"><a class="btn sm ghost" href="#/routes?date=${plus(-1)}">‹</a><input type="date" id="rtDate" value="${esc(date)}"><a class="btn sm ghost" href="#/routes?date=${plus(1)}">›</a></div></div>
+      <p class="muted" style="margin-top:-6px">Each partner's stops in the order to deliver: earlier time slots first, and within a slot the shortest way from the shop. Use ↑ ↓ to change it; the partner's phone shows the same order with a Google Maps route.</p>
+      ${!d.has_start ? `<div class="notice warn">Set the <b>shop location</b> in <a href="#/settings">Settings</a> so routes start from the shop.</div>` : ""}
+      ${d.unassigned ? `<div class="notice">${d.unassigned} order${d.unassigned > 1 ? "s" : ""} on this day ${d.unassigned > 1 ? "have" : "has"} no delivery partner yet. <a href="#/orders?status=open&date=${esc(date)}">Assign them</a>.</div>` : ""}
+      ${d.routes.length ? d.routes.map((rt, ri) => `<div class="panel rep">
+        <div class="rep-head"><h3>${esc(rt.partner.name)} <span class="muted">${rt.stops.length} stop${rt.stops.length === 1 ? "" : "s"}${rt.total_km ? ` · about ${rt.total_km} km` : ""}${rt.manual ? " · order set by hand" : ""}</span></h3>
+          <div class="actions">${rt.manual ? `<button class="btn sm ghost" type="button" data-rt-reset="${rt.partner.id}">Back to shortest</button>` : ""}${rt.maps.length ? `<a class="btn sm ghost" href="${esc(rt.maps[0].url)}" target="_blank" rel="noopener">🧭 Google Maps</a>` : ""}</div></div>
+        ${rt.stops.length ? `<div class="route-list">${rt.stops.map((st, i) => `<div class="route-row">
+            <span class="stop-no">${st.stop}</span>
+            <div class="rwho"><b>${esc(st.name || "Customer")}</b> · ${esc(st.number)} ${st.type === "pickup" ? pill("confirmed", "Return pickup") : pill(st.status)}
+              <small>${esc(st.slot)} · ${esc(st.address)}${st.leg_km != null ? ` · ${st.leg_km} km` : st.has_pin ? "" : " · no map pin"}</small></div>
+            ${st.type === "delivery" ? `<div class="mv"><button type="button" data-mv="${ri}:${i}:-1" ${i === 0 || rt.stops[i - 1].type !== "delivery" ? "disabled" : ""} aria-label="Move up">↑</button><button type="button" data-mv="${ri}:${i}:1" ${i === rt.stops.length - 1 || rt.stops[i + 1].type !== "delivery" ? "disabled" : ""} aria-label="Move down">↓</button></div>` : "<span></span>"}
+          </div>`).join("")}</div>` : `<p class="muted">No deliveries for this day.</p>`}
+      </div>`).join("") : `<div class="empty"><div class="big">🛵</div><h2>No delivery partners</h2><p>Add a login with the role "Delivery partner" under Staff.</p></div>`}`;
+  }
+  pageRoutes.after = (r) => {
+    const date = r.params.get("date") || today();
+    $("#rtDate").addEventListener("change", (e) => { location.hash = "#/routes?date=" + e.target.value; });
+    $$("[data-mv]").forEach((b) => b.addEventListener("click", async () => {
+      const [ri, i, dir] = b.dataset.mv.split(":").map(Number);
+      const ids = state.routes[ri].stops.filter((s) => s.type === "delivery").map((s) => s.id);
+      const at = ids.indexOf(state.routes[ri].stops[i].id);
+      [ids[at], ids[at + dir]] = [ids[at + dir], ids[at]];
+      try { await api("POST", "admin/routes/order", { order_ids: ids }); render(); } catch (err) { toast(err.message); }
+    }));
+    $$("[data-rt-reset]").forEach((b) => b.addEventListener("click", async () => {
+      try { await api("POST", "admin/routes/order", { reset: true, partner_id: Number(b.dataset.rtReset), date }); toast("Back to the shortest route"); render(); } catch (err) { toast(err.message); }
+    }));
+  };
+
+  // ---------- returns ----------
+  const RET_PILL = { requested: "placed", approved: "confirmed", picked_up: "packed", completed: "delivered", rejected: "cancelled" };
+  async function pageReturns(r) {
+    const status = r.params.has("status") ? r.params.get("status") : "open";
+    const d = await api("GET", "admin/returns?status=" + encodeURIComponent(status));
+    state.returns = d.returns;
+    if (r.id && $("#modal").hidden) setTimeout(() => openReturn(r.id), 0);
+    const c = d.counts;
+    const tabs = [["open", "To handle", (c.requested || 0) + (c.approved || 0) + (c.picked_up || 0)], ["requested", "New", c.requested], ["approved", "Pickup", c.approved], ["picked_up", "To receive", c.picked_up], ["completed", "Completed", c.completed], ["rejected", "Rejected", c.rejected], ["", "All"]];
+    return `<div class="page-head"><h1>Returns</h1></div>
+      <p class="muted" style="margin-top:-6px">Customers ask from their order page within the return window (Settings). Partners can also take items back at the door. Open an order and use <b>Create return</b> when a customer calls.</p>
+      <div class="tabs">${tabs.map(([k, t, n]) => `<a class="chip ${k === status ? "on" : ""}" href="#/returns?status=${k}">${t}${n ? ` · ${n}` : ""}</a>`).join("")}</div>
+      <div class="table-wrap"><table class="t">
+        <thead><tr><th>Return</th><th>Customer</th><th class="hide-sm">Items</th><th class="hide-sm">Reason</th><th class="num">Refund</th><th>Status</th></tr></thead>
+        <tbody>${d.returns.length ? d.returns.map((x) => `<tr class="click" data-ret="${x.id}">
+          <td><b>${esc(x.number)}</b><div class="sub">${esc(x.order_number)} · ${x.kind === "door" ? "at the door" : "after delivery"} · ${when(x.created_at)}</div></td>
+          <td>${esc(x.customer.name || "—")}<div class="sub">${esc(x.customer.phone)}</div></td>
+          <td class="hide-sm">${x.items.map((i) => `${esc(i.name)} × ${i.qty}`).join(", ")}</td>
+          <td class="hide-sm">${esc(x.reason_label)}</td>
+          <td class="num">${rupee(x.refund)}</td>
+          <td>${pill(RET_PILL[x.status], x.status === "completed" ? "Completed" : x.status_label)}</td></tr>`).join("") : `<tr><td colspan="6" class="empty-row">No returns here.</td></tr>`}</tbody>
+      </table></div>`;
+  }
+  async function openReturn(id) {
+    let x;
+    try { x = await api("GET", "admin/returns/" + id); } catch (err) { toast(err.message); return; }
+    const can = (s) => s.includes(x.status);
+    openModal(`<h2>${esc(x.number)} ${pill(RET_PILL[x.status], x.status_label)}</h2>
+      <div class="kv"><span>Order</span><a href="#/orders/${x.order_id}" data-close-modal>${esc(x.order_number)}</a></div>
+      <div class="kv"><span>Customer</span><span>${esc(x.customer.name || "—")} · <a href="tel:+91${esc(x.customer.phone)}">${esc(x.customer.phone)}</a></span></div>
+      <div class="kv"><span>Address</span><span style="text-align:right">${esc(x.customer.address)}</span></div>
+      <div class="kv"><span>Type</span><span>${x.kind === "door" ? "Handed back at the door" : "After delivery"} · asked by ${esc(x.requested_by.replace(/^(admin|delivery):/, ""))}</span></div>
+      <div class="kv"><span>Reason</span><span>${esc(x.reason_label)}${x.note ? " · " + esc(x.note) : ""}</span></div>
+      ${x.partner ? `<div class="kv"><span>Pickup by</span><span>${esc(x.partner)}</span></div>` : ""}
+      ${x.reject_reason ? `<div class="notice warn">Rejected: ${esc(x.reject_reason)}</div>` : ""}
+      <h3 style="margin:14px 0 6px">Items</h3>
+      ${x.items.map((i) => `<div class="ret-line"><div class="nm">${esc(i.name)} × ${i.qty}<small>${esc(i.size)} · refund ${rupee(i.amount)}${i.condition ? " · " + (i.condition === "good" ? "back to stock" : "damaged") : ""}</small></div>
+        ${can(["approved", "picked_up"]) ? `<select class="ret-cond-sel" data-item="${i.item_id}" aria-label="Condition"><option value="good">Back to stock</option><option value="damaged">Damaged (not sellable)</option></select>` : ""}</div>`).join("")}
+      <div class="kv" style="margin-top:8px"><b>Refund</b><b>${rupee(x.refund)}${x.status === "completed" && x.refund_method ? ` · ${esc({ cash: "Cash", upi: "UPI", adjusted: "Deducted at the door", none: "No refund" }[x.refund_method])}${x.refund_ref ? " · " + esc(x.refund_ref) : ""}` : ""}</b></div>
+      <div id="rtErr"></div>
+      ${can(["requested"]) ? `<div class="od-actions"><button class="btn" type="button" id="rtPickup">Approve · send partner to pick up</button><button class="btn ghost" type="button" id="rtBring">Approve · customer brings it</button><button class="btn ghost" type="button" id="rtReject">Reject</button></div>` : ""}
+      ${can(["approved"]) ? `<div class="od-actions"><button class="btn ghost" type="button" id="rtPickup">${x.partner ? "Change pickup partner" : "Send partner to pick up"}</button>${x.partner ? `<button class="btn ghost" type="button" id="rtPicked">Mark picked up</button>` : ""}<button class="btn ghost" type="button" id="rtReject">Reject</button></div>` : ""}
+      ${can(["approved", "picked_up"]) ? `<form id="rtDone" class="panel" style="margin-top:12px"><h3>Items received · give the refund</h3>
+          <div class="form-grid">
+            <div class="field"><label for="rtAmt">Refund ₹ (max ${rupee(x.max_refund)})</label><input id="rtAmt" type="number" min="0" step="0.01" value="${x.refund}"></div>
+            <div class="field"><label for="rtHow">Refunded by</label><select id="rtHow">${x.kind === "door" && !x.order_paid ? `<option value="adjusted">Deducted from the bill at the door</option>` : ""}<option value="upi">UPI</option><option value="cash">Cash</option><option value="none">No refund</option></select></div>
+            <div class="field full"><label for="rtRef">UPI reference (optional)</label><input id="rtRef" maxlength="40" placeholder="UTR of the refund you sent"></div>
+          </div>
+          <button class="btn block" type="submit">Complete return</button></form>` : ""}
+      ${x.status === "completed" ? `<a class="btn ghost block" href="#/credit-note/${x.id}" data-close-modal style="margin-top:12px">🧾 GST credit note</a>` : ""}`);
+    const err = (m) => formError($("#rtErr"), m);
+    const act = async (path, body, msg) => { try { await api("POST", `admin/returns/${x.id}/${path}`, body); closeModal(); toast(msg); render(); } catch (e) { err(e.message); } };
+    const pu = $("#rtPickup"); if (pu) pu.addEventListener("click", async () => { const pid = await pickPartner("Who picks up the items?"); if (pid) act("approve", { partner_id: pid }, "Pickup assigned"); else if (pid === 0) openReturn(x.id); });
+    const br = $("#rtBring"); if (br) br.addEventListener("click", () => act("approve", { partner_id: 0 }, "Approved · customer brings it"));
+    const pk = $("#rtPicked"); if (pk) pk.addEventListener("click", () => act("picked-up", {}, "Marked picked up"));
+    const rj = $("#rtReject"); if (rj) rj.addEventListener("click", () => { const why = prompt("Why is this return rejected? The customer sees this."); if (why && why.trim()) act("reject", { reason: why.trim() }, "Return rejected"); });
+    const dn = $("#rtDone"); if (dn) dn.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const conditions = {}; $$(".ret-cond-sel").forEach((s) => { conditions[s.dataset.item] = s.value; });
+      act("complete", { refund: $("#rtAmt").value, refund_method: $("#rtHow").value, refund_ref: $("#rtRef").value, conditions }, "Return completed");
+    });
+  }
+  async function createReturn(orderId) {
+    let d;
+    try { d = await api("GET", `admin/orders/${orderId}/returnable`); } catch (err) { toast(err.message); return; }
+    const lines = d.lines.map((l) => ({ ...l, max: l.returnable }));
+    if (!lines.some((l) => l.max > 0)) { toast("Everything in this order has already been returned."); return; }
+    openModal(`<h2>Create return</h2><p class="muted" style="margin-top:0">For a customer who called about this order. You approve and refund it on the Returns page.</p>
+      ${returnPicker(lines)}<div id="retErr"></div><button class="btn block" type="button" id="retGo">Create return</button>`);
+    const read = bindReturnPicker($("#modalCard"));
+    $("#retGo").addEventListener("click", async (e) => {
+      const b = read();
+      if (!b.items.length) return formError($("#retErr"), "Tap + on the items being returned.");
+      e.target.disabled = true;
+      try { const x = await api("POST", `admin/orders/${orderId}/returns`, b); closeModal(); closeDrawer(); toast(`${x.number} created`); location.hash = "#/returns?status=open"; setTimeout(() => openReturn(x.id), 300); }
+      catch (err) { e.target.disabled = false; formError($("#retErr"), err.message); }
+    });
+  }
+  async function pageCreditNote(r) {
+    const v = await api("GET", `admin/returns/${r.id}/credit-note`);
+    const t = v.totals;
+    return `<div class="invoice">
+      <div class="no-print od-actions" style="margin-bottom:14px"><button class="btn" type="button" onclick="window.print()">🖨 Print / Save as PDF</button><a class="btn ghost" href="#/returns?status=completed">Back to returns</a></div>
+      <div class="inv-head"><div><h1>${esc(v.company.name)}</h1><div class="muted">${esc(v.company.address || "")}</div>
+        ${v.company.gstin ? `<div>GSTIN: <b>${esc(v.company.gstin)}</b></div>` : ""}${v.company.phone ? `<div>Phone: ${esc(v.company.phone)}</div>` : ""}</div>
+        <div style="text-align:right"><h2>CREDIT NOTE</h2><div>Credit note no: <b>${esc(v.credit_note_no)}</b></div><div>Date: ${esc(v.date)}</div>
+        <div>Against invoice: <b>${esc(v.invoice_no)}</b> (${esc(v.invoice_date)})</div><div>Return: ${esc(v.return_no)}</div></div></div>
+      <div class="inv-to"><small>Customer</small><b>${esc(v.customer.name || "Customer")}</b><div>${esc(v.customer.phone)}</div><div>${esc(v.customer.address)}</div><div>Reason: ${esc(v.reason)}</div></div>
+      <table class="t inv-table"><thead><tr><th>#</th><th>Item returned</th><th>HSN</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Taxable</th><th class="num">GST</th><th class="num">CGST</th><th class="num">SGST</th><th class="num">Amount</th></tr></thead>
+      <tbody>${v.lines.map((l, i) => `<tr><td>${i + 1}</td><td>${esc(l.name)}<div class="sub">${esc(l.size)}</div></td><td>${esc(l.hsn || "—")}</td><td class="num">${l.qty}</td><td class="num">${rupee(l.rate)}</td><td class="num">${rupee(l.taxable)}</td><td class="num">${l.gst_rate}%</td><td class="num">${rupee(l.cgst)}</td><td class="num">${rupee(l.sgst)}</td><td class="num">${rupee(l.amount)}</td></tr>`).join("")}</tbody></table>
+      <div class="inv-sum">
+        <div class="kv"><span>Taxable value</span><span>${rupee(t.taxable)}</span></div>
+        <div class="kv"><span>CGST</span><span>${rupee(t.cgst)}</span></div>
+        <div class="kv"><span>SGST</span><span>${rupee(t.sgst)}</span></div>
+        <div class="kv total"><b>Credit value</b><b>${rupee(t.goods)}</b></div>
+        <div class="muted" style="margin-top:6px">Refunded ${rupee(t.refund)} · ${esc(t.refund_method)}</div>
+      </div>
+      <p class="muted" style="font-size:11px">Issued for goods returned against the invoice above. This is a computer-generated credit note.</p>
+    </div>`;
+  }
 
   // ---------- settings ----------
   async function pageSettings() {
@@ -1275,7 +1421,7 @@
       const v = s[k];
       if (sp.type === "bool") return `<label class="switch" style="margin-bottom:12px"><input type="checkbox" name="${k}" ${v ? "checked" : ""}><i></i><span>${esc(sp.label)}</span></label>`;
       if (sp.type === "tips") return `<div class="field"><label for="s_${k}">${esc(sp.label)} (₹, comma separated)</label><input id="s_${k}" name="${k}" value="${esc(v.join(", "))}" placeholder="20, 30, 50"><span class="hint">Leave empty to turn tips off.</span></div>`;
-      if (sp.type === "str" || sp.type === "upi") return `<div class="field"><label for="s_${k}">${esc(sp.label)}</label><input id="s_${k}" name="${k}" maxlength="${sp.max}" value="${esc(v)}" ${extra}></div>`;
+      if (sp.type === "str" || sp.type === "upi" || sp.type === "latlng") return `<div class="field"><label for="s_${k}">${esc(sp.label)}</label><input id="s_${k}" name="${k}" maxlength="${sp.max}" value="${esc(v)}" ${extra}></div>`;
       const step = sp.type === "money" ? "0.01" : "1";
       return `<div class="field"><label for="s_${k}">${esc(sp.label)}${sp.type === "money" ? " (₹)" : ""}</label><input id="s_${k}" name="${k}" type="number" step="${step}" min="${sp.min || 0}" max="${sp.max}" value="${esc(v)}" required ${extra}></div>`;
     };
@@ -1296,6 +1442,13 @@
           <div class="panel"><h3>Delivery times</h3>
             <div class="form-grid">${field("open_hour")}${field("close_hour")}${field("slot_hours")}${field("notice_hours")}${field("days_ahead")}${field("slot_capacity")}</div>
             <p class="muted" style="margin:0">Hours use the 24-hour clock: 8 = 8 AM, 22 = 10 PM. With the current values customers see slots from ${s.open_hour}:00 to ${s.close_hour}:00 in ${s.slot_hours}-hour steps.</p>
+          </div>
+          <div class="panel"><h3>Routes & returns</h3>
+            ${field("shop_location", 'placeholder="e.g. 18.520430, 73.856744" inputmode="decimal"')}
+            <button class="btn sm ghost" type="button" id="useLoc" style="margin:-6px 0 14px">📍 Use my current location (stand in the shop)</button>
+            ${field("returns_enabled")}
+            ${field("return_days")}
+            <p class="muted" style="margin:0">Delivery routes start from the shop location. Customers can ask for a return from their order page for this many days after delivery; you approve each one.</p>
           </div>
           <div class="panel"><h3>Payment</h3>
             ${field("cod_enabled")}
@@ -1319,6 +1472,11 @@
   }
   pageSettings.after = () => {
     bindSync();
+    $("#useLoc").addEventListener("click", () => {
+      if (!navigator.geolocation) return toast("This browser can't share its location.");
+      navigator.geolocation.getCurrentPosition((p) => { $("#s_shop_location").value = p.coords.latitude.toFixed(6) + ", " + p.coords.longitude.toFixed(6); toast("Location filled in. Press Save settings."); },
+        () => toast("Location permission was refused."), { enableHighAccuracy: true, timeout: 15000 });
+    });
     $("#settingsForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const body = {};
@@ -1471,45 +1629,128 @@
 
   // ---------- delivery partner app ----------
   async function pageDeliveries() {
-    const d = await api("GET", "admin/my-deliveries");
+    const [d, rt] = await Promise.all([api("GET", "admin/my-deliveries"), api("GET", "admin/my-route").catch(() => null)]);
     state.myUpi = d.upi;
     state.myOrders = d.orders;
-    const open = d.orders.filter((o) => o.status !== "delivered");
+    state.myPickups = rt ? rt.pickups : [];
+    const stopOf = new Map((rt ? rt.stops : []).map((st) => [st.type + st.id, st]));
+    const byStop = (a, b) => ((stopOf.get("delivery" + a.id) || {}).stop || 999) - ((stopOf.get("delivery" + b.id) || {}).stop || 999);
+    const open = d.orders.filter((o) => !["delivered", "cancelled"].includes(o.status)).sort(byStop);
     const done = d.orders.filter((o) => o.status === "delivered");
     const cash = done.filter((o) => o.collected_method === "cash").reduce((s, o) => s + Number(o.collected), 0);
     const upi = done.filter((o) => o.collected_method === "upi").reduce((s, o) => s + Number(o.collected), 0);
+    const pickups = (rt ? rt.pickups : []).slice().sort((a, b) => ((stopOf.get("pickup" + a.id) || {}).stop || 999) - ((stopOf.get("pickup" + b.id) || {}).stop || 999));
+    const badge = (st) => st ? `<span class="stop-no">${st.stop}</span>${st.leg_km != null ? `<span class="leg">${st.leg_km} km</span>` : st.has_pin ? "" : `<span class="leg">no map pin</span>`}` : "";
+    const mapUrl = (lat, lng, line) => "https://www.google.com/maps/search/?api=1&query=" + (lat != null ? `${lat},${lng}` : encodeURIComponent(line));
     const card = (o) => {
-      const map = "https://www.google.com/maps/search/?api=1&query=" + (o.address.lat != null ? `${o.address.lat},${o.address.lng}` : encodeURIComponent(o.address.line));
+      const st = stopOf.get("delivery" + o.id);
       const unpaid = o.payment_status !== "paid";
-      const toCollect = unpaid ? `<b class="collect">Collect ${rupee(o.bill.total)}</b>` : `<span class="pill paid">Paid online</span>`;
+      const due = Number(o.to_collect);
+      const back = (o.returns || []).filter((r) => r.kind === "door" && r.status !== "rejected");
+      const toCollect = unpaid ? `<b class="collect">Collect ${rupee(due)}</b>` : `<span class="pill paid">Paid online</span>`;
       return `<div class="panel dcard">
-        <div class="kv" style="border:0;padding-top:0"><span><b>${esc(o.number)}</b> · ${esc(o.slot.label.replace(/^[^,]*, /, ""))}</span>${pill(o.status)}</div>
+        <div class="kv" style="border:0;padding-top:0"><span class="dstop">${o.status !== "delivered" ? badge(st) : ""}<b>${esc(o.number)}</b> · ${esc(o.slot.label.replace(/^[^,]*, /, ""))}</span>${pill(o.status)}</div>
         <div style="font-weight:700;font-size:16px">${esc(o.customer.name || "Customer")}</div>
         <div class="muted" style="margin:2px 0 8px">${esc(o.address.label)}, ${esc(o.address.line)}</div>
         ${o.status !== "delivered" ? (unpaid
-          ? `<div class="pay-banner due">💰 <b>Payment pending</b> · collect <b>${rupee(o.bill.total)}</b><small>Customer pays on delivery: cash or UPI</small></div>`
+          ? `<div class="pay-banner due">💰 <b>Payment pending</b> · collect <b>${rupee(due)}</b><small>Customer pays on delivery: cash or UPI${back.length ? ` · ${rupee(o.bill.total - due)} less for items handed back` : ""}</small></div>`
           : `<div class="pay-banner ok">✅ <b>Already paid online</b><small>Nothing to collect</small></div>`) : ""}
         ${o.note ? `<div class="notice" style="margin:0 0 8px">📝 ${esc(o.note)}</div>` : ""}
         <div class="ditems">${o.items.map((i) => `<div class="ditem"><div class="pic">${pic(i)}</div><div class="nm">${esc(i.name)}<small>${esc(i.size)}</small></div><div class="q">× ${i.qty}</div></div>`).join("")}</div>
+        ${back.length ? `<div class="notice warn" style="margin:8px 0 0">↩ Handed back: ${back.map((r) => r.items.map((i) => `${esc(i.name)} × ${i.qty}`).join(", ")).join("; ")}</div>` : ""}
         <div class="kv"><span>${o.item_count} item(s)</span>${o.status === "delivered" ? `<span>${o.collected_method === "online" ? "Paid online" : esc(o.collected_method.toUpperCase()) + " " + rupee(o.collected)}</span>` : toCollect}</div>
         ${o.status !== "delivered" ? `<div class="dacts">
           <a class="btn ghost" href="tel:+91${esc(o.customer.phone)}">📞 Call</a>
-          <a class="btn ghost" href="${map}" target="_blank" rel="noopener">🗺 Map</a>
-          ${o.status === "packed" ? `<button class="btn" type="button" data-dstart="${o.id}">Start delivery</button>`
+          <a class="btn ghost" href="${mapUrl(o.address.lat, o.address.lng, o.address.line)}" target="_blank" rel="noopener">🗺 Map</a>
+          ${o.status === "packed" || o.status === "confirmed" ? `<button class="btn" type="button" data-dstart="${o.id}" ${o.status === "confirmed" ? "disabled title=\"Not packed yet\"" : ""}>Start delivery</button>`
             : unpaid ? `<button class="btn" type="button" data-dqr="${o.id}">📱 Show UPI QR</button>`
             : `<button class="btn ok" type="button" data-ddone="${o.id}" data-paid="1" data-total="${o.bill.total}">Delivered</button>`}
         </div>
-        ${o.status === "out_for_delivery" && unpaid ? `<button class="btn ok block" type="button" data-dcash="${o.id}" style="margin-top:8px">💵 Cash received ${rupee(o.bill.total)} · Delivered</button>` : ""}` : ""}
+        ${o.status === "out_for_delivery" && unpaid ? `<button class="btn ok block" type="button" data-dcash="${o.id}" style="margin-top:8px">💵 Cash received ${rupee(due)} · Delivered</button>` : ""}
+        ${o.status === "out_for_delivery" ? `<div class="dacts small"><button class="btn sm ghost" type="button" data-dret="${o.id}">↩ Items handed back</button><button class="btn sm ghost" type="button" data-drefuse="${o.id}">✖ Customer refused</button></div>` : ""}` : ""}
       </div>`;
     };
+    const pickupCard = (r) => {
+      const st = stopOf.get("pickup" + r.id);
+      return `<div class="panel dcard pickup">
+        <div class="kv" style="border:0;padding-top:0"><span class="dstop">${badge(st)}<b>${esc(r.number)}</b> · Return pickup</span>${pill("confirmed", "Pickup")}</div>
+        <div style="font-weight:700;font-size:16px">${esc(r.customer.name || "Customer")}</div>
+        <div class="muted" style="margin:2px 0 8px">${esc(r.customer.address)}</div>
+        <div class="notice" style="margin:0 0 8px">Reason: ${esc(r.reason_label)}${r.note ? " · " + esc(r.note) : ""}</div>
+        <div class="ditems">${r.items.map((i) => `<div class="ditem"><div class="pic">${pic(i)}</div><div class="nm">${esc(i.name)}<small>${esc(i.size)}</small></div><div class="q">× ${i.qty}</div></div>`).join("")}</div>
+        <p class="muted" style="font-size:13px;margin:8px 0 0">Collect these items and bring them to the shop. The shop gives the refund.</p>
+        <div class="dacts">
+          <a class="btn ghost" href="tel:+91${esc(r.customer.phone)}">📞 Call</a>
+          <a class="btn ghost" href="${mapUrl(null, null, r.customer.address)}" target="_blank" rel="noopener">🗺 Map</a>
+          <button class="btn ok" type="button" data-dpick="${r.id}">✅ Picked up</button>
+        </div></div>`;
+    };
+    const km = rt ? rt.stops.filter((st) => st.status !== "delivered").reduce((s, st) => s + (st.leg_km || 0), 0) : 0;
+    const noPin = rt ? rt.stops.filter((st) => !st.has_pin).length : 0;
+    const routePanel = rt && rt.stops.length ? `<div class="panel route-panel">
+        <div class="kv" style="border:0;padding:0 0 8px"><b>Your route · ${rt.stops.length} stop${rt.stops.length > 1 ? "s" : ""}${km ? ` · about ${Math.round(km * 10) / 10} km` : ""}</b><span class="muted" style="font-size:12px">shortest first</span></div>
+        <div class="route-btns">${rt.maps.map((m) => `<a class="btn block" href="${esc(m.url)}" target="_blank" rel="noopener">🧭 Open ${esc(m.label.toLowerCase())} in Google Maps</a>`).join("")}</div>
+        ${!rt.has_start ? `<p class="muted" style="font-size:12px;margin:8px 0 0">Tip: ask the owner to set the shop location in Settings for a better route.</p>` : ""}
+        ${noPin ? `<p class="muted" style="font-size:12px;margin:6px 0 0">${noPin} stop${noPin > 1 ? "s have" : " has"} no map pin; they are at the end. Use the address or call the customer.</p>` : ""}
+      </div>` : "";
     return `<div class="page-head"><h1>My deliveries</h1><button class="btn sm ghost" type="button" onclick="location.reload()">↻</button></div>
       <div class="stats" style="grid-template-columns:repeat(3,1fr)">
         <div class="stat"><div class="k">To deliver</div><div class="v">${open.length}</div></div>
         <div class="stat"><div class="k">Cash today</div><div class="v">${rupee(cash)}</div></div>
         <div class="stat"><div class="k">UPI today</div><div class="v">${rupee(upi)}</div></div>
       </div>
+      ${routePanel}
       ${open.length ? open.map(card).join("") : `<div class="empty"><div class="big">🛵</div><h2>No deliveries right now</h2><p>New deliveries appear here when the shop assigns them to you.</p></div>`}
+      ${pickups.length ? `<h3 style="margin:18px 0 10px">Return pickups</h3>${pickups.map(pickupCard).join("")}` : ""}
       ${done.length ? `<h3 style="margin:18px 0 10px">Delivered today</h3>${done.map(card).join("")}` : ""}`;
+  }
+
+  const REASONS = { damaged: "Damaged or leaking", wrong_item: "Wrong item sent", quality: "Expired or bad quality", not_needed: "Not needed any more", other: "Other" };
+  // Pick items and quantities to give back (used at the door and by the shop).
+  function returnPicker(lines) {
+    return `<div class="ret-lines">${lines.map((l) => `<div class="ret-line" data-line="${l.line_id}" data-max="${l.max}">
+        <div class="nm">${esc(l.name)}<small>${esc(l.size || "")} · ${rupee(l.price)} each${l.max < l.qty ? ` · ${l.qty - l.max} already returned` : ""}</small></div>
+        <div class="stepper"><button type="button" data-rq="-1" aria-label="One less">−</button><span>0</span><button type="button" data-rq="1" aria-label="One more" ${l.max ? "" : "disabled"}>+</button></div></div>`).join("")}</div>
+      <div class="field"><label for="retReason">Reason</label><select id="retReason">${Object.entries(REASONS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</select></div>
+      <div class="field"><label for="retNote">Note (optional)</label><input id="retNote" maxlength="300" placeholder="e.g. Oil pouch leaking"></div>`;
+  }
+  function bindReturnPicker(root) {
+    root.querySelectorAll(".ret-line").forEach((row) => row.querySelectorAll("[data-rq]").forEach((b) => b.addEventListener("click", () => {
+      const sp = row.querySelector("span"); const max = Number(row.dataset.max);
+      sp.textContent = Math.max(0, Math.min(max, Number(sp.textContent) + Number(b.dataset.rq)));
+    })));
+    return () => ({
+      items: Array.from(root.querySelectorAll(".ret-line")).map((row) => ({ line_id: Number(row.dataset.line), qty: Number(row.querySelector("span").textContent) })).filter((x) => x.qty > 0),
+      reason: $("#retReason").value, note: $("#retNote").value
+    });
+  }
+  function doorReturn(o) {
+    const lines = o.items.map((i) => {
+      const back = (o.returns || []).filter((r) => r.status !== "rejected").flatMap((r) => r.items).filter((x) => x.line_id === i.line_id).reduce((s, x) => s + x.qty, 0);
+      return { line_id: i.line_id, name: i.name, size: i.size, price: i.price, qty: i.qty, max: i.qty - back };
+    });
+    openModal(`<h2>Items handed back</h2><p class="muted" style="margin-top:0">Choose what the customer is giving back now. Their bill goes down by that amount; bring the items to the shop.</p>
+      ${returnPicker(lines)}<div id="retErr"></div>
+      <button class="btn block" type="button" id="retGo">Take these back</button>`);
+    const read = bindReturnPicker($("#modalCard"));
+    $("#retGo").addEventListener("click", async (e) => {
+      const b = read();
+      if (!b.items.length) return formError($("#retErr"), "Tap + on the items the customer is giving back.");
+      e.target.disabled = true;
+      try { const r = await api("POST", `admin/my-deliveries/${o.id}/door-return`, b); closeModal(); toast(`Taken back. Now collect ${rupee(r.to_collect)}`); render(); }
+      catch (err) { e.target.disabled = false; formError($("#retErr"), err.message); }
+    });
+  }
+  function refuseOrder(o) {
+    const why = ["Customer refused the order", "Nobody at home / not answering", "Wrong address", "Customer asked to cancel"];
+    openModal(`<h2>Customer refused ${esc(o.number)}?</h2><p class="muted" style="margin-top:0">The whole order is cancelled and its items go back into stock. Bring everything back to the shop.</p>
+      <div class="field"><label for="rfWhy">Reason</label><select id="rfWhy">${why.map((w) => `<option>${esc(w)}</option>`).join("")}</select></div>
+      <div id="rfErr"></div><button class="btn block" type="button" id="rfGo">Cancel order · bring items back</button>`);
+    $("#rfGo").addEventListener("click", async (e) => {
+      e.target.disabled = true;
+      try { await api("POST", `admin/my-deliveries/${o.id}/refused`, { reason: $("#rfWhy").value }); closeModal(); toast("Order cancelled"); render(); }
+      catch (err) { e.target.disabled = false; formError($("#rfErr"), err.message); }
+    });
   }
 
   // UPI QR at the door: the company UPI with the exact amount.
@@ -1520,11 +1761,11 @@
       return;
     }
     const enc = (v) => encodeURIComponent(v).replace(/%40/g, "@");
-    const link = `upi://pay?pa=${enc(u.id)}&pn=${enc(u.name)}&am=${Number(o.bill.total).toFixed(2)}&cu=INR&tn=${enc("Order " + o.number)}`;
+    const link = `upi://pay?pa=${enc(u.id)}&pn=${enc(u.name)}&am=${Number(o.to_collect).toFixed(2)}&cu=INR&tn=${enc("Order " + o.number)}`;
     let svg = "";
     try { const q = qrcode(0, "M"); q.addData(link); q.make(); svg = q.createSvgTag({ cellSize: 6, margin: 3, scalable: true }); } catch (e) { svg = ""; }
     openModal(`<div class="door-qr">
-      <h2 style="padding:0">Scan to pay ${rupee(o.bill.total)}</h2>
+      <h2 style="padding:0">Scan to pay ${rupee(o.to_collect)}</h2>
       <div class="muted">Order ${esc(o.number)} · ${esc(o.customer.name || "")}</div>
       <div class="qr-box">${svg}</div>
       <div><b>${esc(u.name)}</b><div class="muted" style="font-family:ui-monospace,monospace">${esc(u.id)}</div></div>
@@ -1814,6 +2055,17 @@
       api("POST", "admin/collections/settle", { partner_id: Number(st.dataset.settle), date: st.dataset.date }).then((r) => { toast(`Received ${rupee(r.settled)}`); render(); }).catch((err) => toast(err.message));
       return;
     }
+    const dr = e.target.closest("[data-dret],[data-drefuse],[data-dpick]");
+    if (dr) {
+      const o = (state.myOrders || []).find((x) => x.id === Number(dr.dataset.dret || dr.dataset.drefuse));
+      if (dr.dataset.dret && o) doorReturn(o);
+      else if (dr.dataset.drefuse && o) refuseOrder(o);
+      else if (dr.dataset.dpick && confirm("Collected all the items for this return?")) {
+        dr.disabled = true;
+        api("POST", `admin/my-pickups/${dr.dataset.dpick}/picked-up`).then(() => { toast("Picked up. Bring the items to the shop."); render(); }).catch((err) => { dr.disabled = false; toast(err.message); });
+      }
+      return;
+    }
     const ds = e.target.closest("[data-dstart]");
     if (ds) { ds.disabled = true; api("POST", `admin/my-deliveries/${ds.dataset.dstart}/start`).then(() => { toast("Delivery started"); render(); }).catch((err) => { ds.disabled = false; toast(err.message); }); return; }
     const dq = e.target.closest("[data-dqr]");
@@ -1823,7 +2075,7 @@
     const dc = e.target.closest("[data-dcash]");
     if (dc) {
       const o = (state.myOrders || []).find((x) => x.id === Number(dc.dataset.dcash));
-      if (confirm(`Received ${rupee(o ? o.bill.total : 0)} in cash from the customer?`)) { dc.disabled = true; finishDelivery(dc.dataset.dcash, "cash"); }
+      if (confirm(`Received ${rupee(o ? o.to_collect : 0)} in cash from the customer?`)) { dc.disabled = true; finishDelivery(dc.dataset.dcash, "cash"); }
       return;
     }
     const dd = e.target.closest("[data-ddone]");

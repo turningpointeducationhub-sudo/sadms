@@ -430,8 +430,10 @@ function mark_delivered(array $o, array $me, array $b): array
         $method = $o['payment_method'] === 'cod' ? 'cash' : 'upi';
     }
     $o2 = order_set_status($o, 'delivered', ($me['role'] === 'delivery' ? 'delivery:' : 'admin:') . $me['username'], $prepaid ? '' : 'Collected by ' . strtoupper($method));
+    // Goods handed back at the door are not paid for.
+    $due = max(0, (int) $o['total_paise'] - door_return_paise((int) $o['id']));
     q('UPDATE orders SET collected_method = ?, collected_paise = ?, collected_at = ?, partner_id = COALESCE(partner_id, ?) WHERE id = ?',
-        [$prepaid ? 'online' : $method, $prepaid ? 0 : (int) $o['total_paise'], now(), $me['role'] === 'delivery' ? $me['id'] : null, $o['id']]);
-    log_activity('order.delivered', 'order', (int) $o['id'], "{$o['number']} delivered" . ($prepaid ? ' (paid online)' : ', collected ₹' . rupees((int) $o['total_paise']) . ' by ' . strtoupper($method)));
+        [$prepaid ? 'online' : $method, $prepaid ? 0 : $due, now(), $me['role'] === 'delivery' ? $me['id'] : null, $o['id']]);
+    log_activity('order.delivered', 'order', (int) $o['id'], "{$o['number']} delivered" . ($prepaid ? ' (paid online)' : ', collected ₹' . rupees($due) . ' by ' . strtoupper($method)));
     return order_load((int) $o2['id']);
 }

@@ -77,6 +77,12 @@ function check(string $name, bool $ok, $info = null): void
         $failures[] = $name . ($info !== null ? ' :: ' . (is_string($info) ? $info : json_encode($info, JSON_UNESCAPED_UNICODE)) : '');
     }
 }
+function one_return_item_id(int $rid): int
+{
+    global $at;
+    [, $r] = api('GET', "/admin/returns/$rid", null, $at);
+    return (int) ($r['items'][0]['item_id'] ?? 0);
+}
 function login(string $phone): string
 {
     [, $d] = api('POST', '/auth/otp', ['phone' => $phone]);
@@ -692,6 +698,143 @@ check('banner update', $s === 200 && $bnu['link_type'] === 'offers' && $bnu['lin
 [$s, $act4] = api('GET', '/admin/activity', null, $at);
 $s4 = implode(' | ', array_column($act4['entries'], 'summary'));
 check('coupon & banner activity', str_contains($s4, 'Created coupon WELCOME10') && str_contains($s4, 'Created banner "Diwali sale"'), $s4);
+
+// ---------------- phase 5: delivery routes, returns
+api('PATCH', "/admin/staff/{$dl['id']}", ['active' => true], $at);
+$dt = $tokOf('ravi');
+[$s, , $e] = api('PUT', '/admin/settings', ['shop_location' => 'near the station'], $at);
+check('shop location validated', $s === 422, $e);
+[$s, $st5] = api('PUT', '/admin/settings', ['shop_location' => '18.5200, 73.8500'], $at);
+check('shop location saved', $s === 200 && ($st5['shop_location'] ?? $st5['settings']['shop_location'] ?? '') === '18.520000,73.850000', $st5);
+$mkAddr = fn($lat, $lng, $line) => api('POST', '/addresses', ['label' => 'Home', 'line' => $line, 'lat' => $lat, 'lng' => $lng], $tok)[1];
+$aA = $mkAddr(18.530, 73.850, 'A Road, Pune');   // about 1.1 km from the shop
+$aB = $mkAddr(18.600, 73.900, 'B Road, Pune');   // far
+$aC = $mkAddr(18.540, 73.860, 'C Road, Pune');   // just past A
+$slot5 = $freeSlot();
+$place = fn($addrId, $t, $items) => api('POST', '/orders', ['items' => $items, 'address_id' => $addrId, 'slot' => $slot5, 'payment_method' => 'cod', 'tip' => 0], $t)[1];
+$teaLine = [['product_id' => $tea['id'], 'qty' => 2]];
+$oB = $place($aB['id'], $tok, [['product_id' => $munch['id'], 'qty' => 3]]);
+$oA = $place($aA['id'], $tok, $teaLine);
+$oN = $place($addr2['id'], $tok2, [['product_id' => $munch['id'], 'qty' => 1]]);   // no map pin
+$oC = $place($aC['id'], $tok, $teaLine);
+check('route orders placed', isset($oA['id'], $oB['id'], $oC['id'], $oN['id']), [$oA, $oB, $oC, $oN]);
+foreach ([$oA, $oB, $oC, $oN] as $x) {
+    api('POST', "/admin/orders/{$x['id']}/status", ['status' => 'confirmed'], $at);
+    api('POST', "/admin/orders/{$x['id']}/status", ['status' => 'packed'], $at);
+    api('POST', "/admin/orders/{$x['id']}/assign", ['partner_id' => $dl['id']], $at);
+}
+[$s, $mr] = api('GET', '/admin/my-route', null, $dt);
+$seqIds = array_map(fn($st) => $st['id'], array_values(array_filter($mr['stops'] ?? [], fn($st) => $st['type'] === 'delivery' && in_array($st['id'], [$oA['id'], $oB['id'], $oC['id'], $oN['id']], true))));
+check('route: nearest first, no-pin last', $s === 200 && $seqIds === [$oA['id'], $oC['id'], $oB['id'], $oN['id']], [$seqIds, [$oA['id'], $oC['id'], $oB['id'], $oN['id']]]);
+$stopA = array_values(array_filter($mr['stops'], fn($st) => $st['id'] === $oA['id']))[0];
+check('route: distances and maps link', abs($stopA['leg_km'] - 1.1) < 0.2 && str_contains($mr['maps'][0]['url'], 'google.com/maps/dir') && str_contains(urldecode($mr['maps'][0]['url']), '18.530000,73.850000'), [$stopA, $mr['maps']]);
+[$s] = api('GET', '/admin/my-route', null, $at);
+check('my-route is for partners', $s === 403, $s);
+$slotDate = substr($slot5, 0, 10);
+[$s, $ar] = api('GET', "/admin/routes?date=$slotDate", null, $mt);
+$ravi = array_values(array_filter($ar['routes'] ?? [], fn($x) => $x['partner']['id'] === $dl['id']))[0] ?? null;
+check('admin routes', $s === 200 && $ravi && count($ravi['stops']) >= 4 && !$ravi['manual'] && $ravi['total_km'] > 0, $ar);
+[$s] = api('POST', '/admin/routes/order', ['order_ids' => [$oB['id'], $oA['id'], $oC['id'], $oN['id']]], $mt);
+[, $mr2] = api('GET', '/admin/my-route', null, $dt);
+$seq2 = array_values(array_filter(array_map(fn($st) => $st['id'], $mr2['stops']), fn($id) => in_array($id, [$oA['id'], $oB['id'], $oC['id'], $oN['id']], true)));
+check('manual route order', $s === 200 && array_slice($seq2, 0, 4) === [$oB['id'], $oA['id'], $oC['id'], $oN['id']], $seq2);
+[$s] = api('POST', '/admin/routes/order', ['reset' => true, 'partner_id' => $dl['id'], 'date' => $slotDate], $mt);
+[, $mr3] = api('GET', '/admin/my-route', null, $dt);
+check('route reset to automatic', $s === 200 && array_values(array_filter(array_map(fn($st) => $st['id'], $mr3['stops']), fn($id) => in_array($id, [$oA['id'], $oB['id'], $oC['id'], $oN['id']], true))) === [$oA['id'], $oC['id'], $oB['id'], $oN['id']]);
+foreach ([$oA, $oB, $oC] as $x) {
+    api('POST', "/admin/my-deliveries/{$x['id']}/start", null, $dt);
+}
+[$s, $qC] = api('GET', "/orders/{$oC['id']}", null, $tok);
+check('customer sees stops before', $s === 200 && ($qC['stops_before'] ?? null) === 1, $qC['stops_before'] ?? $qC);
+
+// at the door: one tea packet handed back, then the rest is paid
+$lineA = $oA['items'][0]['line_id'];
+[$s, $dr] = api('POST', "/admin/my-deliveries/{$oA['id']}/door-return", ['items' => [['line_id' => $lineA, 'qty' => 1]], 'reason' => 'damaged'], $dt);
+$teaP = (float) $oA['items'][0]['price'];
+check('door return', $s === 200 && $dr['return']['status'] === 'picked_up' && abs($dr['return']['refund'] - $teaP) < 0.01 && abs($dr['to_collect'] - ($oA['bill']['total'] - $teaP)) < 0.01, $dr);
+[$s, , $e] = api('POST', "/admin/my-deliveries/{$oA['id']}/door-return", ['items' => [['line_id' => $lineA, 'qty' => 2]], 'reason' => 'damaged'], $dt);
+check('cannot return more than bought', $s === 422, $e);
+[$s, $dvA] = api('POST', "/admin/my-deliveries/{$oA['id']}/delivered", ['collected' => 'cash'], $dt);
+[, $myd] = api('GET', '/admin/my-deliveries', null, $dt);
+$dA = array_values(array_filter($myd['orders'], fn($x) => $x['id'] === $oA['id']))[0];
+check('door return lowers cash collected', $s === 200 && abs($dA['collected'] - ($oA['bill']['total'] - $teaP)) < 0.01, $dA);
+// refused
+$stockBefore = fn($pid) => array_values(array_filter(api('GET', '/admin/products', null, $at)[1]['products'], fn($p) => $p['id'] === $pid))[0]['stock'];
+$munchStock = $stockBefore($munch['id']);
+[$s, , $e] = api('POST', "/admin/my-deliveries/{$oB['id']}/refused", [], $dt);
+check('refusal needs a reason', $s === 422, $e);
+[$s, $rf] = api('POST', "/admin/my-deliveries/{$oB['id']}/refused", ['reason' => 'Nobody at home'], $dt);
+check('refused at the door', $s === 200 && $rf['status'] === 'cancelled' && $stockBefore($munch['id']) === $munchStock + 3, $rf);
+[$s, , $e] = api('POST', "/admin/my-deliveries/{$oN['id']}/refused", ['reason' => 'x'], $dt);
+check('refuse only out for delivery', $s === 409, $e);
+
+// after delivery: customer asks, shop approves, partner picks up, shop completes
+api('POST', "/admin/my-deliveries/{$oC['id']}/delivered", ['collected' => 'upi'], $dt);
+[$s, $oc2] = api('GET', "/orders/{$oC['id']}", null, $tok);
+check('customer can return', $s === 200 && $oc2['can_return'] === true && $oc2['return_until'] !== null, $oc2);
+$lineC = $oC['items'][0]['line_id'];
+[$s, , $e] = api('POST', "/orders/{$oN['id']}/returns", ['items' => [['line_id' => 1, 'qty' => 1]], 'reason' => 'damaged'], $tok);
+check('return only own orders', $s === 404, $e);
+[$s, , $e] = api('POST', "/orders/{$oC['id']}/returns", ['items' => [['line_id' => $lineC, 'qty' => 1]], 'reason' => 'whatever'], $tok);
+check('return needs a reason', $s === 422, $e);
+[$s, $rq] = api('POST', "/orders/{$oC['id']}/returns", ['items' => [['line_id' => $lineC, 'qty' => 1]], 'reason' => 'quality', 'note' => 'Smells old'], $tok);
+check('customer return request', $s === 200 && $rq['status'] === 'requested' && preg_match('/^RET\d+$/', $rq['number']), $rq);
+[$s, , $e] = api('POST', "/orders/{$oC['id']}/returns", ['items' => [['line_id' => $lineC, 'qty' => 1]], 'reason' => 'quality'], $tok);
+check('one open return per order', $s === 409, $e);
+[$s, $rl] = api('GET', '/admin/returns', null, $mt);
+check('admin returns list', $s === 200 && in_array($rq['number'], array_column($rl['returns'], 'number'), true) && ($rl['counts']['requested'] ?? 0) >= 1, $rl['counts'] ?? $rl);
+[$s] = api('GET', '/admin/returns', null, $pt);
+check('packer cannot see returns', $s === 403, $s);
+[$s, $ap] = api('POST', "/admin/returns/{$rq['id']}/approve", ['partner_id' => $dl['id']], $mt);
+check('return approved with pickup', $s === 200 && $ap['status'] === 'approved' && $ap['partner_id'] === $dl['id'], $ap);
+[, $mr4] = api('GET', '/admin/my-route', null, $dt);
+check('pickup on partner route', in_array($rq['id'], array_map(fn($st) => $st['id'], array_filter($mr4['stops'], fn($st) => $st['type'] === 'pickup')), true) && count($mr4['pickups']) >= 1, $mr4);
+[$s, $pu] = api('POST', "/admin/my-pickups/{$rq['id']}/picked-up", null, $dt);
+check('partner picked up', $s === 200 && $pu['status'] === 'picked_up', $pu);
+$teaStock = $stockBefore($tea['id']);
+[$s, , $e] = api('POST', "/admin/returns/{$rq['id']}/complete", ['refund_method' => 'upi', 'refund' => 99999], $mt);
+check('refund capped', $s === 422, $e);
+[$s, , $e] = api('POST', "/admin/returns/{$rq['id']}/complete", ['refund_method' => 'adjusted'], $mt);
+check('adjusted only at the door', $s === 422, $e);
+$riId = one_return_item_id($rq['id']);
+[$s, $cp5] = api('POST', "/admin/returns/{$rq['id']}/complete", ['refund_method' => 'upi', 'refund_ref' => 'utr 123456', 'conditions' => [(string) $riId => 'good']], $mt);
+check('return completed, back to stock', $s === 200 && $cp5['status'] === 'completed' && $cp5['refund_ref'] === 'UTR123456' && $stockBefore($tea['id']) === $teaStock + 1 && str_contains($cp5['status_label'], 'Refunded'), $cp5);
+[$s, $cn] = api('GET', "/admin/returns/{$rq['id']}/credit-note", null, $at);
+$cnSum = array_sum(array_map(fn($l) => $l['taxable'] + $l['cgst'] + $l['sgst'], $cn['lines']));
+check('credit note', $s === 200 && $cn['invoice_no'] === $oC['number'] && str_starts_with($cn['credit_note_no'], 'CN') && abs($cnSum - $teaP) < 0.02 && (float) $cn['lines'][0]['gst_rate'] === 5.0, $cn);
+// door return completed as deducted, damaged goods stay out of stock
+$doorId = $dr['return']['id'];
+$teaStock2 = $stockBefore($tea['id']);
+[$s, $cd5] = api('POST', "/admin/returns/$doorId/complete", ['refund_method' => 'adjusted', 'conditions' => [(string) one_return_item_id($doorId) => 'damaged']], $at);
+check('door return: damaged not restocked', $s === 200 && $cd5['status'] === 'completed' && $stockBefore($tea['id']) === $teaStock2, $cd5);
+// reject
+[$s, $rq2] = api('POST', "/orders/{$oC['id']}/returns", ['items' => [['line_id' => $lineC, 'qty' => 1]], 'reason' => 'not_needed'], $tok);
+[$s2, , $e2] = api('POST', "/orders/{$oC['id']}/returns", ['items' => [['line_id' => $lineC, 'qty' => 1]], 'reason' => 'not_needed'], $tok);
+[$s3, $rj] = api('POST', "/admin/returns/{$rq2['id']}/reject", ['reason' => 'Opened pack'], $at);
+check('return rejected', $s === 200 && $s2 === 409 && $s3 === 200 && $rj['status'] === 'rejected' && $rj['reject_reason'] === 'Opened pack', [$rq2, $e2, $rj]);
+[$s, , $e] = api('POST', "/admin/returns/{$rq2['id']}/approve", [], $at);
+check('rejected stays rejected', $s === 409, $e);
+[, $oc3] = api('GET', "/orders/{$oC['id']}", null, $tok);
+check('customer sees returns', count($oc3['returns']) === 2 && $oc3['can_return'] === true && $oc3['returns'][1]['status_label'] === 'Rejected', $oc3['returns']);
+// returns switched off
+api('PUT', '/admin/settings', ['returns_enabled' => false], $at);
+[, $oa2] = api('GET', "/orders/{$oA['id']}", null, $tok);
+[$s, , $e] = api('POST', "/orders/{$oA['id']}/returns", ['items' => [['line_id' => $lineA, 'qty' => 1]], 'reason' => 'damaged'], $tok);
+check('returns can be switched off', $oa2['can_return'] === false && $s === 409, $e);
+api('PUT', '/admin/settings', ['returns_enabled' => true], $at);
+// admin-created return, not for undelivered orders
+[$s, , $e] = api('POST', "/admin/orders/{$oN['id']}/returns", ['items' => [['line_id' => 1, 'qty' => 1]], 'reason' => 'damaged'], $at);
+check('admin return only after delivery', $s === 409, $e);
+[$s, $rbl] = api('GET', "/admin/orders/{$oA['id']}/returnable", null, $mt);
+check('returnable lines', $s === 200 && $rbl['lines'][0]['returnable'] === 1 && count($rbl['returns']) === 1, $rbl);
+// reports
+[, $rep5] = api('GET', "/admin/reports?from=$todayD&to=$todayD", null, $at);
+check('report returns', $rep5['summary']['returns'] === 2 && abs($rep5['summary']['refunds'] - $teaP * 2) < 0.02 && abs($rep5['summary']['net_total'] - ($rep5['summary']['total'] - $rep5['summary']['refunds'])) < 0.01 && count($rep5['returns']) === 2, $rep5['summary']);
+$gst5 = round(array_sum(array_column($rep5['gst'], 'total')), 2);
+$goodsDisc5 = array_sum(array_map(fn($c) => $c['code'] === 'FREEDEL' ? 0 : $c['discount'], $rep5['coupons']));
+check('report gst nets credit notes', abs($gst5 - ($rep5['summary']['items'] - $goodsDisc5 - 2 * $teaP)) < 0.05, [$gst5, $goodsDisc5, $rep5['summary']]);
+[, $dash5] = api('GET', '/admin/dashboard', null, $at);
+check('dashboard returns count', isset($dash5['returns_open']), $dash5);
 
 // customers
 [$s, $cl] = api('GET', '/admin/customers', null, $at);

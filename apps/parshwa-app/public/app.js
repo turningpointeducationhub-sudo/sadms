@@ -941,7 +941,50 @@
     </div>`;
   }
 
+  const RET_TONE = { requested: "", approved: "", picked_up: "", completed: "ok", rejected: "warn" };
+  function returnsPanel(o) {
+    const list = o.returns || [];
+    if (!list.length && !o.can_return) return "";
+    const until = o.return_until ? new Date(o.return_until.replace(" ", "T")).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "";
+    return `<div class="panel"><h3>Returns</h3>
+      ${list.map((r) => `<div class="ret-card ${RET_TONE[r.status] || ""}"><div class="ret-head"><b>${esc(r.number)}</b><span class="ret-st">${esc(r.status_label)}</span></div>
+        <div class="muted" style="font-size:13px">${r.items.map((i) => `${esc(i.name)} × ${i.qty}`).join(", ")} · ${esc(r.reason_label)}</div>
+        ${r.status === "requested" ? `<div class="muted" style="font-size:12px;margin-top:4px">We'll check it and tell you when we'll pick it up.</div>` : ""}
+        ${r.status === "approved" ? `<div class="muted" style="font-size:12px;margin-top:4px">${r.status_label.includes("bring") ? "Please bring the items to the shop." : "Our delivery partner will collect the items. Keep them ready."}</div>` : ""}
+        ${r.status === "rejected" && r.reject_reason ? `<div style="font-size:13px;margin-top:4px">${esc(r.reject_reason)}</div>` : ""}</div>`).join("")}
+      ${o.can_return ? `<button class="btn ghost block" type="button" data-return="${o.id}" style="margin-top:${list.length ? 10 : 0}px">↩ Return items</button>
+        <div class="muted" style="font-size:12px;margin-top:6px">You can ask for a return until ${esc(until)}.</div>` : ""}
+    </div>`;
+  }
+  function openReturnForm(o) {
+    const reasons = state.config.return_reasons || {};
+    const taken = {};
+    (o.returns || []).filter((r) => r.status !== "rejected").forEach((r) => r.items.forEach((i) => { taken[i.line_id] = (taken[i.line_id] || 0) + i.qty; }));
+    const lines = o.items.map((i) => ({ ...i, max: i.qty - (taken[i.line_id] || 0) })).filter((i) => i.max > 0);
+    openModal(`<h2>Return items</h2><p class="muted" style="margin-top:0">Choose what you want to return. We check every request and refund once the items are back with us.</p>
+      <div class="ret-lines">${lines.map((i) => `<div class="ret-line" data-line="${i.line_id}" data-max="${i.max}">
+        <div class="pic">${pic(i)}</div><div class="nm">${esc(i.name)}<small>${esc(i.size)} · ${rupee(i.price)} each</small></div>
+        <div class="stepper"><button type="button" data-rq="-1" aria-label="One less">−</button><span>0</span><button type="button" data-rq="1" aria-label="One more">+</button></div></div>`).join("")}</div>
+      <div class="field"><label for="rtReason">Reason</label><select id="rtReason">${Object.entries(reasons).map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join("")}</select></div>
+      <div class="field"><label for="rtNote">Tell us more (optional)</label><textarea id="rtNote" rows="2" maxlength="300" placeholder="e.g. The oil pouch was leaking"></textarea></div>
+      <div id="rtErr"></div><button class="btn block" type="button" id="rtSend">Ask for return</button>`);
+    $$("#modalCard .ret-line").forEach((row) => row.querySelectorAll("[data-rq]").forEach((b) => b.addEventListener("click", () => {
+      const sp = row.querySelector("span");
+      sp.textContent = Math.max(0, Math.min(Number(row.dataset.max), Number(sp.textContent) + Number(b.dataset.rq)));
+    })));
+    $("#rtSend").addEventListener("click", async (e) => {
+      const items = $$("#modalCard .ret-line").map((row) => ({ line_id: Number(row.dataset.line), qty: Number(row.querySelector("span").textContent) })).filter((x) => x.qty > 0);
+      if (!items.length) { $("#rtErr").innerHTML = `<div class="notice warn">Tap + on the items you want to return.</div>`; return; }
+      e.target.disabled = true;
+      try {
+        const r = await api("POST", `orders/${o.id}/returns`, { items, reason: $("#rtReason").value, note: $("#rtNote").value.trim() });
+        closeModal(); toast(`Return ${r.number} sent. We'll be in touch.`); renderRoute();
+      } catch (err) { e.target.disabled = false; $("#rtErr").innerHTML = `<div class="notice warn">${esc(err.message)}</div>`; }
+    });
+  }
+
   function viewOrder(o) {
+    state.lastOrder = o;
     const c = state.config;
     const done = o.status === "delivered";
     const cancelled = o.status === "cancelled";
@@ -961,7 +1004,7 @@
           <div class="pin" style="left:12%">🏪</div><div class="pin" style="left:88%">🏠</div>
           <div class="rider" style="left:${truck}%">🛵</div>
         </div>`}
-        ${o.status === "out_for_delivery" && o.delivery_partner ? `<div class="panel rider-card"><div class="av">🧑</div><div class="grow"><b>${esc(o.delivery_partner)}</b><div class="muted">Your delivery partner</div></div></div>` : ""}
+        ${o.status === "out_for_delivery" && o.delivery_partner ? `<div class="panel rider-card"><div class="av">🧑</div><div class="grow"><b>${esc(o.delivery_partner)}</b><div class="muted">Your delivery partner${o.stops_before != null ? ` · ${o.stops_before === 0 ? "<b>you're the next stop</b>" : `${o.stops_before} deliver${o.stops_before === 1 ? "y" : "ies"} before yours`}` : ""}</div></div></div>` : ""}
         ${cancelled ? "" : `<div class="panel"><h3>Order status</h3><ol class="steps">${STEPS.map((st, i) => `<li class="${i <= idx || done ? "done" : i === idx + 1 ? "now" : ""}"><span class="dot">${i <= idx || done ? "✓" : i + 1}</span><div><b>${STEP_TEXT[st][0]}</b><span>${eventAt(st) || STEP_TEXT[st][1]}</span></div></li>`).join("")}</ol>
           <p class="muted" style="margin:0">This page updates by itself.</p></div>`}
         ${c.support_phone ? `<div class="panel muted">Need help? Call <a href="tel:${esc(c.support_phone)}"><b>${esc(c.support_phone)}</b></a></div>` : ""}
@@ -975,6 +1018,7 @@
         ${billPanel(Object.assign({}, o.bill))}
         <div class="panel muted">Payment: ${esc(o.payment_label)} · ${o.payment_status === "paid" ? "<b style=\"color:var(--ok)\">Paid ✓</b>" : o.payment_method === "upi_online" ? (o.payment_ref ? "Checking your payment" : "Waiting for payment") : "To pay on delivery"}${o.status === "cancelled" && o.payment_status === "paid" ? "<br>Your refund will be sent to the same UPI account." : ""}</div>
         ${o.can_cancel ? `<button class="btn ghost block" type="button" data-cancel="${o.id}">Cancel order</button>` : ""}
+        ${returnsPanel(o)}
         ${o.status === "delivered" ? `<div class="panel"><h3>Rate your items</h3>
           ${o.items.map((i) => `<div class="rate-row"><div class="grow">${esc(i.name)}</div><div class="star-pick" role="radiogroup" aria-label="Rate ${esc(i.name)}">${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="${i.my_rating >= n ? "on" : ""}" data-rate="${o.id}:${i.product_id}:${n}" aria-label="${n} star${n > 1 ? "s" : ""}">★</button>`).join("")}</div></div>`).join("")}
         </div>` : ""}
@@ -1283,6 +1327,8 @@
 
   // ---------- events ----------
   document.addEventListener("click", async (e) => {
+    const rb = e.target.closest("[data-return]");
+    if (rb) { if (state.lastOrder && state.lastOrder.id === Number(rb.dataset.return)) openReturnForm(state.lastOrder); return; }
     const cpb = e.target.closest("[data-coupon-apply],[data-coupon-remove]");
     if (cpb) {
       if (cpb.dataset.couponApply) { cpb.disabled = true; await applyCoupon(cpb.dataset.couponApply); }

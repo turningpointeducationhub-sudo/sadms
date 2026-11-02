@@ -34,6 +34,9 @@ function settings_spec(): array
         'upi_online_enabled' => ['default' => false, 'type' => 'bool', 'label' => 'Pay online with UPI (QR)'],
         'upi_id' => ['default' => '', 'type' => 'upi', 'max' => 100, 'label' => 'Company UPI ID'],
         'upi_name' => ['default' => '', 'type' => 'str', 'max' => 60, 'label' => 'Name shown in UPI apps'],
+        'shop_location' => ['default' => '', 'type' => 'latlng', 'max' => 40, 'label' => 'Shop location (where the van starts)'],
+        'returns_enabled' => ['default' => true, 'type' => 'bool', 'label' => 'Customers can ask for returns in the app'],
+        'return_days' => ['default' => 2, 'type' => 'int', 'min' => 1, 'max' => 30, 'label' => 'Return window (days after delivery)'],
     ];
 }
 
@@ -77,6 +80,13 @@ function settings_save(array $input): array
                     fail(422, 'invalid', 'Enter a UPI ID like yourname@okicici.', ['field' => $k]);
                 }
                 $clean[$k] = $upi;
+                break;
+            case 'latlng':
+                $ll = preg_replace('/\s+/', '', (string) input_str($input, $k, $s['max'], false, $s['label']));
+                if ($ll !== '' && (!preg_match('/^(-?\d{1,2}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)$/', $ll, $m) || abs((float) $m[1]) > 90 || abs((float) $m[2]) > 180)) {
+                    fail(422, 'invalid', 'Shop location must look like 18.5204, 73.8567 (latitude, longitude).', ['field' => $k]);
+                }
+                $clean[$k] = $ll === '' ? '' : sprintf('%.6f,%.6f', (float) $m[1], (float) $m[2]);
                 break;
             case 'money':
                 $clean[$k] = rupees(paise(input_num($input, $k, 0, $s['max'], true, $s['label'])));
@@ -152,6 +162,9 @@ function public_settings(): array
         'areas' => public_areas(),
         'upi_id' => $s['upi_online_enabled'] ? $s['upi_id'] : '',
         'upi_name' => $s['upi_online_enabled'] ? ($s['upi_name'] ?: $s['company_name']) : '',
+        'returns_enabled' => $s['returns_enabled'],
+        'return_days' => $s['return_days'],
+        'return_reasons' => RETURN_REASONS,
     ];
 }
 

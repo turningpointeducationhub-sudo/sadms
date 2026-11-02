@@ -139,6 +139,31 @@ function sales_report(string $from, string $to, string $basis = 'placed'): array
         $hsn[$hk]['tax'] += $tax;
         $hsn[$hk]['total'] += $gross;
     }
+    // Completed returns in the period: credit notes lower the GST due; refunds lower net sales.
+    $retRows = all("SELECT r.id, r.number, r.reason, r.refund_paise, r.refund_method, r.completed_at, o.number AS order_number
+                    FROM returns r JOIN orders o ON o.id = r.order_id WHERE r.status = 'completed' AND r.completed_at BETWEEN ? AND ? ORDER BY r.completed_at", $range);
+    $refunds = 0;
+    $byReason = [];
+    foreach ($retRows as $rr) {
+        $refunds += (int) $rr['refund_paise'];
+        $byReason[$rr['reason']] = ($byReason[$rr['reason']] ?? 0) + 1;
+        foreach (all('SELECT ri.qty, ri.amount_paise, p.hsn, p.gst_rate FROM return_items ri LEFT JOIN products p ON p.id = ri.product_id WHERE ri.return_id = ?', [$rr['id']]) as $ri) {
+            $net = (int) $ri['amount_paise'];
+            $rate = (float) ($ri['gst_rate'] ?? 0);
+            $base = (int) round($net / (1 + $rate / 100));
+            $rk = rtrim(rtrim(number_format($rate, 2, '.', ''), '0'), '.');
+            $gst[$rk] ??= ['rate' => $rate, 'taxable' => 0, 'tax' => 0, 'total' => 0];
+            $gst[$rk]['taxable'] -= $base;
+            $gst[$rk]['tax'] -= $net - $base;
+            $gst[$rk]['total'] -= $net;
+            $hk = ((string) ($ri['hsn'] ?? '') ?: '—') . '|' . $rk;
+            $hsn[$hk] ??= ['hsn' => (string) ($ri['hsn'] ?? ''), 'rate' => $rate, 'qty' => 0, 'taxable' => 0, 'tax' => 0, 'total' => 0];
+            $hsn[$hk]['qty'] -= (int) $ri['qty'];
+            $hsn[$hk]['taxable'] -= $base;
+            $hsn[$hk]['tax'] -= $net - $base;
+            $hsn[$hk]['total'] -= $net;
+        }
+    }
     usort($products, fn($a, $b) => [$b['sales'], $b['qty']] <=> [$a['sales'], $a['qty']]);
     usort($categories, fn($a, $b) => $b['sales'] <=> $a['sales']);
     usort($payments, fn($a, $b) => $b['total'] <=> $a['total']);
@@ -170,6 +195,9 @@ function sales_report(string $from, string $to, string $basis = 'placed'): array
             'units' => $units,
             'customers' => count($customers),
             'new_customers' => $newCustomers,
+            'returns' => count($retRows),
+            'refunds' => rupees($refunds),
+            'net_total' => rupees($sum['total'] - $refunds),
             'cancelled_orders' => (int) $cancelled['n'],
             'cancelled_total' => rupees((int) $cancelled['t']),
         ],
@@ -182,6 +210,8 @@ function sales_report(string $from, string $to, string $basis = 'placed'): array
         'gst' => array_values(array_map($split, $gst)),
         'hsn' => array_values(array_map($split, $hsn)),
         'coupons' => array_values(array_map(fn($r) => $money($r, ['discount', 'total']), $coupons)),
+        'returns' => array_map(fn($r) => ['id' => (int) $r['id'], 'number' => $r['number'], 'order_number' => $r['order_number'], 'date' => substr($r['completed_at'], 0, 10),
+            'reason' => RETURN_REASONS[$r['reason']] ?? $r['reason'], 'refund' => rupees((int) $r['refund_paise']), 'method' => REFUND_METHODS[$r['refund_method']] ?? ''], $retRows),
     ];
 }
 

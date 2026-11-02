@@ -256,6 +256,47 @@ function schema_install(): array
                 created_at DATETIME NOT NULL
             )$END",
         ],
+        'returns' => [
+            "CREATE TABLE returns (
+                id $ID,
+                number VARCHAR(20) NULL,
+                order_id $REF NOT NULL,
+                customer_id $REF NOT NULL,
+                kind VARCHAR(10) NOT NULL,
+                status VARCHAR(15) NOT NULL,
+                reason VARCHAR(20) NOT NULL,
+                note VARCHAR(300) NOT NULL DEFAULT '',
+                partner_id INT NULL,
+                refund_paise INT NOT NULL DEFAULT 0,
+                refund_method VARCHAR(10) NOT NULL DEFAULT '',
+                refund_ref VARCHAR(40) NOT NULL DEFAULT '',
+                requested_by VARCHAR(60) NOT NULL DEFAULT '',
+                reject_reason VARCHAR(200) NOT NULL DEFAULT '',
+                created_at DATETIME NOT NULL,
+                updated_at DATETIME NOT NULL,
+                completed_at DATETIME NULL,
+                UNIQUE (number),
+                FOREIGN KEY (order_id) REFERENCES orders(id)
+            )$END",
+            'CREATE INDEX returns_order ON returns (order_id)',
+            'CREATE INDEX returns_status ON returns (status)',
+        ],
+        'return_items' => [
+            "CREATE TABLE return_items (
+                id $ID,
+                return_id $REF NOT NULL,
+                order_item_id $REF NOT NULL,
+                product_id $REF NOT NULL,
+                name VARCHAR(150) NOT NULL,
+                size VARCHAR(40) NOT NULL DEFAULT '',
+                qty INT NOT NULL,
+                price_paise INT NOT NULL,
+                amount_paise INT NOT NULL,
+                item_condition VARCHAR(10) NOT NULL DEFAULT '',
+                FOREIGN KEY (return_id) REFERENCES returns(id)
+            )$END",
+            'CREATE INDEX return_items_return ON return_items (return_id)',
+        ],
         'activity_log' => [
             "CREATE TABLE activity_log (
                 id $ID,
@@ -327,6 +368,7 @@ function schema_upgrade(): array
         ['orders', 'coupon_code', "VARCHAR(20) NOT NULL DEFAULT ''"],
         ['orders', 'coupon_kind', "VARCHAR(15) NOT NULL DEFAULT ''"],
         ['orders', 'discount_paise', 'INT NOT NULL DEFAULT 0'],
+        ['orders', 'route_seq', 'INT NULL'],
     ];
     foreach ($columns as [$table, $column, $type]) {
         if (!column_exists($table, $column)) {

@@ -601,3 +601,18 @@ div.banner { cursor: default; }
 .banner-dots i { width: 6px; height: 6px; border-radius: 3px; background: var(--line); transition: width .2s; }
 .banner-dots i.on { width: 18px; background: var(--brand); }
 @media (min-width: 900px) { .banner-dots { display: none; } }
+
+/* ---------- Phase 5: returns ---------- */
+.ret-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
+.ret-card.ok { border-color: var(--ok); background: var(--ok-soft); }
+.ret-card .ret-st { font-weight: 700; font-size: 13px; }
+.ret-card.ok .ret-st { color: var(--ok); }
+.ret-card.warn .ret-st { color: var(--accent); }
+.ret-lines { display: grid; gap: 8px; margin-bottom: 12px; }
+.ret-line { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+.ret-line .pic { width: 40px; height: 40px; border-radius: 8px; overflow: hidden; background: var(--bg); display: grid; place-items: center; flex-shrink: 0; }
+.ret-line .pic img { width: 100%; height: 100%; object-fit: cover; }
+.ret-line .nm { flex: 1; min-width: 0; font-weight: 600; font-size: 14px; }
+.ret-line .nm small { display: block; color: var(--ink-3); font-weight: 500; font-size: 12px; }
+.ret-line .stepper { flex-shrink: 0; }
+.ret-card .ret-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 2px; }

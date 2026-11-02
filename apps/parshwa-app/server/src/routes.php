@@ -4,7 +4,7 @@ declare(strict_types=1);
 /** [method, path pattern, handler]. {id} matches a number. */
 function routes(): array
 {
-    return array_merge(admin_ops_routes(), phase2_routes(), phase3_routes(), phase4_routes(), base_routes());
+    return array_merge(admin_ops_routes(), phase2_routes(), phase3_routes(), phase4_routes(), phase5_routes(), base_routes());
 }
 
 function base_routes(): array
@@ -76,7 +76,10 @@ function base_routes(): array
             $c = require_customer();
             return ['orders' => array_map('order_out', all('SELECT * FROM orders WHERE customer_id = ? ORDER BY id DESC LIMIT 50', [$c['id']]))];
         }],
-        ['GET', '/orders/{id}', fn($id) => order_out(customer_order($id))],
+        ['GET', '/orders/{id}', function ($id) {
+            $o = customer_order($id);
+            return order_out($o) + delivery_queue($o);
+        }],
         // Customer paid by UPI QR: they send the UPI reference (UTR) so the shop can match it in its bank app.
         ['POST', '/orders/{id}/payment-ref', function ($id) {
             $o = customer_order($id);
@@ -420,6 +423,7 @@ function admin_dashboard(array $admin): array
         'low_stock' => array_map(fn($p) => ['id' => (int) $p['id'], 'name' => $p['name'], 'size' => $p['size'], 'stock' => (int) $p['stock']],
             all('SELECT id, name, size, stock FROM products WHERE active = 1 AND stock <= 5 ORDER BY stock, name LIMIT 20')),
         'accepting_orders' => settings()['accepting_orders'],
+        'returns_open' => (int) scalar("SELECT COUNT(*) FROM returns WHERE status IN ('requested','approved','picked_up')"),
     ];
 }
 

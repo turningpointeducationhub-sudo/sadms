@@ -240,6 +240,7 @@ function order_out(array $o, bool $admin = false): array
             'total' => rupees((int) $o['total_paise']),
         ],
         'items' => array_map(fn($i) => [
+            'line_id' => (int) $i['id'],
             'product_id' => (int) $i['product_id'],
             'sku' => $i['sku'],
             'name' => $i['name'],
@@ -255,6 +256,14 @@ function order_out(array $o, bool $admin = false): array
         'events' => array_map(fn($e) => ['status' => $e['status'], 'label' => status_label($e['status']), 'note' => $e['note'], 'at' => $e['created_at']] + ($admin ? ['actor' => $e['actor']] : []), $events),
         'created_at' => $o['created_at'],
     ];
+    $rets = all('SELECT * FROM returns WHERE order_id = ? ORDER BY id', [$o['id']]);
+    $out['returns'] = array_map(fn($r) => return_out($r), $rets);
+    $until = return_until($o);
+    $out['return_until'] = $until && $until >= now() ? $until : null;
+    $out['can_return'] = $out['return_until'] !== null && !array_filter($rets, fn($r) => in_array($r['status'], ['requested', 'approved'], true))
+        && array_sum(array_map(fn($l) => $l['returnable'], returnable_lines($o))) > 0;
+    $doorBack = door_return_paise((int) $o['id']);
+    $out['to_collect'] = rupees(max(0, (int) $o['total_paise'] - $doorBack));
     if ($admin) {
         $out['customer'] = ['id' => (int) $o['customer_id'], 'name' => $o['contact_name'], 'phone' => $o['contact_phone']];
         $out['admin_note'] = $o['admin_note'];

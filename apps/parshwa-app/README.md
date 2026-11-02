@@ -133,6 +133,14 @@ Limits: 5 codes per number per hour and 5 wrong tries per code. Codes expire aft
 - The discount shows on the bill, the order, the admin order and the **GST invoice**. A goods discount lowers each line's taxable value in proportion, so GST is right; a free-delivery coupon only removes the delivery charge. **Reports** list coupon discounts and a **Coupons used** table.
 - **Home banners** (Owner, Manager): wide photos (about 1200 × 500) with an optional title, sliding across the top of the shop's home page. Each can open a category, a product, a search or the offers page, and can have show-from/until dates and an order.
 
+## Delivery routes and returns (admin + partner app)
+
+- **Which stop first:** set the **shop location** in Settings (or tap "Use my current location" while standing in the shop). Each partner's stops are put in order: earlier time slots first, then within a slot the shortest way from the shop (nearest stop next, then improved). The partner's **My deliveries** shows numbered stops with the distance from the last one, and **Open whole route in Google Maps** starts turn-by-turn navigation from where the van is (10 stops per link). Stops without a map pin go last. No paid Maps API is used; distances are straight-line, so roads may be a little longer.
+- **Delivery routes** page (Owner, Manager): every partner's stops for a day; move stops with ↑ ↓ (the partner sees the new order), or go **Back to shortest**. Customers see "N deliveries before yours" while their order is out.
+- **Returns at the door:** the partner taps **Items handed back**, picks the items and a reason; the amount to collect goes down at once. **Customer refused** cancels the whole order and puts the items back into stock.
+- **Returns after delivery:** customers tap **Return items** on the order page within the return window (Settings, default 2 days). The shop approves it (a partner picks it up, or the customer brings it) or rejects it with a reason. When the goods are back, **Complete return**: each item goes back to stock or is marked damaged, and the refund (cash, UPI with reference, or deducted at the door) is recorded. A printable **GST credit note** is made for each completed return. A shop can also **Create return** from a delivered order when a customer calls.
+- Refunds can never exceed what the customer paid; a coupon's share of a returned item is not refunded. **Reports** show returns, refunds and net sales, and the GST and HSN summaries take credit notes off.
+
 ## Pay online with UPI (QR)
 
 Turn it on in **Admin → Settings → Payment**: tick "Pay online with UPI (QR)", enter the company UPI ID (e.g. `yourname@okicici`) and the name shown in UPI apps. Customers then see **Pay now with UPI** at checkout. After ordering they get a QR code for the exact amount (any UPI app can scan it) and, on phones, an **Open UPI app** button. They enter the UPI reference (UTR) after paying. The order shows **To verify** in the admin panel. Check the UTR in the bank app, then tick **Payment received**. There is no automatic confirmation without a payment gateway (Razorpay etc.). The QR code is made in the browser with the MIT-licensed `qrcode-generator` (public/vendor/qrcode.js).
@@ -149,7 +157,7 @@ Turn it on in **Admin → Settings → Payment**: tick "Pay online with UPI (QR)
 php server/tests/api_test.php                                     # SQLite
 PTC_TEST_MYSQL="localhost;test_db;user;pass" php server/tests/api_test.php   # MySQL/MariaDB (empties test_db!)
 ```
-Runs about 230 checks against a temporary database: login codes, pricing, stock, slots, order privacy, status changes, staff roles, collections, GST invoices, reports, customer details, coupons, banners, admin lockout, product import and photo upload.
+Runs about 270 checks against a temporary database: login codes, pricing, stock, slots, order privacy, status changes, staff roles, collections, GST invoices, reports, customer details, coupons, banners, delivery routes, returns and credit notes, admin lockout, product import and photo upload.
 
 ## Backups
 
