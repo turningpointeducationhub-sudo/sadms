@@ -39,7 +39,7 @@ html, body { margin: 0; }
 body { background: var(--bg); min-height: 100vh; -webkit-font-smoothing: antialiased; }
 a { color: inherit; text-decoration: none; }
 button { font: inherit; color: inherit; cursor: pointer; }
-input { font: inherit; color: inherit; }
+input, textarea, select { font: inherit; color: inherit; }
 img, svg { display: block; }
 h1, h2, h3 { margin: 0; }
 [hidden] { display: none !important; }
@@ -58,7 +58,8 @@ h1, h2, h3 { margin: 0; }
   width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center;
   background: var(--brand); color: #fff; font-weight: 800; font-size: 22px; line-height: 1;
 }
-.logo-text { font-weight: 800; font-size: 22px; letter-spacing: -.5px; color: var(--brand); }
+.logo-text { font-weight: 800; font-size: 21px; letter-spacing: -.3px; color: var(--brand); display: flex; flex-direction: column; line-height: 1.05; }
+.logo-text small { font-size: 11px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; color: var(--ink-2); }
 .eta {
   background: none; border: 0; text-align: left; padding: 4px 0; display: flex; flex-direction: column;
   min-width: 0; max-width: 240px; flex-shrink: 1;
@@ -106,7 +107,7 @@ main { max-width: 1240px; margin: 0 auto; padding: 20px 16px 120px; outline: non
 .section-head h2 { font-size: 22px; letter-spacing: -.3px; }
 .section-head a { color: var(--brand); font-weight: 700; font-size: 15px; }
 
-.cat-grid { display: grid; grid-template-columns: repeat(10, 1fr); gap: 14px; }
+.cat-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 14px; }
 .cat-tile { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
 .cat-tile .pic {
   width: 100%; aspect-ratio: 1; border-radius: 16px; display: grid; place-items: center; font-size: 40px;
@@ -138,7 +139,7 @@ main { max-width: 1240px; margin: 0 auto; padding: 20px 16px 120px; outline: non
 .card .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; padding-top: 6px; }
 .price { display: flex; flex-direction: column; line-height: 1.15; }
 .price b { font-size: 14px; }
-.price s { font-size: 12px; color: var(--ink-3); }
+.price s { font-size: 11px; color: var(--ink-3); white-space: nowrap; }
 
 .add-btn {
   border: 1.5px solid var(--ok); color: var(--ok); background: var(--ok-soft);
