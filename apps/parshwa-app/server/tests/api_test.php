@@ -554,6 +554,145 @@ check('customer detail 404', $s === 404, $s);
 [$s] = api('GET', "/admin/customers/$cid", null, $pt);
 check('packer cannot see customer', $s === 403, $s);
 
+// ---------------- phase 4: coupons & offers, home banners
+$freeSlot = fn() => array_values(array_filter(api('GET', '/slots')[1]['slots'], fn($x) => $x['available']))[0]['id'];
+$cfg4 = api('GET', '/config')[1];
+$fee4 = (float) $cfg4['delivery_fee'];
+[$s, $cp] = api('POST', '/admin/coupons', ['code' => ' welcome10 ', 'kind' => 'percent', 'value' => 10, 'max_discount' => 30, 'min_order' => 100, 'per_customer' => 1], $mt);
+check('coupon create', $s === 200 && $cp['code'] === 'WELCOME10' && $cp['text'] === '10% off up to ₹30 on orders above ₹100' && $cp['state'] === 'live', $cp);
+[$s, , $e] = api('POST', '/admin/coupons', ['code' => 'WELCOME10', 'kind' => 'flat', 'value' => 10], $at);
+check('coupon duplicate code', $s === 422, $e);
+[$s, , $e] = api('POST', '/admin/coupons', ['code' => 'a', 'kind' => 'flat', 'value' => 10], $at);
+check('coupon bad code', $s === 422, $e);
+[$s, , $e] = api('POST', '/admin/coupons', ['code' => 'BIG', 'kind' => 'percent', 'value' => 95], $at);
+check('coupon percent limit', $s === 422, $e);
+[$s, , $e] = api('POST', '/admin/coupons', ['code' => 'DATES', 'kind' => 'flat', 'value' => 5, 'starts_on' => '2026-12-10', 'ends_on' => '2026-12-01'], $at);
+check('coupon dates order', $s === 422, $e);
+[$s] = api('POST', '/admin/coupons', ['code' => 'NOPE', 'kind' => 'flat', 'value' => 5], $pt);
+check('packer cannot make coupons', $s === 403, $s);
+[, $secret] = api('POST', '/admin/coupons', ['code' => 'SECRET50', 'kind' => 'flat', 'value' => 50, 'show_in_app' => false, 'per_customer' => 0], $at);
+[, $old] = api('POST', '/admin/coupons', ['code' => 'OLD', 'kind' => 'flat', 'value' => 5, 'ends_on' => date('Y-m-d', strtotime('-1 day'))], $at);
+[, $soon] = api('POST', '/admin/coupons', ['code' => 'SOON', 'kind' => 'flat', 'value' => 5, 'starts_on' => date('Y-m-d', strtotime('+3 days'))], $at);
+[, $first] = api('POST', '/admin/coupons', ['code' => 'FIRST25', 'kind' => 'flat', 'value' => 25, 'first_order_only' => true], $at);
+[, $fd] = api('POST', '/admin/coupons', ['code' => 'FREEDEL', 'kind' => 'free_delivery'], $at);
+[, $one] = api('POST', '/admin/coupons', ['code' => 'ONLYONE', 'kind' => 'flat', 'value' => 15, 'usage_limit' => 1, 'per_customer' => 0], $at);
+[, $cat9] = api('GET', '/catalog');
+$codes = array_column($cat9['offers'], 'code');
+check('offers in app', in_array('WELCOME10', $codes, true) && in_array('FIRST25', $codes, true) && !in_array('SECRET50', $codes, true) && !in_array('OLD', $codes, true) && !in_array('SOON', $codes, true), $codes);
+check('offers endpoint', count(api('GET', '/offers')[1]['offers']) === count($codes));
+
+$teaPrice = (float) $tea['price'];
+$cartTea = [['product_id' => $tea['id'], 'qty' => 2]];
+[$s, $ck] = api('POST', '/coupons/check', ['code' => 'welcome10', 'items' => $cartTea, 'address_id' => $addr['id']], $tok);
+check('coupon check', $s === 200 && $ck['code'] === 'WELCOME10' && (float) $ck['discount'] === min(30.0, floor($teaPrice * 2 * 10) / 100), $ck);
+[$s, , $e] = api('POST', '/coupons/check', ['code' => 'WELCOME10', 'items' => [['product_id' => $munch['id'], 'qty' => 1]]], $tok);
+check('coupon min order', $s === 422 && $e['code'] === 'coupon' && str_contains($e['message'], 'more to use'), $e);
+[$s, , $e] = api('POST', '/coupons/check', ['code' => 'OLD', 'items' => $cartTea], $tok);
+check('coupon expired', $s === 422 && str_contains($e['message'], 'expired'), $e);
+[$s, , $e] = api('POST', '/coupons/check', ['code' => 'SOON', 'items' => $cartTea], $tok);
+check('coupon not started', $s === 422 && str_contains($e['message'], 'starts on'), $e);
+[$s, , $e] = api('POST', '/coupons/check', ['code' => 'NOSUCH', 'items' => $cartTea], $tok);
+check('coupon unknown', $s === 422 && str_contains($e['message'], 'not valid'), $e);
+[$s, , $e] = api('POST', '/coupons/check', ['code' => 'FIRST25', 'items' => $cartTea], $tok);
+check('coupon first order only', $s === 422 && str_contains($e['message'], 'first order'), $e);
+[$s, , $e] = api('POST', '/coupons/check', ['code' => 'FREEDEL', 'items' => $cartTea], $tok);
+check('free delivery already free', $s === 422 && str_contains($e['message'], 'already free'), $e);
+[$s] = api('POST', '/coupons/check', ['code' => 'WELCOME10', 'items' => $cartTea]);
+check('coupon check needs login', $s === 401, $s);
+
+// order with a coupon
+$teaBefore = array_values(array_filter(api('GET', '/admin/products', null, $at)[1]['products'], fn($p) => $p['id'] === $tea['id']))[0]['stock'];
+[$s, $co] = api('POST', '/orders', ['items' => $cartTea, 'address_id' => $addr['id'], 'slot' => $freeSlot(), 'payment_method' => 'cod', 'tip' => 0, 'coupon' => 'welcome10'], $tok);
+$expectDisc = min(30.0, floor($teaPrice * 2 * 10) / 100);
+$b = $co['bill'] ?? [];
+check('order with coupon', $s === 200 && (float) $b['discount'] === $expectDisc && $b['coupon'] === 'WELCOME10'
+    && abs($b['total'] - ($b['items'] + $b['delivery'] + $b['handling'] + $b['small_cart'] + $b['tip'] - $expectDisc)) < 0.01, $co);
+[$s, , $e] = api('POST', '/orders', ['items' => $cartTea, 'address_id' => $addr['id'], 'slot' => $freeSlot(), 'payment_method' => 'cod', 'tip' => 0, 'coupon' => 'WELCOME10'], $tok);
+$teaAfter = array_values(array_filter(api('GET', '/admin/products', null, $at)[1]['products'], fn($p) => $p['id'] === $tea['id']))[0]['stock'];
+check('coupon once per customer, stock kept', $s === 422 && $e['code'] === 'coupon' && str_contains($e['message'], 'already used') && $teaAfter === $teaBefore - 2, [$e, $teaBefore, $teaAfter]);
+[$s, $inv4] = api('GET', "/admin/orders/{$co['id']}/invoice", null, $at);
+$lineSum = array_sum(array_map(fn($l) => $l['taxable'] + $l['cgst'] + $l['sgst'], $inv4['lines']));
+check('invoice with coupon', $s === 200 && abs($lineSum - ($b['items'] - $expectDisc)) < 0.02 && abs(array_sum(array_column($inv4['lines'], 'discount')) - $expectDisc) < 0.01
+    && (float) $inv4['totals']['discount'] === $expectDisc && $inv4['totals']['coupon'] === 'WELCOME10' && abs($inv4['totals']['taxable'] + $inv4['totals']['cgst'] + $inv4['totals']['sgst'] - $lineSum) < 0.02, $inv4);
+[, $rep4] = api('GET', "/admin/reports?from=$todayD&to=$todayD", null, $at);
+$gst4 = round(array_sum(array_column($rep4['gst'], 'total')), 2);
+$rc = array_values(array_filter($rep4['coupons'], fn($c) => $c['code'] === 'WELCOME10'))[0] ?? null;
+check('report coupons', $rc && $rc['orders'] === 1 && (float) $rc['discount'] === $expectDisc && (float) $rep4['summary']['discounts'] === $expectDisc && abs($gst4 - ($rep4['summary']['items'] - $expectDisc)) < 0.02, [$rep4['summary'], $rep4['coupons'], $gst4]);
+// cancelling gives the coupon back
+api('POST', "/orders/{$co['id']}/cancel", ['reason' => 'test'], $tok);
+[$s] = api('POST', '/coupons/check', ['code' => 'WELCOME10', 'items' => $cartTea], $tok);
+check('cancel frees coupon', $s === 200, $s);
+
+// second customer: first-order coupon, free delivery, usage limit
+[$s, $addr2] = api('POST', '/addresses', ['label' => 'Home', 'line' => '5 FC Road, Pune'], $tok2);
+$small = [['product_id' => $munch['id'], 'qty' => 2]];
+[$s, $fo] = api('POST', '/orders', ['items' => $small, 'address_id' => $addr2['id'], 'slot' => $freeSlot(), 'payment_method' => 'cod', 'tip' => 0, 'coupon' => 'FREEDEL'], $tok2);
+check('free delivery coupon', $s === 200 && (float) $fo['bill']['discount'] === (float) $fo['bill']['delivery'] && $fo['bill']['delivery'] > 0 && $fo['bill']['coupon_kind'] === 'free_delivery', $fo);
+[, $inv5] = api('GET', "/admin/orders/{$fo['id']}/invoice", null, $at);
+$ls5 = array_sum(array_map(fn($l) => $l['taxable'] + $l['cgst'] + $l['sgst'], $inv5['lines']));
+check('free delivery keeps goods value', abs($ls5 - $fo['bill']['items']) < 0.02 && (float) $inv5['totals']['goods_discount'] === 0.0, $inv5);
+[$s, , $e] = api('POST', '/coupons/check', ['code' => 'FIRST25', 'items' => $cartTea], $tok2);
+check('first order coupon after an order', $s === 422, $e);
+[$s, $u1] = api('POST', '/orders', ['items' => $cartTea, 'address_id' => $addr['id'], 'slot' => $freeSlot(), 'payment_method' => 'cod', 'tip' => 0, 'coupon' => 'ONLYONE'], $tok);
+[$s2, , $e] = api('POST', '/coupons/check', ['code' => 'ONLYONE', 'items' => $cartTea], $tok2);
+check('coupon usage limit', $s === 200 && (float) $u1['bill']['discount'] === 15.0 && $s2 === 422 && str_contains($e['message'], 'fully used'), [$u1, $e]);
+[, $cat10] = api('GET', '/catalog');
+check('used-up coupon leaves the list', !in_array('ONLYONE', array_column($cat10['offers'], 'code'), true));
+[$s, $cl4] = api('GET', '/admin/coupons', null, $mt);
+$one4 = array_values(array_filter($cl4['coupons'], fn($c) => $c['code'] === 'ONLYONE'))[0];
+check('admin coupon list', $s === 200 && $one4['used'] === 1 && $one4['state'] === 'used_up' && (float) $one4['discount_given'] === 15.0, $one4);
+[$s, , $e] = api('DELETE', "/admin/coupons/{$one['id']}", null, $at);
+check('used coupon cannot be deleted', $s === 409, $e);
+[$s, , $e] = api('PATCH', "/admin/coupons/{$one['id']}", ['code' => 'RENAMED'], $at);
+check('used coupon code locked', $s === 422, $e);
+[$s, $off] = api('PATCH', "/admin/coupons/{$one['id']}", ['active' => false, 'usage_limit' => 5], $at);
+check('coupon switch off', $s === 200 && $off['state'] === 'off', $off);
+[$s] = api('DELETE', "/admin/coupons/{$soon['id']}", null, $at);
+check('unused coupon delete', $s === 200);
+[$s, $flat] = api('PATCH', "/admin/coupons/{$secret['id']}", ['kind' => 'flat', 'value' => 9999], $at);
+[$s2, $big] = api('POST', '/coupons/check', ['code' => 'SECRET50', 'items' => $small], $tok);
+check('flat discount capped at items', $s === 200 && $s2 === 200 && abs($big['discount'] - 2 * (float) $munch['price']) < 0.01, [$flat, $big]);
+
+// banners
+[$s, $bn] = api('POST', '/admin/banners', ['title' => 'Diwali sale', 'subtitle' => 'Up to 20% off', 'link_type' => 'category', 'link_value' => (string) $tea['category_id'], 'sort_order' => 1], $mt);
+check('banner create', $s === 200 && $bn['state'] === 'live' && $bn['link_value'] === (string) $tea['category_id'], $bn);
+[$s, , $e] = api('POST', '/admin/banners', ['title' => 'x', 'link_type' => 'category', 'link_value' => '99999'], $at);
+check('banner bad category', $s === 422, $e);
+[$s, , $e] = api('POST', '/admin/banners', ['title' => 'x', 'link_type' => 'search', 'link_value' => ''], $at);
+check('banner needs search words', $s === 422, $e);
+[$s, , $e] = api('POST', '/admin/banners', ['title' => 'x', 'link_type' => 'web'], $at);
+check('banner bad link', $s === 422, $e);
+[, $bn2] = api('POST', '/admin/banners', ['title' => 'Later', 'starts_on' => date('Y-m-d', strtotime('+2 days'))], $at);
+[, $bn3] = api('POST', '/admin/banners', ['title' => 'Hidden', 'active' => false, 'link_type' => 'product', 'link_value' => (string) $tea['id']], $at);
+[, $bn4] = api('POST', '/admin/banners', ['subtitle' => 'no title or photo'], $at);
+[, $cat11] = api('GET', '/catalog');
+$bt = array_column($cat11['banners'], 'title');
+check('banners in shop', $bt === ['Diwali sale'] && $cat11['banners'][0]['link_type'] === 'category', $cat11['banners']);
+[$s] = api('POST', '/admin/banners', ['title' => 'x'], $pt);
+check('packer cannot make banners', $s === 403, $s);
+[$s, $bl] = api('GET', '/admin/banners', null, $at);
+check('admin banner list', $s === 200 && count($bl['banners']) === 4 && end($bl['banners'])['title'] === 'Diwali sale', $bl);
+if (function_exists('imagecreatetruecolor')) {
+    $im = imagecreatetruecolor(24, 10);
+    $png = "$tmp/bn.png";
+    imagepng($im, $png);
+    $boundary = 'x' . bin2hex(random_bytes(4));
+    $bodyRaw = "--$boundary\r\nContent-Disposition: form-data; name=\"image\"; filename=\"bn.png\"\r\nContent-Type: image/png\r\n\r\n" . file_get_contents($png) . "\r\n--$boundary--\r\n";
+    $ctx = stream_context_create(['http' => ['method' => 'POST', 'ignore_errors' => true,
+        'header' => "Content-Type: multipart/form-data; boundary=$boundary\r\nAuthorization: Bearer $at", 'content' => $bodyRaw]]);
+    $r = json_decode(file_get_contents("$base/admin/banners/{$bn4['id']}/image", false, $ctx), true);
+    $img = $r['data']['image_url'] ?? '';
+    [, $cat12] = api('GET', '/catalog');
+    check('banner photo', str_starts_with($img, '/uploads/products/b') && in_array($img, array_column($cat12['banners'], 'image_url'), true), $r);
+    [$s] = api('DELETE', "/admin/banners/{$bn4['id']}", null, $at);
+    check('banner delete removes photo', $s === 200 && !is_file($root . '/public' . $img), $img);
+}
+[$s, $bnu] = api('PATCH', "/admin/banners/{$bn['id']}", ['link_type' => 'offers', 'link_value' => 'ignored'], $at);
+check('banner update', $s === 200 && $bnu['link_type'] === 'offers' && $bnu['link_value'] === '', $bnu);
+[$s, $act4] = api('GET', '/admin/activity', null, $at);
+$s4 = implode(' | ', array_column($act4['entries'], 'summary'));
+check('coupon & banner activity', str_contains($s4, 'Created coupon WELCOME10') && str_contains($s4, 'Created banner "Diwali sale"'), $s4);
+
 // customers
 [$s, $cl] = api('GET', '/admin/customers', null, $at);
 check('customers', $s === 200 && count($cl['customers']) === 2, $cl);

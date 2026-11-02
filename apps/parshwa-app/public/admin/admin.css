@@ -249,3 +249,20 @@ table.t tfoot th.num { text-align: right; }
   .rep-split { grid-template-columns: 1fr; }
   .hbar { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 }
+
+/* ---------- Phase 4: coupons & banners ---------- */
+.code-tag { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .5px; background: var(--brand-soft); color: var(--brand); padding: 2px 8px; border-radius: 6px; font-size: 13px; }
+.banner-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
+.banner-admin { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.banner-prev { position: relative; aspect-ratio: 2.4 / 1; display: grid; place-items: center; color: #1c1b22; }
+.banner-prev img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.banner-prev .bn-text { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 14px 18px; }
+.banner-prev .bn-text b { font-size: 20px; line-height: 1.15; max-width: 85%; }
+.banner-prev .bn-text span { font-size: 13px; opacity: .85; max-width: 85%; }
+.banner-prev .bn-text.over { justify-content: flex-end; color: #fff; background: linear-gradient(0deg, rgba(0,0,0,.55), rgba(0,0,0,0) 65%); }
+.banner-meta { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 14px; }
+.banner-meta .sub { color: var(--ink-3); font-size: 12px; margin-top: 2px; }
+.banner-meta .row-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+#bnForm .photo-row .thumbcell { width: 120px; height: 50px; }
+#bnValBox select, #bnValBox input { width: 100%; }
+input[type="color"] { height: 42px; padding: 4px; }

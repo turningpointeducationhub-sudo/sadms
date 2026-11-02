@@ -158,18 +158,27 @@ function invoice_data(array $o): array
     $lines = [];
     $taxable = 0;
     $tax = 0;
-    foreach ($items as $i) {
+    // A coupon discount on goods lowers each line's taxable value in proportion to its amount.
+    $goodsDisc = goods_discount($o);
+    $itemsTotal = max(1, (int) $o['items_paise']);
+    $left = $goodsDisc;
+    foreach ($items as $n => $i) {
         $gross = (int) $i['price_paise'] * (int) $i['qty'];
+        $lineDisc = $n === count($items) - 1 ? $left : (int) round($gross * $goodsDisc / $itemsTotal);
+        $lineDisc = min($lineDisc, $left, $gross);
+        $left -= $lineDisc;
+        $net = $gross - $lineDisc;
         $rate = (float) ($i['gst_rate'] ?? 0);
-        $base = (int) round($gross / (1 + $rate / 100));
+        $base = (int) round($net / (1 + $rate / 100));
         $lines[] = [
             'name' => $i['name'], 'size' => $i['size'], 'hsn' => (string) ($i['hsn'] ?? ''), 'qty' => (int) $i['qty'],
             'rate' => rupees((int) $i['price_paise']), 'gst_rate' => $rate,
-            'taxable' => rupees($base), 'cgst' => rupees((int) round(($gross - $base) / 2)), 'sgst' => rupees(($gross - $base) - (int) round(($gross - $base) / 2)),
-            'amount' => rupees($gross),
+            'discount' => rupees($lineDisc),
+            'taxable' => rupees($base), 'cgst' => rupees((int) round(($net - $base) / 2)), 'sgst' => rupees(($net - $base) - (int) round(($net - $base) / 2)),
+            'amount' => rupees($net),
         ];
         $taxable += $base;
-        $tax += $gross - $base;
+        $tax += $net - $base;
     }
     return [
         'company' => ['name' => $s['company_name'], 'address' => $s['company_address'], 'gstin' => $s['company_gstin'], 'phone' => $s['support_phone']],
@@ -181,6 +190,8 @@ function invoice_data(array $o): array
             'taxable' => rupees($taxable), 'cgst' => rupees((int) round($tax / 2)), 'sgst' => rupees($tax - (int) round($tax / 2)),
             'items' => rupees((int) $o['items_paise']), 'delivery' => rupees((int) $o['delivery_paise']), 'handling' => rupees((int) $o['handling_paise']),
             'small_cart' => rupees((int) $o['small_cart_paise']), 'tip' => rupees((int) $o['tip_paise']), 'total' => rupees((int) $o['total_paise']),
+            'discount' => rupees((int) ($o['discount_paise'] ?? 0)), 'goods_discount' => rupees($goodsDisc),
+            'coupon' => (string) ($o['coupon_code'] ?? ''), 'coupon_kind' => (string) ($o['coupon_kind'] ?? ''),
         ],
         'payment' => payment_label($o['payment_method']) . ' · ' . ($o['payment_status'] === 'paid' ? 'Paid' : 'Not paid yet'),
         'note' => $s['invoice_note'],

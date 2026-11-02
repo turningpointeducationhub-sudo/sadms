@@ -4,7 +4,7 @@ declare(strict_types=1);
 /** [method, path pattern, handler]. {id} matches a number. */
 function routes(): array
 {
-    return array_merge(admin_ops_routes(), phase2_routes(), phase3_routes(), base_routes());
+    return array_merge(admin_ops_routes(), phase2_routes(), phase3_routes(), phase4_routes(), base_routes());
 }
 
 function base_routes(): array

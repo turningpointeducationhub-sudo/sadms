@@ -558,3 +558,46 @@ main { max-width: 1240px; margin: 0 auto; padding: 20px 16px 120px; outline: non
 .upi-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; color: var(--ink-2); }
 .upi-app { display: none; }
 @media (max-width: 760px), (pointer: coarse) { .upi-app { display: flex; } }
+
+/* ---------- Phase 4: coupons, offers, banners ---------- */
+.bill-row.save { color: var(--ok); font-weight: 700; }
+.coupon-panel h3 { margin-bottom: 10px; }
+.coupon-form { display: flex; gap: 8px; }
+.coupon-form input { flex: 1; min-width: 0; height: 42px; border: 1.5px dashed var(--line); border-radius: 10px; padding: 0 12px; background: var(--card); color: var(--ink); font-weight: 700; letter-spacing: .5px; text-transform: uppercase; outline: none; }
+.coupon-form input:focus { border-color: var(--brand); }
+.coupon-form .btn { height: 42px; }
+.coupon-panel .notice { margin-top: 10px; }
+.coupon-on, .coupon-mini { display: flex; align-items: center; gap: 10px; }
+.coupon-on .grow, .coupon-mini .grow { flex: 1; min-width: 0; font-size: 14px; }
+.coupon-on .muted { font-size: 12px; }
+.coupon-on .tag, .coupon-mini .tag { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--ok-soft); color: var(--ok); font-weight: 900; flex-shrink: 0; }
+.coupon-mini { width: 100%; text-align: left; font: inherit; color: var(--ink); cursor: pointer; }
+.coupon-list { display: grid; gap: 10px; margin-top: 12px; }
+.coupon-list.wide { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); margin-top: 0; }
+.coupon-rail { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(270px, 320px); gap: 12px; overflow-x: auto; padding-bottom: 4px; scroll-snap-type: x mandatory; }
+.coupon-rail .coupon-card { scroll-snap-align: start; }
+.coupon-card { display: flex; align-items: center; gap: 12px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+.coupon-card.on { border-color: var(--ok); }
+.coupon-card .tag { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--brand-soft); color: var(--brand); font-weight: 900; flex-shrink: 0; }
+.coupon-card.on .tag { background: var(--ok-soft); color: var(--ok); }
+.cc-code { justify-self: start; margin-top: 4px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; font-weight: 800; letter-spacing: .6px; color: var(--brand); border: 1.5px dashed currentColor; border-radius: 6px; padding: 1px 8px; max-width: 100%; overflow-wrap: anywhere; }
+.cc-body { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.cc-body b { font-size: 14px; }
+.cc-body small { color: var(--ink-3); font-size: 12px; }
+.cc-applied { color: var(--ok); font-weight: 800; font-size: 13px; }
+.coupon-card .btn.sm { height: 34px; padding: 0 14px; flex-shrink: 0; }
+.banners { margin-top: 16px; }
+.banner-track { display: grid; grid-auto-flow: column; grid-auto-columns: 100%; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; border-radius: var(--radius); }
+.banner-track::-webkit-scrollbar { display: none; }
+@media (min-width: 900px) { .banner-track { grid-auto-columns: calc(50% - 6px); } }
+.banner { position: relative; display: block; aspect-ratio: 2.4 / 1; border-radius: var(--radius); overflow: hidden; scroll-snap-align: start; border: 0; padding: 0; text-decoration: none; color: #1c1b22; cursor: pointer; font: inherit; text-align: left; }
+div.banner { cursor: default; }
+.banner img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.bn-text { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; gap: 6px; padding: 18px 22px; }
+.bn-text b { font-size: clamp(18px, 3vw, 26px); line-height: 1.15; letter-spacing: -.3px; max-width: 80%; }
+.bn-text span { font-size: 14px; max-width: 80%; opacity: .85; }
+.bn-text.over { justify-content: flex-end; color: #fff; background: linear-gradient(0deg, rgba(0,0,0,.55), rgba(0,0,0,0) 65%); }
+.banner-dots { display: flex; justify-content: center; gap: 6px; margin-top: 8px; }
+.banner-dots i { width: 6px; height: 6px; border-radius: 3px; background: var(--line); transition: width .2s; }
+.banner-dots i.on { width: 18px; background: var(--brand); }
+@media (min-width: 900px) { .banner-dots { display: none; } }

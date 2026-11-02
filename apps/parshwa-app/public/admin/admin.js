@@ -125,7 +125,7 @@
     $$("[data-nav]").forEach((a) => a.classList.toggle("on", a.dataset.nav === r.page));
     const pages = { dashboard: pageDashboard, orders: pageOrders, products: pageProducts, categories: pageCategories, customers: pageCustomers, settings: pageSettings,
       staff: pageStaff, activity: pageActivity, picking: pagePicking, collections: pageCollections, deliveries: pageDeliveries, invoice: pageInvoice, me: pageMe,
-      stock: pageStock, brands: pageBrands, areas: pageAreas, reports: pageReports };
+      stock: pageStock, brands: pageBrands, areas: pageAreas, reports: pageReports, coupons: pageCoupons, banners: pageBanners };
     const role = state.admin ? state.admin.role : "owner";
     const allowed = { delivery: ["deliveries", "me"], packer: ["dashboard", "orders", "picking", "invoice", "me"] }[role];
     if (allowed && !allowed.includes(r.page)) { location.hash = "#/" + allowed[0]; return; }
@@ -334,6 +334,7 @@
           ${o.bill.handling ? `<div class="bill-row"><span>Handling</span><span>${rupee(o.bill.handling)}</span></div>` : ""}
           ${o.bill.small_cart ? `<div class="bill-row"><span>Small cart</span><span>${rupee(o.bill.small_cart)}</span></div>` : ""}
           ${o.bill.tip ? `<div class="bill-row"><span>Tip (for delivery partner)</span><span>${rupee(o.bill.tip)}</span></div>` : ""}
+          ${o.bill.discount ? `<div class="bill-row"><span>Coupon <b>${esc(o.bill.coupon)}</b>${o.bill.coupon_kind === "free_delivery" ? " (free delivery)" : ""}</span><span>−${rupee(o.bill.discount)}</span></div>` : ""}
           <div class="bill-row total"><span>Total</span><span>${rupee(o.bill.total)}</span></div>
         </div>
         ${canEdit && !["delivered", "cancelled"].includes(o.status) ? `<div class="panel no-print"><h3>Delivery partner</h3>
@@ -997,11 +998,12 @@
       categories: [["Category", "Qty sold", "Sales (₹)", "Share"]].concat(d.categories.map((c) => [c.category, c.qty, c.sales, pct(c.sales, sumCat)])),
       payments: [["Payment", "Orders", "Total (₹)"]].concat(d.payments.map((p) => [p.method, p.orders, p.total])),
       gst: [["GST rate %", "Taxable value (₹)", "CGST (₹)", "SGST (₹)", "Total tax (₹)", "Sales incl. GST (₹)"]].concat(d.gst.map((g) => [g.rate, g.taxable, g.cgst, g.sgst, g.tax, g.total]), [["Total", r2(gstTot.taxable), r2(gstTot.cgst), r2(gstTot.sgst), r2(gstTot.tax), r2(gstTot.total)]]),
+      coupons: [["Coupon", "Orders", "Discount (₹)", "Order value (₹)"]].concat(d.coupons.map((c) => [c.code, c.orders, c.discount, c.total])),
       hsn: [["HSN", "GST rate %", "Qty", "Taxable value (₹)", "CGST (₹)", "SGST (₹)", "Sales incl. GST (₹)"]].concat(d.hsn.map((h) => [h.hsn || "Not set", h.rate, h.qty, h.taxable, h.cgst, h.sgst, h.total]))
     };
     pageReports.csv = csv; pageReports.range = `${d.from}_to_${d.to}`;
     pageReports.summaryRows = [["Report", `${d.from} to ${d.to}`], ["Counting", basis === "delivered" ? "Delivered orders" : "All orders except cancelled"],
-      ["Sales (₹)", s.total], ["Orders", s.orders], ["Average order (₹)", s.avg_order], ["Items value (₹)", s.items], ["Delivery & fees (₹)", s.fees], ["Tips (₹)", s.tips],
+      ["Sales (₹)", s.total], ["Orders", s.orders], ["Average order (₹)", s.avg_order], ["Items value (₹)", s.items], ["Delivery & fees (₹)", s.fees], ["Tips (₹)", s.tips], ["Coupon discounts (₹)", s.discounts],
       ["Units sold", s.units], ["Customers who ordered", s.customers], ["New sign-ups", s.new_customers], ["Cancelled orders", s.cancelled_orders], ["Cancelled value (₹)", s.cancelled_total]];
     const active = PRESETS.find(([k]) => { const p = presetRange(k); return p[0] === d.from && p[1] === d.to; });
     const dl = (k) => `<button class="btn sm ghost" type="button" data-csv="${k}">⬇ CSV</button>`;
@@ -1024,7 +1026,7 @@
       </div>
       <div class="panel rep"><div class="rep-head"><h3>Sales by ${monthly ? "month" : "day"} <span class="muted">${esc(dayShort(d.from))} – ${esc(dayShort(d.to))}</span></h3>${dl("sales")}</div>
         ${s.orders ? salesChartHtml("chSales", timeRows, monthly) : `<p class="muted">No orders in this period.</p>`}
-        <div class="rep-split"><div class="kv"><span>Items</span><b>${rupee(s.items)}</b></div><div class="kv"><span>Delivery, handling & small-cart fees</span><b>${rupee(s.fees)}</b></div><div class="kv"><span>Tips for partners</span><b>${rupee(s.tips)}</b></div><div class="kv"><span>Customers saved vs MRP</span><b>${rupee(s.savings)}</b></div></div>
+        <div class="rep-split"><div class="kv"><span>Items</span><b>${rupee(s.items)}</b></div><div class="kv"><span>Delivery, handling & small-cart fees</span><b>${rupee(s.fees)}</b></div><div class="kv"><span>Tips for partners</span><b>${rupee(s.tips)}</b></div><div class="kv"><span>Customers saved vs MRP</span><b>${rupee(s.savings)}</b></div><div class="kv"><span>Coupon discounts</span><b>${s.discounts ? "−" + rupee(s.discounts) : rupee(0)}</b></div></div>
       </div>
       <div class="two-col">
         ${sec("Best-selling products", "products", hbars(d.products.slice(0, 10).map((p) => ({ label: p.name, sub: p.size, value: p.sales, title: `${p.qty} sold in ${p.orders} order(s)` }))) +
@@ -1035,8 +1037,9 @@
         ${sec("Payments", "payments", tbl(["Payment", "Orders", "Total"], d.payments.map((p) => `<tr><td>${esc(p.method)}</td><td class="num">${p.orders}</td><td class="num">${rupee(p.total)}</td></tr>`)))}
         ${sec("GST summary", "gst", tbl(["Rate", "Taxable", "CGST", "SGST", "Total"], d.gst.map((g) => `<tr><td>${g.rate}%</td><td class="num">${rupee(g.taxable)}</td><td class="num">${rupee(g.cgst)}</td><td class="num">${rupee(g.sgst)}</td><td class="num">${rupee(g.total)}</td></tr>`),
           d.gst.length ? `<tfoot><tr><th>Total</th><th class="num">${rupee(gstTot.taxable)}</th><th class="num">${rupee(gstTot.cgst)}</th><th class="num">${rupee(gstTot.sgst)}</th><th class="num">${rupee(gstTot.total)}</th></tr></tfoot>` : "") +
-          `<p class="hint">Item prices include GST, worked out the same way as on invoices. Delivery fees and tips are not included.</p>`, "on items")}
+          `<p class="hint">Item prices include GST, worked out the same way as on invoices (coupon discounts lower the taxable value). Delivery fees and tips are not included.</p>`, "on items")}
       </div>
+      ${d.coupons.length ? sec("Coupons used", "coupons", tbl(["!Code", "Orders", "Discount", "Order value"], d.coupons.map((c) => `<tr><td><b class="code-tag">${esc(c.code)}</b></td><td class="num">${c.orders}</td><td class="num">${rupee(c.discount)}</td><td class="num">${rupee(c.total)}</td></tr>`))) : ""}
       ${sec("HSN summary", "hsn", tbl(["!HSN", "Rate", "Qty", "Taxable", "CGST", "SGST", "Total"], d.hsn.map((h) => `<tr><td>${h.hsn ? esc(h.hsn) : `<span class="muted">Not set</span>`}</td><td class="num">${h.rate}%</td><td class="num">${h.qty}</td><td class="num">${rupee(h.taxable)}</td><td class="num">${rupee(h.cgst)}</td><td class="num">${rupee(h.sgst)}</td><td class="num">${rupee(h.total)}</td></tr>`)), "for GST returns")}`;
   }
   pageReports.after = () => {
@@ -1049,7 +1052,7 @@
     $$("[data-csv]").forEach((b) => b.addEventListener("click", () => downloadCsv(`${b.dataset.csv}-${pageReports.range}.csv`, pageReports.csv[b.dataset.csv])));
     $("#csvAll").addEventListener("click", () => {
       const c = pageReports.csv; let rows = [["Summary"]].concat(pageReports.summaryRows);
-      [["Sales", "sales"], ["Best-selling products", "products"], ["Categories", "categories"], ["Payments", "payments"], ["GST summary", "gst"], ["HSN summary", "hsn"]].forEach(([t, k]) => { rows = rows.concat([[], [t]], c[k]); });
+      [["Sales", "sales"], ["Best-selling products", "products"], ["Categories", "categories"], ["Payments", "payments"], ["GST summary", "gst"], ["Coupons used", "coupons"], ["HSN summary", "hsn"]].forEach(([t, k]) => { rows = rows.concat([[], [t]], c[k]); });
       downloadCsv(`report-${pageReports.range}.csv`, rows);
     });
   };
@@ -1105,6 +1108,161 @@
       catch (err) { toast(err.message); } finally { btn.disabled = false; }
     });
   };
+
+  // ---------- coupons & offers ----------
+  const CP_STATE = { live: ["paid", "Live"], scheduled: ["confirmed", "Starts later"], expired: ["cancelled", "Expired"], used_up: ["cancelled", "Used up"], off: ["cancelled", "Off"] };
+  const shortDate = (d) => d ? new Date(d + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "";
+  const validity = (x) => x.starts_on && x.ends_on ? `${shortDate(x.starts_on)} – ${shortDate(x.ends_on)}` : x.ends_on ? `Till ${shortDate(x.ends_on)}` : x.starts_on ? `From ${shortDate(x.starts_on)}` : "Always";
+  async function pageCoupons() {
+    const d = await api("GET", "admin/coupons");
+    state.coupons = d.coupons;
+    return `<div class="page-head"><h1>Coupons & offers</h1><div class="actions"><button class="btn sm" type="button" data-coupon-new>+ New coupon</button></div></div>
+      <p class="muted" style="margin-top:-6px">Customers type the code at checkout, or tap a coupon from the list shown in the app. One coupon per order. Cancelled orders give the coupon back.</p>
+      ${d.coupons.length ? `<div class="table-wrap"><table class="t"><thead><tr><th>Code</th><th>Offer</th><th class="hide-sm">Valid</th><th class="num">Used</th><th class="num hide-sm">Discount given</th><th>Status</th><th></th></tr></thead><tbody>
+        ${d.coupons.map((c) => `<tr><td><b class="code-tag">${esc(c.code)}</b>${c.show_in_app ? "" : `<div class="sub">hidden from list</div>`}</td>
+          <td><b>${esc(c.title)}</b>${c.raw_title ? `<div class="sub">${esc(c.text)}</div>` : ""}</td>
+          <td class="hide-sm">${esc(validity(c))}</td>
+          <td class="num">${c.used}${c.usage_limit ? ` / ${c.usage_limit}` : ""}</td>
+          <td class="num hide-sm">${rupee(c.discount_given)}</td>
+          <td>${pill(CP_STATE[c.state][0], CP_STATE[c.state][1])}</td>
+          <td class="num"><button class="btn sm ghost" type="button" data-coupon-edit="${c.id}">Edit</button></td></tr>`).join("")}
+      </tbody></table></div>` : `<div class="empty"><div class="big">🎟️</div><h2>No coupons yet</h2><p>Make one, e.g. WELCOME50 for ₹50 off a first order.</p><button class="btn" type="button" data-coupon-new>+ New coupon</button></div>`}`;
+  }
+  function editCoupon(c) {
+    const isNew = !c;
+    c = c || { code: "", raw_title: "", kind: "percent", value: 10, max_discount: 100, min_order: 199, starts_on: null, ends_on: null, usage_limit: 0, per_customer: 1, first_order_only: false, show_in_app: true, active: true, used: 0 };
+    openModal(`<h2>${isNew ? "New coupon" : "Edit " + esc(c.code)}</h2>
+      <form id="cpForm">
+        <div class="form-grid">
+          <div class="field"><label for="cpCode">Code</label><input id="cpCode" required maxlength="20" value="${esc(c.code)}" placeholder="WELCOME50" style="text-transform:uppercase" ${c.used ? "readonly" : ""}>${c.used ? `<span class="hint">Used on orders, so the code can't change.</span>` : ""}</div>
+          <div class="field"><label for="cpKind">Type</label><select id="cpKind"><option value="percent">Percent off</option><option value="flat">Flat ₹ off</option><option value="free_delivery">Free delivery</option></select></div>
+          <div class="field" id="cpValBox"><label for="cpVal" id="cpValLbl">Percent off</label><input id="cpVal" type="number" min="1" step="1" value="${esc(c.value)}"></div>
+          <div class="field" id="cpMaxBox"><label for="cpMax">Max discount ₹ (0 = no limit)</label><input id="cpMax" type="number" min="0" step="1" value="${esc(c.max_discount)}"></div>
+          <div class="field"><label for="cpMin">Minimum order ₹ (items)</label><input id="cpMin" type="number" min="0" step="1" value="${esc(c.min_order)}"></div>
+          <div class="field full"><label for="cpTitle">Title shown to customers (optional)</label><input id="cpTitle" maxlength="100" value="${esc(c.raw_title)}" placeholder="e.g. Diwali special"><span class="hint" id="cpPreview"></span></div>
+          <div class="field"><label for="cpFrom">Starts on (optional)</label><input id="cpFrom" type="date" value="${esc(c.starts_on || "")}"></div>
+          <div class="field"><label for="cpTo">Ends on (optional)</label><input id="cpTo" type="date" value="${esc(c.ends_on || "")}"></div>
+          <div class="field"><label for="cpLimit">Total uses (0 = no limit)</label><input id="cpLimit" type="number" min="0" step="1" value="${esc(c.usage_limit)}"></div>
+          <div class="field"><label for="cpPer">Uses per customer (0 = no limit)</label><input id="cpPer" type="number" min="0" step="1" value="${esc(c.per_customer)}"></div>
+        </div>
+        <label class="switch" style="margin-bottom:10px"><input type="checkbox" id="cpFirst" ${c.first_order_only ? "checked" : ""}><i></i><span>Only for a customer's first order</span></label>
+        <label class="switch" style="margin-bottom:10px"><input type="checkbox" id="cpShow" ${c.show_in_app ? "checked" : ""}><i></i><span>Show in the app's offer list (off = secret code)</span></label>
+        <label class="switch" style="margin-bottom:12px"><input type="checkbox" id="cpActive" ${c.active ? "checked" : ""}><i></i><span>Coupon is on</span></label>
+        <div id="cpErr"></div>
+        <div class="od-actions"><button class="btn" type="submit">${isNew ? "Create coupon" : "Save"}</button>${!isNew && !c.used ? `<button class="btn ghost" type="button" id="cpDel">Delete</button>` : ""}</div>
+      </form>`);
+    const kind = $("#cpKind");
+    kind.value = c.kind;
+    const sync = () => {
+      const k = kind.value;
+      $("#cpValBox").hidden = k === "free_delivery";
+      $("#cpMaxBox").hidden = k !== "percent";
+      $("#cpValLbl").textContent = k === "percent" ? "Percent off (1–90)" : "Amount off ₹";
+      $("#cpVal").max = k === "percent" ? 90 : 100000;
+      const v = Number($("#cpVal").value) || 0, mx = Number($("#cpMax").value) || 0, mn = Number($("#cpMin").value) || 0;
+      const txt = (k === "percent" ? `${v}% off${mx ? " up to " + rupee(mx) : ""}` : k === "flat" ? `${rupee(v)} off` : "Free delivery") + (mn ? ` on orders above ${rupee(mn)}` : "") + ($("#cpFirst").checked ? " · first order only" : "");
+      $("#cpPreview").textContent = "Customers see: " + txt;
+    };
+    ["change", "input"].forEach((ev) => $("#cpForm").addEventListener(ev, sync));
+    sync();
+    $("#cpForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const k = kind.value;
+      const body = { kind: k, title: $("#cpTitle").value, min_order: $("#cpMin").value || 0, max_discount: k === "percent" ? $("#cpMax").value || 0 : 0,
+        starts_on: $("#cpFrom").value, ends_on: $("#cpTo").value, usage_limit: $("#cpLimit").value || 0, per_customer: $("#cpPer").value || 0,
+        first_order_only: $("#cpFirst").checked, show_in_app: $("#cpShow").checked, active: $("#cpActive").checked };
+      if (!c.used || isNew) body.code = $("#cpCode").value;
+      if (k !== "free_delivery") body.value = $("#cpVal").value;
+      try { await api(isNew ? "POST" : "PATCH", "admin/coupons" + (isNew ? "" : "/" + c.id), body); closeModal(); toast(isNew ? "Coupon created" : "Saved"); render(); }
+      catch (err) { formError($("#cpErr"), err.message); }
+    });
+    const del = $("#cpDel");
+    if (del) del.addEventListener("click", async () => { if (!confirm(`Delete coupon ${c.code}?`)) return; try { await api("DELETE", "admin/coupons/" + c.id); closeModal(); toast("Deleted"); render(); } catch (err) { formError($("#cpErr"), err.message); } });
+  }
+
+  // ---------- home banners ----------
+  const BN_LINKS = [["none", "Nothing (just a picture)"], ["category", "A category"], ["product", "A product"], ["search", "Search results"], ["offers", "Offers & coupons page"]];
+  function bannerTarget(b) {
+    if (b.link_type === "category") { const c = (state.categories || []).find((x) => String(x.id) === b.link_value); return "Category: " + (c ? c.name : "#" + b.link_value); }
+    if (b.link_type === "product") { const p = (state.products || []).find((x) => String(x.id) === b.link_value); return "Product: " + (p ? p.name : "#" + b.link_value); }
+    if (b.link_type === "search") return `Search: "${b.link_value}"`;
+    if (b.link_type === "offers") return "Offers page";
+    return "No link";
+  }
+  async function pageBanners() {
+    const [d] = await Promise.all([api("GET", "admin/banners"), state.products ? null : loadProducts()]);
+    state.banners = d.banners;
+    return `<div class="page-head"><h1>Home banners</h1><div class="actions"><button class="btn sm" type="button" data-banner-new>+ New banner</button></div></div>
+      <p class="muted" style="margin-top:-6px">Banners slide across the top of the shop's home page. Best size: a wide photo, about 1200 × 500 pixels. Lower "order" numbers show first.</p>
+      ${d.banners.length ? `<div class="banner-grid">${d.banners.map((b) => `
+        <div class="banner-admin">
+          <div class="banner-prev" style="background:${esc(b.tint)}">${b.image_url ? `<img src="${esc(b.image_url)}" alt="">` : ""}${b.title || b.subtitle ? `<div class="bn-text ${b.image_url ? "over" : ""}">${b.title ? `<b>${esc(b.title)}</b>` : ""}${b.subtitle ? `<span>${esc(b.subtitle)}</span>` : ""}</div>` : ""}${!b.image_url && !b.title ? `<span class="muted">No photo or title yet</span>` : ""}</div>
+          <div class="banner-meta"><div><b>${esc(b.title || "Untitled banner")}</b><div class="sub">${esc(bannerTarget(b))} · ${esc(validity(b))} · order ${b.sort_order}</div></div>
+            <div class="row-actions">${pill(CP_STATE[b.state][0], CP_STATE[b.state][1])}<button class="btn sm ghost" type="button" data-banner-edit="${b.id}">Edit</button></div></div>
+        </div>`).join("")}</div>`
+      : `<div class="empty"><div class="big">🖼️</div><h2>No banners yet</h2><p>Add a banner to promote an offer, a category or a product.</p><button class="btn" type="button" data-banner-new>+ New banner</button></div>`}`;
+  }
+  function editBanner(b) {
+    const isNew = !b;
+    b = b || { title: "", subtitle: "", tint: "#efeafd", link_type: "none", link_value: "", starts_on: null, ends_on: null, sort_order: 0, active: true };
+    const cats = state.categories || [], prods = (state.products || []).slice().sort((x, y) => x.name.localeCompare(y.name));
+    openModal(`<h2>${isNew ? "New banner" : "Edit banner"}</h2>
+      <form id="bnForm">
+        ${photoPicker(isNew ? null : b, b.tint).replace("Square photos look best.", "Wide photos (about 1200 × 500) look best.")}
+        <div class="form-grid">
+          <div class="field full"><label for="bnTitle">Title (optional, shown on the banner)</label><input id="bnTitle" maxlength="80" value="${esc(b.title)}" placeholder="e.g. Diwali dry-fruit sale"></div>
+          <div class="field full"><label for="bnSub">Small text (optional)</label><input id="bnSub" maxlength="120" value="${esc(b.subtitle)}" placeholder="e.g. Up to 20% off · use code DIWALI20"></div>
+          <div class="field"><label for="bnLink">When tapped, open</label><select id="bnLink">${BN_LINKS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></div>
+          <div class="field" id="bnValBox"><label for="bnVal" id="bnValLbl">Choose</label>
+            <select id="bnCat">${cats.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select>
+            <select id="bnProd">${prods.map((p) => `<option value="${p.id}">${esc(p.name)}${p.size ? " · " + esc(p.size) : ""}</option>`).join("")}</select>
+            <input id="bnQ" maxlength="60" placeholder="e.g. kaju"></div>
+          <div class="field"><label for="bnFrom">Show from (optional)</label><input id="bnFrom" type="date" value="${esc(b.starts_on || "")}"></div>
+          <div class="field"><label for="bnTo">Show until (optional)</label><input id="bnTo" type="date" value="${esc(b.ends_on || "")}"></div>
+          <div class="field"><label for="bnOrder">Order</label><input id="bnOrder" type="number" step="1" min="-1000" max="1000" value="${esc(b.sort_order)}"></div>
+          <div class="field"><label for="bnTint">Background colour (when there is no photo)</label><input id="bnTint" type="color" value="${esc(b.tint)}"></div>
+        </div>
+        <label class="switch" style="margin-bottom:12px"><input type="checkbox" id="bnActive" ${b.active ? "checked" : ""}><i></i><span>Show this banner</span></label>
+        <div id="bnErr"></div>
+        <div class="od-actions"><button class="btn" type="submit">${isNew ? "Create banner" : "Save"}</button>${isNew ? "" : `<button class="btn ghost" type="button" id="bnDel">Delete</button>`}</div>
+      </form>`);
+    const link = $("#bnLink");
+    link.value = b.link_type;
+    if (b.link_type === "category") $("#bnCat").value = b.link_value;
+    if (b.link_type === "product") $("#bnProd").value = b.link_value;
+    if (b.link_type === "search") $("#bnQ").value = b.link_value;
+    const sync = () => {
+      const t = link.value;
+      $("#bnValBox").hidden = !["category", "product", "search"].includes(t);
+      $("#bnCat").hidden = t !== "category"; $("#bnProd").hidden = t !== "product"; $("#bnQ").hidden = t !== "search";
+      $("#bnValLbl").textContent = t === "category" ? "Category" : t === "product" ? "Product" : "Search for";
+    };
+    link.addEventListener("change", sync); sync();
+    const pending = bindPhotoPicker({ id: isNew ? null : b.id, uploadPath: (id) => `admin/banners/${id}/image`, deletePath: (id) => `admin/banners/${id}/image`,
+      onDone: async () => { closeModal(); await render(); editBanner(state.banners.find((x) => x.id === b.id)); }, errBox: () => $("#bnErr") });
+    $("#bnForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const t = link.value;
+      const body = { title: $("#bnTitle").value, subtitle: $("#bnSub").value, link_type: t, link_value: t === "category" ? $("#bnCat").value : t === "product" ? $("#bnProd").value : t === "search" ? $("#bnQ").value : "",
+        starts_on: $("#bnFrom").value, ends_on: $("#bnTo").value, sort_order: $("#bnOrder").value || 0, tint: $("#bnTint").value, active: $("#bnActive").checked };
+      try {
+        const saved = await api(isNew ? "POST" : "PATCH", "admin/banners" + (isNew ? "" : "/" + b.id), body);
+        if (isNew) await uploadPending(pending(), `admin/banners/${saved.id}/image`);
+        closeModal(); toast(isNew ? "Banner created" : "Saved"); render();
+      } catch (err) { formError($("#bnErr"), err.message); }
+    });
+    const del = $("#bnDel");
+    if (del) del.addEventListener("click", async () => { if (!confirm("Delete this banner?")) return; try { await api("DELETE", "admin/banners/" + b.id); closeModal(); toast("Deleted"); render(); } catch (err) { formError($("#bnErr"), err.message); } });
+  }
+  document.addEventListener("click", (e) => {
+    const t = e.target.closest("[data-coupon-new],[data-coupon-edit],[data-banner-new],[data-banner-edit]");
+    if (!t) return;
+    const d = t.dataset;
+    if ("couponNew" in d) editCoupon(null);
+    else if (d.couponEdit) editCoupon(state.coupons.find((c) => c.id === Number(d.couponEdit)));
+    else if ("bannerNew" in d) editBanner(null);
+    else if (d.bannerEdit) editBanner(state.banners.find((b) => b.id === Number(d.bannerEdit)));
+  });
 
   // ---------- settings ----------
   async function pageSettings() {
@@ -1425,20 +1583,22 @@
     const v = await api("GET", `admin/orders/${r.id}/invoice`);
     const t = v.totals;
     const extra = [["Delivery charge", t.delivery], ["Handling charge", t.handling], ["Small cart charge", t.small_cart], ["Tip for delivery partner", t.tip]].filter((x) => Number(x[1]) > 0);
+    const disc = Number(t.goods_discount) > 0;
     return `<div class="invoice">
       <div class="no-print od-actions" style="margin-bottom:14px"><button class="btn" type="button" onclick="window.print()">🖨 Print / Save as PDF</button><a class="btn ghost" href="#/orders/${r.id}">Back to order</a></div>
       <div class="inv-head"><div><h1>${esc(v.company.name)}</h1><div class="muted">${esc(v.company.address || "")}</div>
         ${v.company.gstin ? `<div>GSTIN: <b>${esc(v.company.gstin)}</b></div>` : ""}${v.company.phone ? `<div>Phone: ${esc(v.company.phone)}</div>` : ""}</div>
         <div style="text-align:right"><h2>TAX INVOICE</h2><div>Invoice no: <b>${esc(v.invoice_no)}</b></div><div>Date: ${esc(v.date)}</div>${v.status === "cancelled" ? '<div class="pill cancelled">CANCELLED</div>' : ""}</div></div>
       <div class="inv-to"><small>Bill to</small><b>${esc(v.customer.name || "Customer")}</b><div>${esc(v.customer.phone)}</div><div>${esc(v.customer.address)}</div></div>
-      <table class="t inv-table"><thead><tr><th>#</th><th>Item</th><th>HSN</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Taxable</th><th class="num">GST</th><th class="num">CGST</th><th class="num">SGST</th><th class="num">Amount</th></tr></thead>
-      <tbody>${v.lines.map((l, i) => `<tr><td>${i + 1}</td><td>${esc(l.name)}<div class="sub">${esc(l.size)}</div></td><td>${esc(l.hsn || "—")}</td><td class="num">${l.qty}</td><td class="num">${rupee(l.rate)}</td><td class="num">${rupee(l.taxable)}</td><td class="num">${l.gst_rate}%</td><td class="num">${rupee(l.cgst)}</td><td class="num">${rupee(l.sgst)}</td><td class="num">${rupee(l.amount)}</td></tr>`).join("")}</tbody></table>
+      <table class="t inv-table"><thead><tr><th>#</th><th>Item</th><th>HSN</th><th class="num">Qty</th><th class="num">Rate</th>${disc ? `<th class="num">Disc.</th>` : ""}<th class="num">Taxable</th><th class="num">GST</th><th class="num">CGST</th><th class="num">SGST</th><th class="num">Amount</th></tr></thead>
+      <tbody>${v.lines.map((l, i) => `<tr><td>${i + 1}</td><td>${esc(l.name)}<div class="sub">${esc(l.size)}</div></td><td>${esc(l.hsn || "—")}</td><td class="num">${l.qty}</td><td class="num">${rupee(l.rate)}</td>${disc ? `<td class="num">${Number(l.discount) ? "−" + rupee(l.discount) : "—"}</td>` : ""}<td class="num">${rupee(l.taxable)}</td><td class="num">${l.gst_rate}%</td><td class="num">${rupee(l.cgst)}</td><td class="num">${rupee(l.sgst)}</td><td class="num">${rupee(l.amount)}</td></tr>`).join("")}</tbody></table>
       <div class="inv-sum">
         <div class="kv"><span>Taxable value</span><span>${rupee(t.taxable)}</span></div>
         <div class="kv"><span>CGST</span><span>${rupee(t.cgst)}</span></div>
         <div class="kv"><span>SGST</span><span>${rupee(t.sgst)}</span></div>
-        <div class="kv"><span>Items total (incl. GST)</span><span>${rupee(t.items)}</span></div>
+        <div class="kv"><span>Items total (incl. GST${disc ? ", before coupon" : ""})</span><span>${rupee(t.items)}</span></div>
         ${extra.map(([k, a]) => `<div class="kv"><span>${k}</span><span>${rupee(a)}</span></div>`).join("")}
+        ${Number(t.discount) > 0 ? `<div class="kv"><span>Coupon ${esc(t.coupon)}${t.coupon_kind === "free_delivery" ? " (free delivery)" : ""}</span><span>−${rupee(t.discount)}</span></div>` : ""}
         <div class="kv total"><b>Total</b><b>${rupee(t.total)}</b></div>
         <div class="muted" style="margin-top:6px">${esc(v.payment)}</div>
       </div>

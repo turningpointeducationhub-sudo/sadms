@@ -29,6 +29,7 @@ require __DIR__ . '/src/admin_ops.php';
 require __DIR__ . '/src/phase2.php';
 require __DIR__ . '/src/sadms.php';
 require __DIR__ . '/src/phase3.php';
+require __DIR__ . '/src/phase4.php';
 require __DIR__ . '/src/routes.php';
 
 /** Handles one API request. $path is the part after /api, e.g. "/orders/12". */

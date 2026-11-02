@@ -304,5 +304,7 @@ function catalog(): array
     return [
         'categories' => array_map('category_out', $cats),
         'products' => array_map('product_out', $products),
+        'banners' => public_banners(),
+        'offers' => public_offers(),
     ];
 }

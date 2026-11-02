@@ -220,6 +220,42 @@ function schema_install(): array
                 active TINYINT NOT NULL DEFAULT 1
             )$END",
         ],
+        'coupons' => [
+            "CREATE TABLE coupons (
+                id $ID,
+                code VARCHAR(20) NOT NULL,
+                title VARCHAR(100) NOT NULL DEFAULT '',
+                kind VARCHAR(15) NOT NULL,
+                value INT NOT NULL DEFAULT 0,
+                max_discount_paise INT NOT NULL DEFAULT 0,
+                min_order_paise INT NOT NULL DEFAULT 0,
+                starts_on VARCHAR(10) NOT NULL DEFAULT '',
+                ends_on VARCHAR(10) NOT NULL DEFAULT '',
+                usage_limit INT NOT NULL DEFAULT 0,
+                per_customer INT NOT NULL DEFAULT 1,
+                first_order_only TINYINT NOT NULL DEFAULT 0,
+                show_in_app TINYINT NOT NULL DEFAULT 1,
+                active TINYINT NOT NULL DEFAULT 1,
+                created_at DATETIME NOT NULL,
+                UNIQUE (code)
+            )$END",
+        ],
+        'banners' => [
+            "CREATE TABLE banners (
+                id $ID,
+                title VARCHAR(80) NOT NULL DEFAULT '',
+                subtitle VARCHAR(120) NOT NULL DEFAULT '',
+                image VARCHAR(200) NULL,
+                tint VARCHAR(16) NOT NULL DEFAULT '#efeafd',
+                link_type VARCHAR(15) NOT NULL DEFAULT 'none',
+                link_value VARCHAR(100) NOT NULL DEFAULT '',
+                starts_on VARCHAR(10) NOT NULL DEFAULT '',
+                ends_on VARCHAR(10) NOT NULL DEFAULT '',
+                sort_order INT NOT NULL DEFAULT 0,
+                active TINYINT NOT NULL DEFAULT 1,
+                created_at DATETIME NOT NULL
+            )$END",
+        ],
         'activity_log' => [
             "CREATE TABLE activity_log (
                 id $ID,
@@ -288,6 +324,9 @@ function schema_upgrade(): array
         ['addresses', 'pincode', "VARCHAR(6) NOT NULL DEFAULT ''"],
         ['orders', 'address_pin', "VARCHAR(6) NOT NULL DEFAULT ''"],
         ['customers', 'note', "VARCHAR(500) NOT NULL DEFAULT ''"],
+        ['orders', 'coupon_code', "VARCHAR(20) NOT NULL DEFAULT ''"],
+        ['orders', 'coupon_kind', "VARCHAR(15) NOT NULL DEFAULT ''"],
+        ['orders', 'discount_paise', 'INT NOT NULL DEFAULT 0'],
     ];
     foreach ($columns as [$table, $column, $type]) {
         if (!column_exists($table, $column)) {

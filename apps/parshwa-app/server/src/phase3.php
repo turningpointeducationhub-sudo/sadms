@@ -33,7 +33,7 @@ function sales_report(string $from, string $to, string $basis = 'placed'): array
     $range = [$from . ' 00:00:00', $to . ' 23:59:59'];
     $statusSql = $basis === 'delivered' ? "o.status = 'delivered'" : "o.status <> 'cancelled'";
 
-    $orders = all("SELECT o.id, o.customer_id, o.created_at, o.payment_method, o.payment_status, o.collected_method,
+    $orders = all("SELECT o.id, o.customer_id, o.created_at, o.payment_method, o.payment_status, o.collected_method, o.discount_paise, o.coupon_kind, o.coupon_code,
                           o.items_paise, o.mrp_paise, o.delivery_paise, o.handling_paise, o.small_cart_paise, o.tip_paise, o.total_paise
                    FROM orders o WHERE o.created_at BETWEEN ? AND ? AND $statusSql ORDER BY o.created_at", $range);
     $cancelled = one("SELECT COUNT(*) AS n, COALESCE(SUM(total_paise), 0) AS t FROM orders WHERE created_at BETWEEN ? AND ? AND status = 'cancelled'", $range);
@@ -45,9 +45,20 @@ function sales_report(string $from, string $to, string $basis = 'placed'): array
     }
     $byHour = array_fill(0, 24, ['orders' => 0, 'total' => 0]);
     $payments = [];
-    $sum = ['orders' => 0, 'items' => 0, 'mrp' => 0, 'fees' => 0, 'tips' => 0, 'total' => 0];
+    $sum = ['orders' => 0, 'items' => 0, 'mrp' => 0, 'fees' => 0, 'tips' => 0, 'total' => 0, 'discount' => 0];
     $customers = [];
+    $factor = [];   // order id => share of the item value left after a coupon (for GST)
+    $coupons = [];
     foreach ($orders as $o) {
+        $gd = goods_discount($o);
+        $factor[(int) $o['id']] = (int) $o['items_paise'] > 0 ? 1 - $gd / (int) $o['items_paise'] : 1;
+        $sum['discount'] += (int) $o['discount_paise'];
+        if ($o['coupon_code'] !== '') {
+            $coupons[$o['coupon_code']] ??= ['code' => $o['coupon_code'], 'orders' => 0, 'discount' => 0, 'total' => 0];
+            $coupons[$o['coupon_code']]['orders']++;
+            $coupons[$o['coupon_code']]['discount'] += (int) $o['discount_paise'];
+            $coupons[$o['coupon_code']]['total'] += (int) $o['total_paise'];
+        }
         $day = substr($o['created_at'], 0, 10);
         $hour = (int) substr($o['created_at'], 11, 2);
         $fees = (int) $o['delivery_paise'] + (int) $o['handling_paise'] + (int) $o['small_cart_paise'];
@@ -87,7 +98,7 @@ function sales_report(string $from, string $to, string $basis = 'placed'): array
     }
 
     // Item lines: products, categories and GST.
-    $lines = all("SELECT oi.product_id, oi.name, oi.size, oi.price_paise, oi.qty, p.hsn, p.gst_rate, c.name AS category
+    $lines = all("SELECT oi.order_id, oi.product_id, oi.name, oi.size, oi.price_paise, oi.qty, p.hsn, p.gst_rate, c.name AS category
                   FROM order_items oi JOIN orders o ON o.id = oi.order_id
                   LEFT JOIN products p ON p.id = oi.product_id
                   LEFT JOIN categories c ON c.id = p.category_id
@@ -113,6 +124,7 @@ function sales_report(string $from, string $to, string $basis = 'placed'): array
 
         // Same back-calculation as the invoice: prices include GST.
         $rate = (float) ($l['gst_rate'] ?? 0);
+        $gross = (int) round($gross * ($factor[(int) $l['order_id']] ?? 1));
         $base = (int) round($gross / (1 + $rate / 100));
         $tax = $gross - $base;
         $rk = rtrim(rtrim(number_format($rate, 2, '.', ''), '0'), '.');
@@ -153,6 +165,7 @@ function sales_report(string $from, string $to, string $basis = 'placed'): array
             'savings' => rupees(max(0, $sum['mrp'] - $sum['items'])),
             'fees' => rupees($sum['fees']),
             'tips' => rupees($sum['tips']),
+            'discounts' => rupees($sum['discount']),
             'avg_order' => $sum['orders'] ? rupees((int) round($sum['total'] / $sum['orders'])) : 0,
             'units' => $units,
             'customers' => count($customers),
@@ -168,6 +181,7 @@ function sales_report(string $from, string $to, string $basis = 'placed'): array
         'payments' => array_map(fn($r) => $money($r, ['total']), $payments),
         'gst' => array_values(array_map($split, $gst)),
         'hsn' => array_values(array_map($split, $hsn)),
+        'coupons' => array_values(array_map(fn($r) => $money($r, ['discount', 'total']), $coupons)),
     ];
 }
 

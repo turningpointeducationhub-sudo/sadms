@@ -31,8 +31,14 @@
     placing: false,
     loc: store.get("loc", null),       // { lat, lng, text } from the location pop-up
     buyAgain: [],                      // product ids from the customer's recent orders
-    recent: store.get("recent", [])    // recent search words
+    recent: store.get("recent", []),   // recent search words
+    offers: [],                        // coupons shown in the app
+    banners: [],                       // home page banners
+    coupon: store.get("coupon", null), // the coupon the customer applied
+    couponMsg: "",
+    couponChecked: ""
   };
+  let bannerTimer = null;
   let byId = new Map();
   let catById = new Map();
 
@@ -85,6 +91,8 @@
     const data = await api("GET", "catalog");
     state.categories = data.categories;
     state.products = data.products;
+    state.banners = data.banners || [];
+    state.offers = data.offers || [];
     byId = new Map(state.products.map((p) => [String(p.id), p]));
     catById = new Map(state.categories.map((c) => [String(c.id), c]));
     // drop cart lines that are no longer sold, and clamp to stock
@@ -174,7 +182,123 @@
     const handling = empty ? 0 : c.handling_fee;
     const small_cart = !empty && items < c.small_cart_below ? c.small_cart_fee : 0;
     tip = empty ? 0 : tip;
-    return { items, mrp, count, delivery, handling, small_cart, tip, total: items + delivery + handling + small_cart + tip, saved: mrp - items };
+    const cp = couponDiscount(items, delivery);
+    const discount = cp.discount;
+    return { items, mrp, count, delivery, handling, small_cart, tip, discount, coupon: discount ? state.coupon.code : "", coupon_kind: discount ? state.coupon.kind : "",
+      couponShort: cp.short || 0, total: Math.round((items + delivery + handling + small_cart + tip - discount) * 100) / 100, saved: mrp - items };
+  }
+  // Same rules as the server (server/src/phase4.php coupon_apply); the server checks again when the order is placed.
+  function couponDiscount(items, delivery) {
+    const cp = state.coupon;
+    if (!cp || !items) return { discount: 0 };
+    if (items < cp.min_order) return { discount: 0, short: Math.round((cp.min_order - items) * 100) / 100 };
+    const paise = Math.round(items * 100);
+    let d = cp.kind === "percent" ? Math.floor(paise * cp.value / 100) / 100 : cp.kind === "flat" ? cp.value : delivery;
+    if (cp.kind === "percent" && cp.max_discount > 0) d = Math.min(d, cp.max_discount);
+    if (cp.kind !== "free_delivery") d = Math.min(d, items);
+    return { discount: Math.max(0, d) };
+  }
+  function setCoupon(cp, msg = "") {
+    state.coupon = cp ? { code: cp.code, title: cp.title, text: cp.text, kind: cp.kind, value: cp.value, max_discount: cp.max_discount, min_order: cp.min_order } : null;
+    state.couponMsg = msg;
+    state.couponChecked = cp && cp.discount != null ? cp.code : "";
+    store.set("coupon", state.coupon);
+  }
+  async function applyCoupon(code, quiet) {
+    code = String(code || "").trim().toUpperCase();
+    if (!code) return;
+    const lines = cartLines();
+    if (!state.user || !lines.length) {
+      const o = state.offers.find((x) => x.code === code);
+      if (o) { setCoupon(o); toast(`${code} will be applied at checkout`); renderRoute(); refreshCartUI(); return; }
+      if (!state.user) { openLogin(() => applyCoupon(code)); return; }
+      toast("Add items to your cart first"); return;
+    }
+    try {
+      const r = await api("POST", "coupons/check", { code, items: lines.map((l) => ({ product_id: l.p.id, qty: l.q })), address_id: state.addressId });
+      setCoupon(r);
+      if (!quiet) toast(`${r.code} applied · you save ${rupee(r.discount)}`);
+    } catch (err) {
+      if (quiet) setCoupon(null, err.message);
+      else state.couponMsg = err.message;
+      if (!quiet && err.code !== "coupon") toast(err.message);
+    }
+    refreshCartUI();
+    renderRoute();
+  }
+  function offerCard(o, applied) {
+    const till = o.ends_on ? `Valid till ${new Date(o.ends_on + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" })}` : "";
+    const small = [o.title !== o.text ? o.text : "", till].filter(Boolean).join(" · ");
+    return `<div class="coupon-card ${applied ? "on" : ""}">
+      <span class="tag">%</span>
+      <div class="cc-body"><b>${esc(o.title)}</b>${small ? `<small>${esc(small)}</small>` : ""}<span class="cc-code">${esc(o.code)}</span></div>
+      ${applied ? `<span class="cc-applied">Applied</span>` : `<button class="btn ghost sm" type="button" data-coupon-apply="${esc(o.code)}">Apply</button>`}
+    </div>`;
+  }
+  function couponPanel(b) {
+    const cp = state.coupon;
+    const others = state.offers.filter((o) => !cp || o.code !== cp.code);
+    const msg = state.couponMsg ? `<div class="notice warn" id="couponMsg">${esc(state.couponMsg)}</div>` : `<div id="couponMsg"></div>`;
+    return `<div class="panel coupon-panel"><h3>Offers & coupons</h3>
+      ${cp ? `<div class="coupon-on">
+          <span class="tag">%</span>
+          <div class="grow"><b>${esc(cp.code)}</b> ${b.discount ? `applied · you save <b>${rupee(b.discount)}</b>` : b.couponShort ? `· add items worth <b>${rupee(b.couponShort)}</b> more to use it` : ""}<div class="muted">${esc(cp.text)}</div></div>
+          <button class="linkish" type="button" data-coupon-remove>Remove</button></div>`
+        : `<form class="coupon-form" id="couponForm"><input id="couponIn" maxlength="20" autocomplete="off" autocapitalize="characters" placeholder="Enter coupon code" aria-label="Coupon code"><button class="btn ghost" type="submit">Apply</button></form>`}
+      ${msg}
+      ${others.length ? `<div class="coupon-list">${others.slice(0, 3).map((o) => offerCard(o, false)).join("")}</div>
+        ${others.length > 3 ? `<a class="linkish" href="#/offers" style="display:inline-block;margin-top:10px">See all ${others.length} offers ›</a>` : ""}` : ""}
+    </div>`;
+  }
+
+  // ---------- home banners ----------
+  function bannerHref(bn) {
+    if (bn.link_type === "category") return "#/c/" + bn.link_value;
+    if (bn.link_type === "search") return "#/search?q=" + encodeURIComponent(bn.link_value);
+    if (bn.link_type === "offers") return "#/offers";
+    return "";
+  }
+  function bannerSlide(bn) {
+    const inner = `${bn.image_url ? `<img src="${esc(bn.image_url)}" alt="${esc(bn.title || "Offer")}" loading="lazy">` : ""}
+      ${bn.title || bn.subtitle ? `<div class="bn-text ${bn.image_url ? "over" : ""}">${bn.title ? `<b>${esc(bn.title)}</b>` : ""}${bn.subtitle ? `<span>${esc(bn.subtitle)}</span>` : ""}</div>` : ""}`;
+    const style = `style="background:${esc(bn.tint)}"`;
+    if (bn.link_type === "product") return `<button type="button" class="banner" ${style} data-open="${esc(bn.link_value)}">${inner}</button>`;
+    const href = bannerHref(bn);
+    return href ? `<a class="banner" ${style} href="${esc(href)}">${inner}</a>` : `<div class="banner" ${style}>${inner}</div>`;
+  }
+  function bannersHtml() {
+    const list = state.banners;
+    if (!list.length) return "";
+    return `<section class="banners" aria-label="Offers">
+      <div class="banner-track" id="bannerTrack">${list.map(bannerSlide).join("")}</div>
+      ${list.length > 1 ? `<div class="banner-dots">${list.map((_, i) => `<i class="${i ? "" : "on"}"></i>`).join("")}</div>` : ""}
+    </section>`;
+  }
+  function startBanners() {
+    clearInterval(bannerTimer);
+    const track = $("#bannerTrack");
+    if (!track) return;
+    const dots = $$(".banner-dots i");
+    const slides = Array.from(track.children);
+    const current = () => Math.round(track.scrollLeft / Math.max(1, slides[0].offsetWidth));
+    track.addEventListener("scroll", () => { const i = current(); dots.forEach((d, k) => d.classList.toggle("on", k === i)); }, { passive: true });
+    if (slides.length < 2 || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    let paused = false;
+    ["pointerenter", "touchstart", "focusin"].forEach((ev) => track.addEventListener(ev, () => { paused = true; }, { passive: true }));
+    track.addEventListener("pointerleave", () => { paused = false; });
+    bannerTimer = setInterval(() => {
+      if (paused || !track.isConnected) return;
+      const atEnd = track.scrollLeft + track.clientWidth >= track.scrollWidth - 4;
+      track.scrollTo({ left: atEnd ? 0 : track.scrollLeft + slides[0].offsetWidth + 12, behavior: "smooth" });
+    }, 5000);
+  }
+
+  function viewOffers() {
+    const cp = state.coupon;
+    return `<div class="cat-title"><h1>Offers & coupons</h1></div>
+      ${state.offers.length ? `<div class="coupon-list wide">${state.offers.map((o) => offerCard(o, cp && cp.code === o.code)).join("")}</div>
+        <p class="muted" style="margin-top:14px">Apply a coupon here or at checkout. One coupon per order.</p>`
+        : `<div class="empty"><div class="big">🏷️</div><h2>No offers right now</h2><p>Check back soon.</p><a class="btn" href="#/">Continue shopping</a></div>`}`;
   }
 
   function control(p) {
@@ -271,6 +395,7 @@
     if (parts[0] === "order" && parts[1]) return { name: "order", id: decodeURIComponent(parts[1]), params };
     if (parts[0] === "orders") return { name: "orders", params };
     if (parts[0] === "profile") return { name: "profile", params };
+    if (parts[0] === "offers") return { name: "offers", params };
     return { name: "home", params };
   }
   const TAB_OF = { home: "home", categories: "categories", category: "categories", orders: "orders", order: "orders", profile: "profile" };
@@ -287,9 +412,11 @@
     $("#cartBar").hidden = bill().count === 0 || r.name === "checkout";
     $$("[data-tab]").forEach((a) => a.classList.toggle("on", a.dataset.tab === TAB_OF[r.name]));
     document.body.classList.toggle("on-checkout", r.name === "checkout");
-    const sync = { home: viewHome, categories: viewCategories, category: viewCategory, search: viewSearch, checkout: viewCheckout, profile: viewProfile };
+    const sync = { home: viewHome, categories: viewCategories, category: viewCategory, search: viewSearch, checkout: viewCheckout, profile: viewProfile, offers: viewOffers };
+    clearInterval(bannerTimer);
     if (sync[r.name]) {
       app.innerHTML = sync[r.name](r);
+      if (r.name === "home") startBanners();
       if (r.name === "checkout") bindCheckout();
       if (r.name === "profile") bindProfile();
       return;
@@ -370,6 +497,7 @@
         </div>
         <a class="btn" href="#/categories">Shop now</a>
       </section>
+      ${bannersHtml()}
       <section class="section first">
         <div class="section-head"><h2>Shop by category</h2><a href="#/categories">see all</a></div>
         <div class="cat-grid">
@@ -379,6 +507,10 @@
       ${again.length ? `<section class="section">
         <div class="section-head"><h2>Buy again</h2><a href="#/orders">your orders</a></div>
         <div class="rail">${again.map(card).join("")}</div>
+      </section>` : ""}
+      ${state.offers.length ? `<section class="section">
+        <div class="section-head"><h2>Offers for you</h2><a href="#/offers">see all</a></div>
+        <div class="coupon-rail">${state.offers.slice(0, 6).map((o) => offerCard(o, state.coupon && state.coupon.code === o.code)).join("")}</div>
       </section>` : ""}
       <div class="offer-strip">
         <div class="offer"><b>Delivery when you want</b><span>Pick a time slot, ${hourText(c.open_hour)} – ${hourText(c.close_hour)}, 7 days</span></div>
@@ -612,6 +744,7 @@
       ${b.handling ? `<div class="bill-row"><span>Handling charge</span><span>${rupee(b.handling)}</span></div>` : ""}
       ${b.small_cart ? `<div class="bill-row"><span>Small cart charge <small>(below ${rupee(c.small_cart_below)})</small></span><span>${rupee(b.small_cart)}</span></div>` : ""}
       ${b.tip ? `<div class="bill-row"><span>Tip for delivery partner</span><span>${rupee(b.tip)}</span></div>` : ""}
+      ${b.discount ? `<div class="bill-row save"><span>Coupon ${esc(b.coupon)}${b.coupon_kind === "free_delivery" ? " · free delivery" : ""}</span><span>−${rupee(b.discount)}</span></div>` : ""}
       <div class="bill-row total"><span>Grand total</span><span>${rupee(b.total)}</span></div>
       <div class="muted" style="font-size:12px;margin-top:4px">Prices include all taxes.</div>
     </div>`;
@@ -692,6 +825,7 @@
           <div style="margin-top:8px">${lines.map(lineItem).join("")}</div>
         </div>
         ${freeDeliveryNudge(b)}
+        ${couponPanel(b)}
         ${billPanel(b)}
         ${minShort ? `<div class="panel muted">Minimum order${area ? " for " + esc(area.name) : ""} is ${rupee(minOrder)}. Add ${rupee(minOrder - b.items)} more.</div>` : ""}
         <div id="placeError"></div>
@@ -710,6 +844,13 @@
     if (name) name.addEventListener("input", () => { state.user.name = name.value; });
     const btn = $("#placeOrder");
     if (btn) btn.addEventListener("click", placeOrder);
+    const cf = $("#couponForm");
+    if (cf) cf.addEventListener("submit", (e) => { e.preventDefault(); applyCoupon($("#couponIn").value); });
+    // A coupon picked before logging in (or on another day) is checked once with the server.
+    if (state.coupon && state.couponChecked !== state.coupon.code && bill().discount > 0) {
+      state.couponChecked = state.coupon.code;
+      applyCoupon(state.coupon.code, true);
+    }
   }
 
   async function placeOrder() {
@@ -729,9 +870,11 @@
         payment_method: state.payment,
         tip: state.tip,
         note: state.note.trim(),
-        contact_name: (state.user.name || "").trim()
+        contact_name: (state.user.name || "").trim(),
+        coupon: bill().discount > 0 ? state.coupon.code : ""
       });
       state.cart = {}; saveCart();
+      setCoupon(null);
       state.note = ""; state.tip = 0;
       state.placing = false;
       loadCatalog().catch(() => {});
@@ -742,6 +885,7 @@
       toast("Order placed!");
     } catch (e) {
       state.placing = false;
+      if (e.code === "coupon") setCoupon(null, e.message + " The coupon was removed.");
       // refresh what may have changed (stock, prices, slots), then show the reason
       try { await Promise.all([loadCatalog(), loadSlots()]); } catch (x) { /* keep going */ }
       refreshCartUI();
@@ -880,6 +1024,9 @@
       </div>
       ${freeDeliveryNudge(b)}
       ${suggestions(lines)}
+      ${state.coupon || state.offers.length ? `<button class="panel coupon-mini" type="button" data-checkout><span class="tag">%</span><span class="grow">${state.coupon
+        ? (b.discount ? `<b>${esc(state.coupon.code)}</b> applied · you save ${rupee(b.discount)}` : `<b>${esc(state.coupon.code)}</b>${b.couponShort ? ` · add ${rupee(b.couponShort)} more to use it` : ""}`)
+        : `<b>${state.offers.length} offer${state.offers.length > 1 ? "s" : ""} available</b> · apply at checkout`}</span><span>›</span></button>` : ""}
       ${billPanel(b)}
       ${tipPanel()}
       <div class="panel"><h3>Cancellation policy</h3><p class="muted" style="margin:0">You can cancel free of charge until your order is packed.</p></div>`;
@@ -1136,6 +1283,12 @@
 
   // ---------- events ----------
   document.addEventListener("click", async (e) => {
+    const cpb = e.target.closest("[data-coupon-apply],[data-coupon-remove]");
+    if (cpb) {
+      if (cpb.dataset.couponApply) { cpb.disabled = true; await applyCoupon(cpb.dataset.couponApply); }
+      else { setCoupon(null); refreshCartUI(); renderRoute(); toast("Coupon removed"); }
+      return;
+    }
     const t = e.target.closest("[data-add],[data-inc],[data-dec],[data-open],[data-go],[data-slot],[data-tip],[data-checkout],[data-close-cart],[data-close-modal],[data-address],[data-reorder],[data-login],[data-logout],[data-cancel],[data-del-addr],[data-retry],[data-filter],[data-clear-filters],[data-theme-set],[data-locate],[data-rate],[data-clear-recent]");
     if (!t) return;
     const d = t.dataset;

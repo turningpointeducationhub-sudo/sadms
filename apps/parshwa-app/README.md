@@ -127,6 +127,12 @@ Limits: 5 codes per number per hour and 5 wrong tries per code. Codes expire aft
 - **Reports** (Owner, Manager): pick Today, Last 7 days, This month, This financial year or any dates, and count all orders except cancelled or delivered orders only. Shows sales by day (by month for long ranges), best-selling products, categories, payments (cash or UPI at the door, UPI online, not collected yet), a **GST summary** by rate and an **HSN summary** for GST returns. Each part has a **CSV** button, and **Download full report** saves everything in one CSV that opens in Excel. GST is worked out the same way as on invoices: item prices include GST, and delivery fees and tips are left out.
 - **Customer page**: click a customer to see their orders, total spent, average order, addresses (with map), what they usually buy, and a **private note** only staff can see. Call, WhatsApp or block them from there.
 
+## Coupons, offers and home banners (admin)
+
+- **Coupons & offers** (Owner, Manager): make a code such as `WELCOME50`. Types: percent off (with an optional maximum), flat ₹ off, or free delivery. Optional: minimum order, start and end dates, total uses, uses per customer, first order only, and whether it shows in the app's offer list (switch off for a secret code). Customers apply one coupon per order at checkout, or tap one in **Offers for you** on the home page. The server checks every rule again when the order is placed. A cancelled order gives the coupon back. A coupon that has been used can be switched off but not deleted or renamed.
+- The discount shows on the bill, the order, the admin order and the **GST invoice**. A goods discount lowers each line's taxable value in proportion, so GST is right; a free-delivery coupon only removes the delivery charge. **Reports** list coupon discounts and a **Coupons used** table.
+- **Home banners** (Owner, Manager): wide photos (about 1200 × 500) with an optional title, sliding across the top of the shop's home page. Each can open a category, a product, a search or the offers page, and can have show-from/until dates and an order.
+
 ## Pay online with UPI (QR)
 
 Turn it on in **Admin → Settings → Payment**: tick "Pay online with UPI (QR)", enter the company UPI ID (e.g. `yourname@okicici`) and the name shown in UPI apps. Customers then see **Pay now with UPI** at checkout. After ordering they get a QR code for the exact amount (any UPI app can scan it) and, on phones, an **Open UPI app** button. They enter the UPI reference (UTR) after paying. The order shows **To verify** in the admin panel. Check the UTR in the bank app, then tick **Payment received**. There is no automatic confirmation without a payment gateway (Razorpay etc.). The QR code is made in the browser with the MIT-licensed `qrcode-generator` (public/vendor/qrcode.js).
@@ -135,7 +141,6 @@ Turn it on in **Admin → Settings → Payment**: tick "Pay online with UPI (QR)
 
 - **Automatic payment confirmation** needs a payment gateway account (e.g. Razorpay). Until then UPI payments are checked by hand (see above).
 - **SMS login codes** need an SMS provider account (see above).
-- **Coupons and home banners** (planned next).
 - **Phone apps** for the Play Store or App Store. The shop works in any phone browser, and customers can use "Add to Home screen".
 
 ## Tests
@@ -144,7 +149,7 @@ Turn it on in **Admin → Settings → Payment**: tick "Pay online with UPI (QR)
 php server/tests/api_test.php                                     # SQLite
 PTC_TEST_MYSQL="localhost;test_db;user;pass" php server/tests/api_test.php   # MySQL/MariaDB (empties test_db!)
 ```
-Runs about 190 checks against a temporary database: login codes, pricing, stock, slots, order privacy, status changes, staff roles, collections, GST invoices, reports, customer details, admin lockout, product import and photo upload.
+Runs about 230 checks against a temporary database: login codes, pricing, stock, slots, order privacy, status changes, staff roles, collections, GST invoices, reports, customer details, coupons, banners, admin lockout, product import and photo upload.
 
 ## Backups
 

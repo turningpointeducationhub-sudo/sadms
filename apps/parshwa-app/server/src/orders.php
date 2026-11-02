@@ -87,8 +87,9 @@ function order_create(array $customer, array $in): array
     $name = input_str($in, 'contact_name', 100, false);
     $pin = (string) ($addr['pincode'] ?? '') ?: pin_in_text((string) $addr['line']);
     $area = area_for_pin($pin);
+    $couponCode = coupon_code_clean((string) input_str($in, 'coupon', 40, false));
 
-    return tx(function () use ($customer, $wanted, $addr, $slot, $method, $tip, $note, $name, $s, $area, $pin) {
+    return tx(function () use ($customer, $wanted, $addr, $slot, $method, $tip, $note, $name, $s, $area, $pin, $couponCode) {
         $ids = array_keys($wanted);
         $marks = implode(',', array_fill(0, count($ids), '?'));
         $products = [];
@@ -125,6 +126,11 @@ function order_create(array $customer, array $in): array
             fail(422, 'min_order', 'The minimum order' . ($area ? ' for ' . $area['name'] : '') . ' is ₹' . rupees($minOrder) . '.');
         }
         $bill = compute_bill($itemsPaise, $mrpPaise, $tip * 100, $area);
+        $coupon = null;
+        $discount = 0;
+        if ($couponCode !== '') {
+            [$coupon, $discount] = coupon_apply($couponCode, $customer, $itemsPaise, $bill['delivery']);
+        }
 
         if ($name !== null && $name !== ($customer['name'] ?? '')) {
             q('UPDATE customers SET name = ? WHERE id = ?', [$name, $customer['id']]);
@@ -152,7 +158,10 @@ function order_create(array $customer, array $in): array
             'handling_paise' => $bill['handling'],
             'small_cart_paise' => $bill['small_cart'],
             'tip_paise' => $bill['tip'],
-            'total_paise' => $bill['total'],
+            'total_paise' => $bill['total'] - $discount,
+            'coupon_code' => $coupon ? $coupon['code'] : '',
+            'coupon_kind' => $coupon ? $coupon['kind'] : '',
+            'discount_paise' => $discount,
             'created_at' => $ts,
             'updated_at' => $ts,
         ]);
@@ -225,6 +234,9 @@ function order_out(array $o, bool $admin = false): array
             'handling' => rupees((int) $o['handling_paise']),
             'small_cart' => rupees((int) $o['small_cart_paise']),
             'tip' => rupees((int) $o['tip_paise']),
+            'discount' => rupees((int) ($o['discount_paise'] ?? 0)),
+            'coupon' => (string) ($o['coupon_code'] ?? ''),
+            'coupon_kind' => (string) ($o['coupon_kind'] ?? ''),
             'total' => rupees((int) $o['total_paise']),
         ],
         'items' => array_map(fn($i) => [
