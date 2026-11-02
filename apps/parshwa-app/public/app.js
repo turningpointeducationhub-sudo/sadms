@@ -151,13 +151,24 @@
     return Object.entries(state.cart).map(([id, q]) => ({ p: byId.get(id), q })).filter((l) => l.p);
   }
   // Preview only: the server works out the real bill when the order is placed.
+  // The delivery area of the chosen address (only when the shop uses delivery areas).
+  function currentArea() {
+    const c = state.config;
+    if (!c || !c.areas || !c.areas.length) return null;
+    const a = (state.addresses || []).find((x) => x.id === state.addressId);
+    if (!a) return null;
+    const m = /\b([1-9]\d{5})\b/.exec(a.line || "");
+    const pin = a.pincode || (m ? m[1] : "");
+    return c.areas.find((x) => x.pincodes.includes(pin)) || null;
+  }
   function bill(lines = cartLines(), tip = state.tip) {
     const c = state.config;
+    const area = currentArea();
     const items = lines.reduce((s, l) => s + l.p.price * l.q, 0);
     const mrp = lines.reduce((s, l) => s + l.p.mrp * l.q, 0);
     const count = lines.reduce((s, l) => s + l.q, 0);
     const empty = items === 0;
-    const delivery = empty || items >= c.free_delivery_at ? 0 : c.delivery_fee;
+    const delivery = empty || items >= c.free_delivery_at ? 0 : (area && area.delivery_fee != null ? area.delivery_fee : c.delivery_fee);
     const handling = empty ? 0 : c.handling_fee;
     const small_cart = !empty && items < c.small_cart_below ? c.small_cart_fee : 0;
     tip = empty ? 0 : tip;
@@ -626,7 +637,9 @@
     const methods = c.payment_methods;
     if (!methods.some((m) => m.id === state.payment)) state.payment = methods.length ? methods[0].id : null;
     const byDay = state.slots.reduce((m, x) => { (m[x.day] = m[x.day] || []).push(x); return m; }, {});
-    const minShort = c.min_order > 0 && b.items < c.min_order;
+    const area = currentArea();
+    const minOrder = area && area.min_order != null ? area.min_order : c.min_order;
+    const minShort = minOrder > 0 && b.items < minOrder;
     const blocked = !c.accepting_orders || !s || !state.payment || minShort;
     return `${storeNotice()}<div class="checkout">
       <div class="stack">
@@ -662,7 +675,7 @@
         </div>
         ${freeDeliveryNudge(b)}
         ${billPanel(b)}
-        ${minShort ? `<div class="panel muted">Minimum order is ${rupee(c.min_order)}. Add ${rupee(c.min_order - b.items)} more.</div>` : ""}
+        ${minShort ? `<div class="panel muted">Minimum order${area ? " for " + esc(area.name) : ""} is ${rupee(minOrder)}. Add ${rupee(minOrder - b.items)} more.</div>` : ""}
         <div id="placeError"></div>
         <button class="btn block split" type="button" id="placeOrder" ${blocked ? "disabled" : ""}>
           <span class="sm">${rupee(b.total)}<small>TOTAL</small></span><span>${!addr ? "Add an address" : state.payment === "upi_online" ? "Place order & pay ›" : "Place order ›"}</span>
@@ -912,7 +925,9 @@
       <form id="addrForm">
         <button class="btn ghost block geo-btn" type="button" id="geoFill">📍 Use my current location</button>
         <div class="field"><label for="aLabel">Save as</label><input id="aLabel" required maxlength="30" placeholder="e.g. Home, Work, Mom's place"></div>
-        <div class="field"><label for="aLine">Full address</label><textarea id="aLine" required maxlength="200" rows="2" placeholder="Flat / house no., building, street, area, city, PIN"></textarea></div>
+        <div class="field"><label for="aLine">Full address</label><textarea id="aLine" required maxlength="200" rows="2" placeholder="Flat / house no., building, street, area, city"></textarea></div>
+        <div class="field"><label for="aPin">PIN code</label><input id="aPin" inputmode="numeric" maxlength="6" pattern="[1-9][0-9]{5}" placeholder="6-digit PIN" ${(state.config.areas || []).length ? "required" : ""}>
+          <span class="muted" id="pinMsg" style="font-size:13px"></span></div>
         <div id="addrErr"></div>
         <button class="btn block" type="submit">Save address</button>
       </form>`);
@@ -922,8 +937,21 @@
       if (!f || !loc) return;
       f.dataset.lat = loc.lat; f.dataset.lng = loc.lng;
       if (loc.text && !$("#aLine").value.trim()) $("#aLine").value = loc.text;
+      const pm = /\b([1-9]\d{5})\b/.exec(loc.text || "");
+      if (pm && !$("#aPin").value) { $("#aPin").value = pm[1]; $("#aPin").dispatchEvent(new Event("input")); }
       $("#geoFill").textContent = "📍 Location added. Add flat / house no. above if needed";
     };
+    // Tell the customer straight away whether we deliver to their PIN code.
+    $("#aPin").addEventListener("input", async () => {
+      const pin = $("#aPin").value.replace(/\D/g, "");
+      const msg = $("#pinMsg");
+      $("#addrErr").innerHTML = "";
+      if (pin.length !== 6 || !(state.config.areas || []).length) { msg.textContent = ""; return; }
+      try {
+        const r = await api("GET", "check-pin?pin=" + pin);
+        msg.innerHTML = r.ok ? `<span style="color:var(--ok)">✓ We deliver here${r.area ? " (" + esc(r.area) + ")" : ""}</span>` : `<span style="color:var(--accent)">${esc(r.message)}</span>`;
+      } catch (e) { msg.textContent = ""; }
+    });
     if (state.loc) fill(state.loc);
     $("#geoFill").addEventListener("click", async () => {
       const btn = $("#geoFill");
@@ -942,7 +970,7 @@
       btn.disabled = true;
       try {
         const form = $("#addrForm");
-        const body = { label: $("#aLabel").value.trim(), line: $("#aLine").value.trim() };
+        const body = { label: $("#aLabel").value.trim(), line: $("#aLine").value.trim(), pincode: $("#aPin").value.trim() };
         if (form.dataset.lat) { body.lat = Number(form.dataset.lat); body.lng = Number(form.dataset.lng); }
         const a = await api("POST", "addresses", body);
         state.addresses.push(a); state.addressId = a.id; store.set("addressId", a.id);

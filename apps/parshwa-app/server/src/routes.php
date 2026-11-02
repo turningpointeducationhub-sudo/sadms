@@ -4,7 +4,7 @@ declare(strict_types=1);
 /** [method, path pattern, handler]. {id} matches a number. */
 function routes(): array
 {
-    return array_merge(admin_ops_routes(), base_routes());
+    return array_merge(admin_ops_routes(), phase2_routes(), base_routes());
 }
 
 function base_routes(): array
@@ -45,12 +45,19 @@ function base_routes(): array
             if ((int) scalar('SELECT COUNT(*) FROM addresses WHERE customer_id = ? AND deleted = 0', [$c['id']]) >= 20) {
                 fail(422, 'invalid', 'You can save up to 20 addresses.');
             }
+            $pin = preg_replace('/\D/', '', (string) (body()['pincode'] ?? ''));
+            if ($pin !== '' && !preg_match('/^[1-9]\d{5}$/', $pin)) {
+                fail(422, 'invalid', 'Enter a 6-digit PIN code.', ['field' => 'pincode']);
+            }
+            $pin = $pin ?: (pin_in_text((string) (body()['line'] ?? '')) ?? '');
+            area_for_pin($pin); // refuses PIN codes outside the delivery areas (when areas are on)
             $lat = input_num(body(), 'lat', -90, 90, false, 'latitude');
             $lng = input_num(body(), 'lng', -180, 180, false, 'longitude');
             $id = insert('addresses', [
                 'customer_id' => $c['id'],
                 'label' => input_str(body(), 'label', 30, true, 'address name'),
                 'line' => input_str(body(), 'line', 200, true, 'address'),
+                'pincode' => $pin,
                 'lat' => $lat !== null && $lng !== null ? round((float) $lat, 7) : null,
                 'lng' => $lat !== null && $lng !== null ? round((float) $lng, 7) : null,
                 'created_at' => now(),
@@ -344,7 +351,7 @@ function base_routes(): array
 function address_out(array $a): array
 {
     return [
-        'id' => (int) $a['id'], 'label' => $a['label'], 'line' => $a['line'],
+        'id' => (int) $a['id'], 'label' => $a['label'], 'line' => $a['line'], 'pincode' => (string) ($a['pincode'] ?? ''),
         'lat' => isset($a['lat']) ? (float) $a['lat'] : null, 'lng' => isset($a['lng']) ? (float) $a['lng'] : null,
     ];
 }
@@ -539,9 +546,13 @@ function product_save(?int $id, array $b): array
     if ($isNew) {
         $data['created_at'] = now();
         $id = insert('products', $data);
+        stock_move($id, (int) ($data['stock'] ?? 0), 'adjust', 'Opening stock');
         log_activity('product.create', 'product', $id, 'Added ' . $data['name'] . ' at ₹' . rupees($data['price_paise']));
     } else {
         update('products', $id, $data);
+        if (isset($data['stock']) && (int) $data['stock'] !== (int) $existing['stock']) {
+            stock_move($id, (int) $data['stock'] - (int) $existing['stock'], 'adjust', 'Changed on the product');
+        }
         $changes = [];
         if (isset($data['price_paise']) && (int) $data['price_paise'] !== (int) $existing['price_paise']) {
             $changes[] = 'price ₹' . rupees((int) $existing['price_paise']) . ' → ₹' . rupees($data['price_paise']);

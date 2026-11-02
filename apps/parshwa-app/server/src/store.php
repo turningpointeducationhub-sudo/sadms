@@ -29,6 +29,7 @@ function settings_spec(): array
         'days_ahead' => ['default' => 3, 'type' => 'int', 'min' => 1, 'max' => 14, 'label' => 'Days customers can book ahead'],
         'slot_capacity' => ['default' => 20, 'type' => 'int', 'min' => 1, 'max' => 10000, 'label' => 'Orders per slot'],
         'cod_enabled' => ['default' => true, 'type' => 'bool', 'label' => 'Cash on delivery'],
+        'areas_enabled' => ['default' => false, 'type' => 'bool', 'label' => 'Deliver only to my delivery areas'],
         'upi_on_delivery_enabled' => ['default' => true, 'type' => 'bool', 'label' => 'UPI on delivery'],
         'upi_online_enabled' => ['default' => false, 'type' => 'bool', 'label' => 'Pay online with UPI (QR)'],
         'upi_id' => ['default' => '', 'type' => 'upi', 'max' => 100, 'label' => 'Company UPI ID'],
@@ -150,6 +151,7 @@ function public_settings(): array
         'open_hour' => $s['open_hour'],
         'close_hour' => $s['close_hour'],
         'payment_methods' => $methods,
+        'areas' => public_areas(),
         'upi_id' => $s['upi_online_enabled'] ? $s['upi_id'] : '',
         'upi_name' => $s['upi_online_enabled'] ? ($s['upi_name'] ?: $s['company_name']) : '',
     ];
@@ -162,12 +164,13 @@ function payment_label(string $id): string
 
 // ---------------------------------------------------------------- charges
 
-/** All amounts in paise. */
-function compute_bill(int $itemsPaise, int $mrpPaise, int $tipPaise): array
+/** All amounts in paise. $area: a delivery area whose own delivery charge replaces the normal one. */
+function compute_bill(int $itemsPaise, int $mrpPaise, int $tipPaise, ?array $area = null): array
 {
     $s = settings();
     $empty = $itemsPaise === 0;
-    $delivery = ($empty || $itemsPaise >= paise($s['free_delivery_at'])) ? 0 : paise($s['delivery_fee']);
+    $fee = $area && $area['delivery_fee_paise'] !== null ? (int) $area['delivery_fee_paise'] : paise($s['delivery_fee']);
+    $delivery = ($empty || $itemsPaise >= paise($s['free_delivery_at'])) ? 0 : $fee;
     $handling = $empty ? 0 : paise($s['handling_fee']);
     $small = (!$empty && $itemsPaise < paise($s['small_cart_below'])) ? paise($s['small_cart_fee']) : 0;
     return [

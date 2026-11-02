@@ -179,6 +179,47 @@ function schema_install(): array
                 FOREIGN KEY (customer_id) REFERENCES customers(id)
             )$END",
         ],
+        'stock_moves' => [
+            "CREATE TABLE stock_moves (
+                id $ID,
+                product_id $REF NOT NULL,
+                change_qty INT NOT NULL,
+                reason VARCHAR(20) NOT NULL,
+                note VARCHAR(200) NOT NULL DEFAULT '',
+                ref VARCHAR(40) NOT NULL DEFAULT '',
+                balance_after INT NOT NULL,
+                admin_name VARCHAR(120) NOT NULL DEFAULT '',
+                created_at DATETIME NOT NULL
+            )$END",
+            'CREATE INDEX stock_moves_product ON stock_moves (product_id, id)',
+        ],
+        'brands' => [
+            "CREATE TABLE brands (
+                id $ID,
+                name VARCHAR(80) NOT NULL,
+                active TINYINT NOT NULL DEFAULT 1,
+                UNIQUE (name)
+            )$END",
+        ],
+        'units' => [
+            "CREATE TABLE units (
+                id $ID,
+                code VARCHAR(10) NOT NULL,
+                name VARCHAR(40) NOT NULL,
+                sort_order INT NOT NULL DEFAULT 0,
+                UNIQUE (code)
+            )$END",
+        ],
+        'delivery_areas' => [
+            "CREATE TABLE delivery_areas (
+                id $ID,
+                name VARCHAR(80) NOT NULL,
+                pincodes TEXT NOT NULL,
+                delivery_fee_paise INT NULL,
+                min_order_paise INT NULL,
+                active TINYINT NOT NULL DEFAULT 1
+            )$END",
+        ],
         'activity_log' => [
             "CREATE TABLE activity_log (
                 id $ID,
@@ -244,6 +285,8 @@ function schema_upgrade(): array
         ['orders', 'cash_settled', 'TINYINT NOT NULL DEFAULT 0'],
         ['products', 'hsn', "VARCHAR(10) NOT NULL DEFAULT ''"],
         ['products', 'gst_rate', 'DECIMAL(5,2) NOT NULL DEFAULT 0'],
+        ['addresses', 'pincode', "VARCHAR(6) NOT NULL DEFAULT ''"],
+        ['orders', 'address_pin', "VARCHAR(6) NOT NULL DEFAULT ''"],
     ];
     foreach ($columns as [$table, $column, $type]) {
         if (!column_exists($table, $column)) {

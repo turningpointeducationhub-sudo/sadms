@@ -27,6 +27,9 @@ return [
         'sms_url' => '',  // e.g. 'https://www.fast2sms.com/dev/bulkV2?authorization=YOUR_KEY&route=otp&variables_values={code}&numbers={phone}'
     ],
 
+    // Optional: connect SADMS (read-only) for Admin > Settings > Re-sync from SADMS.
+    // 'sadms' => ['env' => '/home/u000000000/domains/sadms.shop/.env', 'public' => '/home/u000000000/domains/sadms.shop/public_html'],
+
     // Product photos are saved in <website folder>/uploads/products automatically.
     // Only set these if you need a different place:
     // 'uploads_dir' => '/home/u000000000/domains/yourshop.com/public_html/uploads/products',

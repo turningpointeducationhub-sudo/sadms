@@ -104,6 +104,13 @@ Limits: 5 codes per number per hour and 5 wrong tries per code. Codes expire aft
 - Orders keep a copy of each item's name and price at the time of ordering, so later price changes don't alter old orders.
 - Customers only ever see their own orders and addresses. Admin pages need an admin login, which locks for 15 minutes after 5 wrong passwords.
 
+## Stock, brands & units, delivery areas, SADMS sync (admin)
+
+- **Stock**: current stock and its value, **+ Receive** (with supplier invoice number), **− Damage**, **Count** (set the exact quantity) and a **History** of every change. Orders, cancellations, product edits and SADMS syncs are recorded automatically.
+- **Brands & units**: managed lists. The product form offers the brands, and pack size is a number plus a unit (e.g. 750 g). Renaming a brand renames it on its products.
+- **Delivery areas**: areas with PIN codes and an optional delivery charge and minimum order each. When switched on, customers enter a PIN code with their address and are told straight away whether you deliver there. Orders from other PIN codes are refused.
+- **Re-sync from SADMS** (Settings, Owner): preview, then apply. Adds new SADMS products with photos, fills missing photos, and updates the ticked fields (default: stock, HSN, GST). It never removes anything, and SADMS is only read. Needs `'sadms' => ['env' => '/path/to/sadms/.env', 'public' => '/path/to/sadms/public_html']` in `config.php`.
+
 ## Staff, delivery and collections (admin)
 
 - **Staff** (Owner only): add logins with a role. **Owner**: everything. **Manager**: orders, products, customers, collections, activity. **Packer**: accept and pack orders, picking list. **Delivery partner**: only their own deliveries. Switching a login off logs it out at once. The shop always keeps at least one active owner.

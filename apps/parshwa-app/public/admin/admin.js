@@ -123,7 +123,8 @@
     const r = route();
     $$("[data-nav]").forEach((a) => a.classList.toggle("on", a.dataset.nav === r.page));
     const pages = { dashboard: pageDashboard, orders: pageOrders, products: pageProducts, categories: pageCategories, customers: pageCustomers, settings: pageSettings,
-      staff: pageStaff, activity: pageActivity, picking: pagePicking, collections: pageCollections, deliveries: pageDeliveries, invoice: pageInvoice, me: pageMe };
+      staff: pageStaff, activity: pageActivity, picking: pagePicking, collections: pageCollections, deliveries: pageDeliveries, invoice: pageInvoice, me: pageMe,
+      stock: pageStock, brands: pageBrands, areas: pageAreas };
     const role = state.admin ? state.admin.role : "owner";
     const allowed = { delivery: ["deliveries", "me"], packer: ["dashboard", "orders", "picking", "invoice", "me"] }[role];
     if (allowed && !allowed.includes(r.page)) { location.hash = "#/" + allowed[0]; return; }
@@ -376,6 +377,7 @@
 
   // ---------- products ----------
   async function loadProducts() {
+    api("GET", "admin/brands").then((b) => { state.brandNames = b.brands.map((x) => x.name); state.unitCodes = b.units.map((x) => x.code); }).catch(() => {});
     const d = await api("GET", "admin/products");
     state.products = d.products;
     state.categories = d.categories;
@@ -530,8 +532,12 @@
           <div class="field full"><label for="pName">Name</label><input id="pName" name="name" required maxlength="150" value="${esc(p.name)}"></div>
           <div class="field"><label for="pSku">Product code</label><input id="pSku" name="sku" required maxlength="40" value="${esc(p.sku)}" placeholder="e.g. BEV-0004"></div>
           <div class="field"><label for="pCat">Category</label><select id="pCat" name="category_id">${state.categories.map((c) => `<option value="${c.id}" ${c.id === p.category_id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div>
-          <div class="field"><label for="pBrand">Brand</label><input id="pBrand" name="brand" maxlength="80" value="${esc(p.brand)}"></div>
-          <div class="field"><label for="pSize">Pack size</label><input id="pSize" name="size" maxlength="40" value="${esc(p.size)}" placeholder="e.g. 500 g, 1 L, 6 pcs"></div>
+          <div class="field"><label for="pBrand">Brand</label><input id="pBrand" name="brand" maxlength="80" value="${esc(p.brand)}" list="brandList" autocomplete="off" placeholder="Pick or type">
+            <datalist id="brandList">${(state.brandNames || []).map((b) => `<option value="${esc(b)}">`).join("")}</datalist></div>
+          ${(() => { const m = /^\s*(\d+(?:\.\d+)?)\s*([A-Za-z]+)\s*$/.exec(p.size || ""); const units = state.unitCodes || ["kg", "g", "L", "ml", "pcs", "pack"]; const u = m ? m[2] : ""; const unitList = u && !units.includes(u) ? units.concat([u]) : units;
+            return `<div class="field"><label for="pSizeQ">Pack size</label><div class="size-pair"><input id="pSizeQ" name="size_qty" type="number" min="0" step="any" value="${m ? esc(m[1]) : ""}" placeholder="e.g. 500">
+              <select name="size_unit" aria-label="Unit">${unitList.map((x) => `<option ${x === u ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></div>
+              ${!m && p.size ? `<input type="hidden" name="size_raw" value="${esc(p.size)}"><span class="hint muted" style="font-size:12px">Now: "${esc(p.size)}". Enter a number to change it.</span>` : ""}</div>`; })()}
           <div class="field"><label for="pPrice">Selling price (₹)</label><input id="pPrice" name="price" type="number" step="0.01" min="0.01" required value="${esc(p.price)}"></div>
           <div class="field"><label for="pMrp">MRP (₹)</label><input id="pMrp" name="mrp" type="number" step="0.01" min="0.01" value="${esc(p.mrp)}" placeholder="Same as price if empty"></div>
           <div class="field"><label for="pStock">Stock</label><input id="pStock" name="stock" type="number" step="1" min="0" required value="${esc(p.stock)}"></div>
@@ -559,7 +565,7 @@
       e.preventDefault();
       const f = new FormData(e.target);
       const body = {
-        name: f.get("name"), sku: f.get("sku"), category_id: Number(f.get("category_id")), brand: f.get("brand"), size: f.get("size"),
+        name: f.get("name"), sku: f.get("sku"), category_id: Number(f.get("category_id")), brand: f.get("brand"), size: f.get("size_qty") ? `${f.get("size_qty")} ${f.get("size_unit")}` : (f.get("size_raw") || ""),
         price: f.get("price"), mrp: f.get("mrp") || null, stock: f.get("stock"), note: f.get("note"), hsn: f.get("hsn"), gst_rate: Number(f.get("gst_rate")), active: !!f.get("active")
       };
       const btn = e.target.querySelector("button[type=submit]");
@@ -891,9 +897,11 @@
         <div class="field"><label for="pwNew">New password (at least 8 characters)</label><input id="pwNew" type="password" required minlength="8" autocomplete="new-password"></div>
         <div id="pwErr"></div>
         <button class="btn sm" type="submit">Change password</button>
-      </form>`;
+      </form>
+      ${syncPanel()}`;
   }
   pageSettings.after = () => {
+    bindSync();
     $("#settingsForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const body = {};
@@ -1145,11 +1153,205 @@
     </div>`;
   }
 
+  // ---------- stock register ----------
+  async function pageStock(r) {
+    const tab = r.params.get("tab") || "levels";
+    const q = (r.params.get("q") || "").toLowerCase();
+    const d = await api("GET", "admin/stock");
+    state.stock = d.products;
+    const tabs = `<div class="tabs"><a class="chip ${tab === "levels" ? "on" : ""}" href="#/stock">Stock levels</a><a class="chip ${tab === "history" ? "on" : ""}" href="#/stock?tab=history">History</a></div>`;
+    const head = `<div class="page-head"><h1>Stock</h1></div>
+      <div class="stats" style="grid-template-columns:repeat(3,1fr)">
+        <div class="stat"><div class="k">Stock value (at selling price)</div><div class="v">${rupee(d.total_value)}</div></div>
+        <div class="stat"><div class="k">Products</div><div class="v">${d.products.length}</div></div>
+        <div class="stat"><div class="k">Low stock (5 or fewer)</div><div class="v" style="color:${d.low ? "var(--accent)" : "inherit"}">${d.low}</div></div>
+      </div>${tabs}`;
+    if (tab === "history") {
+      const reason = r.params.get("reason") || "";
+      const from = r.params.get("from") || "";
+      const to = r.params.get("to") || "";
+      const pid = r.params.get("product") || "";
+      const mv = await api("GET", "admin/stock/moves?" + new URLSearchParams({ reason, from, to, product_id: pid }));
+      return head + `<form class="filters" id="mvFilters">
+          <select name="reason" aria-label="Type"><option value="">All changes</option>${Object.entries(d.reasons).map(([k, v]) => `<option value="${k}" ${k === reason ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>
+          <select name="product" aria-label="Product"><option value="">All products</option>${d.products.map((p) => `<option value="${p.id}" ${String(p.id) === pid ? "selected" : ""}>${esc(p.name)} ${esc(p.size)}</option>`).join("")}</select>
+          <input type="date" name="from" value="${esc(from)}" aria-label="From"><input type="date" name="to" value="${esc(to)}" aria-label="To">
+          <button class="btn sm" type="submit">Show</button></form>
+        <div class="table-wrap"><table class="t"><thead><tr><th>When</th><th>Product</th><th>Change</th><th class="num">Qty</th><th class="num">Stock after</th><th class="hide-sm">Ref · note</th><th class="hide-sm">By</th></tr></thead>
+        <tbody>${mv.moves.length ? mv.moves.map((m) => `<tr><td style="white-space:nowrap">${when(m.at)}</td><td><b>${esc(m.name)}</b><div class="sub">${esc(m.size)}</div></td><td>${esc(m.reason_label)}</td>
+          <td class="num"><b style="color:${m.change < 0 ? "var(--accent)" : "var(--ok)"}">${m.change > 0 ? "+" : ""}${m.change}</b></td><td class="num">${m.balance}</td>
+          <td class="hide-sm">${esc([m.ref, m.note].filter(Boolean).join(" · ") || "—")}</td><td class="hide-sm">${esc(m.who)}</td></tr>`).join("") : `<tr><td colspan="7" class="empty-row">No stock changes found.</td></tr>`}</tbody></table></div>`;
+    }
+    const list = d.products.filter((p) => !q || (p.name + " " + p.sku).toLowerCase().includes(q));
+    return head + `<form class="filters" id="stFilters"><input class="search-box" name="q" value="${esc(r.params.get("q") || "")}" placeholder="Search product"><button class="btn sm" type="submit">Search</button></form>
+      <div class="table-wrap"><table class="t"><thead><tr><th>Product</th><th class="num">In stock</th><th class="num hide-sm">Value</th><th></th></tr></thead>
+      <tbody>${list.map((p) => `<tr><td><b>${esc(p.name)}</b><div class="sub">${esc([p.size, p.sku].filter(Boolean).join(" · "))}${p.active ? "" : " · hidden"}</div></td>
+        <td class="num"><b style="font-size:16px;color:${p.stock <= 5 ? "var(--accent)" : "inherit"}">${p.stock}</b></td><td class="num hide-sm">${rupee(p.value)}</td>
+        <td class="num"><div class="od-actions" style="justify-content:flex-end">
+          <button class="btn sm" type="button" data-stk="purchase" data-pid="${p.id}">+ Receive</button>
+          <button class="btn sm ghost" type="button" data-stk="damage" data-pid="${p.id}">− Damage</button>
+          <button class="btn sm ghost hide-sm" type="button" data-stk="count" data-pid="${p.id}">Count</button>
+          <a class="btn sm ghost hide-sm" href="#/stock?tab=history&product=${p.id}">History</a></div></td></tr>`).join("")}</tbody></table></div>`;
+  }
+  pageStock.after = (r) => {
+    const f1 = $("#stFilters");
+    if (f1) f1.addEventListener("submit", (e) => { e.preventDefault(); location.hash = "#/stock?q=" + encodeURIComponent(new FormData(e.target).get("q").trim()); });
+    const f2 = $("#mvFilters");
+    if (f2) f2.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      location.hash = "#/stock?" + new URLSearchParams({ tab: "history", reason: f.get("reason"), product: f.get("product"), from: f.get("from"), to: f.get("to") });
+    });
+  };
+  function stockEntry(reason, pid) {
+    const p = (state.stock || []).find((x) => x.id === pid);
+    if (!p) return;
+    const titles = { purchase: "Receive stock", damage: "Damage / loss", count: "Stock count", return: "Customer return" };
+    const qLabel = { purchase: "Quantity received", damage: "Quantity damaged or lost", count: "Exact quantity on the shelf now", return: "Quantity returned" };
+    openModal(`<h2>${titles[reason]}</h2>
+      <p class="muted" style="margin-top:0"><b>${esc(p.name)}</b> ${esc(p.size)} · now <b>${p.stock}</b> in stock</p>
+      <form id="stkForm">
+        <div class="field"><label for="skQty">${qLabel[reason]}</label><input id="skQty" type="number" min="0" step="1" required inputmode="numeric" ${reason === "count" ? `value="${p.stock}"` : ""}></div>
+        ${reason === "purchase" ? `<div class="field"><label for="skRef">Supplier invoice / bill no. (optional)</label><input id="skRef" maxlength="40"></div>` : ""}
+        <div class="field"><label for="skNote">Note (optional)</label><input id="skNote" maxlength="200" placeholder="${reason === "damage" ? "e.g. Torn bags, expired" : ""}"></div>
+        <div id="skErr"></div><button class="btn block" type="submit">Save</button>
+      </form>`);
+    $("#stkForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const res = await api("POST", "admin/stock", { product_id: pid, reason, qty: Number($("#skQty").value), ref: $("#skRef") ? $("#skRef").value : "", note: $("#skNote").value });
+        closeModal(); toast(`${p.name}: now ${res.stock} in stock`); render();
+      } catch (err) { formError($("#skErr"), err.message); }
+    });
+  }
+
+  // ---------- brands & units ----------
+  async function pageBrands() {
+    const d = await api("GET", "admin/brands");
+    state.brands = d.brands;
+    return `<div class="page-head"><h1>Brands & units</h1></div>
+      <div class="two-col">
+        <div class="panel"><h3>Brands</h3>
+          <form class="filters" id="brandAdd" style="margin-bottom:10px"><input class="search-box" name="name" maxlength="80" placeholder="New brand, e.g. Fortune" required><button class="btn sm" type="submit">Add</button></form>
+          ${d.brands.length ? d.brands.map((b) => `<div class="kv"><span><b>${esc(b.name)}</b> <span class="muted">· ${b.products} product(s)</span></span>
+            <span class="od-actions"><button class="btn sm ghost" type="button" data-brand-rename="${b.id}">Rename</button>${b.products ? "" : `<button class="btn sm ghost" type="button" data-brand-del="${b.id}">Delete</button>`}</span></div>`).join("") : `<p class="muted">No brands yet.</p>`}
+          <p class="muted" style="margin:10px 0 0;font-size:13px">Renaming a brand also renames it on all its products.</p></div>
+        <div class="panel"><h3>Units</h3>
+          <form class="filters" id="unitAdd" style="margin-bottom:10px"><input name="code" maxlength="10" placeholder="e.g. dozen" required style="width:120px"><input class="search-box" name="name" maxlength="40" placeholder="Name (optional)"><button class="btn sm" type="submit">Add</button></form>
+          ${d.units.map((u) => `<div class="kv"><span><b>${esc(u.code)}</b> <span class="muted">· ${esc(u.name)}</span></span><button class="btn sm ghost" type="button" data-unit-del="${u.id}">Remove</button></div>`).join("")}
+          <p class="muted" style="margin:10px 0 0;font-size:13px">Units are offered for the pack size in the product form, e.g. 500 g, 1 kg, 6 pcs.</p></div>
+      </div>`;
+  }
+  pageBrands.after = () => {
+    $("#brandAdd").addEventListener("submit", async (e) => { e.preventDefault(); try { await api("POST", "admin/brands", { name: new FormData(e.target).get("name") }); toast("Brand added"); render(); } catch (err) { toast(err.message); } });
+    $("#unitAdd").addEventListener("submit", async (e) => { e.preventDefault(); const f = new FormData(e.target); try { await api("POST", "admin/units", { code: f.get("code"), name: f.get("name") }); toast("Unit added"); render(); } catch (err) { toast(err.message); } });
+  };
+
+  // ---------- delivery areas ----------
+  async function pageAreas() {
+    const d = await api("GET", "admin/areas");
+    state.areas = d.areas;
+    return `<div class="page-head"><h1>Delivery areas</h1><div class="actions"><button class="btn sm" type="button" data-area-new>+ Add area</button></div></div>
+      <div class="panel" style="margin-bottom:14px"><label class="switch"><input type="checkbox" id="areasOn" ${d.enabled ? "checked" : ""}><i></i><span>${d.enabled ? "Delivering only to the PIN codes below" : "Delivering everywhere (areas switched off)"}</span></label>
+        <p class="muted" style="margin:8px 0 0">When this is on, customers must enter a PIN code with their address, and orders from other PIN codes are refused politely. An area can have its own delivery charge and minimum order; otherwise the normal ones from Settings apply.</p></div>
+      ${d.areas.length ? `<div class="table-wrap"><table class="t"><thead><tr><th>Area</th><th>PIN codes</th><th class="num">Delivery charge</th><th class="num">Min. order</th><th>Status</th><th></th></tr></thead><tbody>
+        ${d.areas.map((a) => `<tr><td><b>${esc(a.name)}</b></td><td style="max-width:320px">${a.pincodes.map(esc).join(", ")}</td>
+          <td class="num">${a.delivery_fee !== null ? rupee(a.delivery_fee) : '<span class="muted">normal</span>'}</td><td class="num">${a.min_order !== null ? rupee(a.min_order) : '<span class="muted">normal</span>'}</td>
+          <td>${a.active ? pill("paid", "On") : pill("cancelled", "Off")}</td><td class="num"><button class="btn sm ghost" type="button" data-area-edit="${a.id}">Edit</button></td></tr>`).join("")}
+      </tbody></table></div>` : `<div class="empty"><div class="big">📍</div><h2>No delivery areas yet</h2><p>Add an area with the PIN codes you deliver to.</p></div>`}`;
+  }
+  pageAreas.after = () => {
+    $("#areasOn").addEventListener("change", async (e) => {
+      if (e.target.checked && !state.areas.length) { e.target.checked = false; toast("Add an area first"); return; }
+      try { await api("PUT", "admin/settings", { areas_enabled: e.target.checked }); toast(e.target.checked ? "Delivering only to your areas" : "Delivering everywhere"); render(); }
+      catch (err) { e.target.checked = !e.target.checked; toast(err.message); }
+    });
+  };
+  function editArea(a) {
+    const isNew = !a;
+    a = a || { name: "", pincodes: [], delivery_fee: null, min_order: null, active: true };
+    openModal(`<h2>${isNew ? "Add delivery area" : "Edit " + esc(a.name)}</h2>
+      <form id="areaForm">
+        <div class="field"><label for="arName">Area name</label><input id="arName" required maxlength="80" value="${esc(a.name)}" placeholder="e.g. Pune City"></div>
+        <div class="field"><label for="arPins">PIN codes (separate with commas or spaces)</label><textarea id="arPins" rows="3" required placeholder="411001, 411002, 411003">${esc(a.pincodes.join(", "))}</textarea></div>
+        <div class="form-grid">
+          <div class="field"><label for="arFee">Delivery charge ₹ (empty = normal)</label><input id="arFee" type="number" min="0" step="0.01" value="${a.delivery_fee ?? ""}"></div>
+          <div class="field"><label for="arMin">Minimum order ₹ (empty = normal)</label><input id="arMin" type="number" min="0" step="0.01" value="${a.min_order ?? ""}"></div>
+        </div>
+        ${isNew ? "" : `<label class="switch" style="margin-bottom:12px"><input type="checkbox" id="arActive" ${a.active ? "checked" : ""}><i></i><span>Delivering to this area</span></label>`}
+        <div id="arErr"></div>
+        <div class="od-actions"><button class="btn" type="submit">${isNew ? "Add area" : "Save"}</button>${isNew ? "" : `<button class="btn ghost" type="button" id="arDel">Delete</button>`}</div>
+      </form>`);
+    $("#areaForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = { name: $("#arName").value, pincodes: $("#arPins").value, delivery_fee: $("#arFee").value, min_order: $("#arMin").value };
+      if (!isNew) body.active = $("#arActive").checked;
+      try { await api(isNew ? "POST" : "PATCH", "admin/areas" + (isNew ? "" : "/" + a.id), body); closeModal(); toast("Saved"); render(); }
+      catch (err) { formError($("#arErr"), err.message); }
+    });
+    const del = $("#arDel");
+    if (del) del.addEventListener("click", async () => { if (!confirm(`Delete "${a.name}"?`)) return; try { await api("DELETE", "admin/areas/" + a.id); closeModal(); toast("Deleted"); render(); } catch (err) { formError($("#arErr"), err.message); } });
+  }
+
+  // ---------- SADMS re-sync (Settings) ----------
+  const SYNC_FIELDS = [["stock", "Stock", true], ["hsn", "HSN code", true], ["gst_rate", "GST rate", true], ["price", "Selling price", false], ["mrp", "MRP", false],
+    ["name", "Name", false], ["size", "Pack size", false], ["brand", "Brand", false], ["note", "Note", false], ["category", "Category", false]];
+  function syncPanel() {
+    return `<div class="panel" id="syncPanel" style="max-width:820px;margin-top:20px"><h3>Re-sync from SADMS</h3>
+      <p class="muted" style="margin-top:0">Brings new SADMS products (with photos) into the shop and updates the fields you tick. Products that are missing a photo get the SADMS photo. Nothing is removed, and SADMS itself is only read.</p>
+      <div class="sync-fields">${SYNC_FIELDS.map(([k, l, on]) => `<label class="switch"><input type="checkbox" name="sf" value="${k}" ${on ? "checked" : ""}><i></i><span>${l}</span></label>`).join("")}</div>
+      <p class="muted" style="font-size:13px"><b>Stock</b> sets the shop's stock to the SADMS stock (right when the shop and SADMS share one godown; it replaces stock received here). Tick <b>Selling price</b> or <b>MRP</b> only if the shop should use SADMS prices; that overwrites prices changed here.</p>
+      <div class="od-actions"><button class="btn ghost" type="button" id="syncPreview">1. Preview changes</button><button class="btn" type="button" id="syncApply" disabled>2. Apply</button></div>
+      <div id="syncOut" style="margin-top:12px"></div></div>`;
+  }
+  function bindSync() {
+    const fields = () => $$('#syncPanel input[name="sf"]:checked').map((x) => x.value);
+    $$('#syncPanel input[name="sf"]').forEach((x) => x.addEventListener("change", () => { $("#syncApply").disabled = true; }));
+    $("#syncPreview").addEventListener("click", async (e) => {
+      const btn = e.target; btn.disabled = true; $("#syncOut").innerHTML = `<div class="notice">Reading SADMS…</div>`;
+      try {
+        const r = await api("POST", "admin/sadms-sync", { dry_run: true, fields: fields() });
+        const pv = r.preview;
+        const fmt = (v) => esc(String(v === "" ? "—" : v));
+        $("#syncOut").innerHTML = `<div class="notice">SADMS has <b>${pv.total}</b> products · <b>${pv.new.length}</b> new · <b>${pv.changes.length}</b> with changes · ${pv.products_without_photo} shop products without a photo.</div>
+          ${pv.new.length ? `<h4 style="margin:10px 0 6px">New products</h4>${pv.new.slice(0, 50).map((n) => `<div class="kv"><span>${esc(n.name)} <span class="muted">${esc(n.size)}</span></span><span>${rupee(n.price)} · stock ${n.stock}${n.photo ? " · 📷" : ""}</span></div>`).join("")}` : ""}
+          ${pv.changes.length ? `<h4 style="margin:10px 0 6px">Changes</h4>${pv.changes.slice(0, 80).map((c) => `<div class="kv"><span>${esc(c.name)}</span><span style="text-align:right">${c.changes.map((x) => `${esc(x.field)}: ${fmt(x.from)} → <b>${fmt(x.to)}</b>`).join("<br>")}</span></div>`).join("")}` : ""}
+          ${!pv.new.length && !pv.changes.length ? `<p class="muted">Everything is already up to date${pv.products_without_photo ? " (photos will still be added where missing)" : ""}.</p>` : ""}`;
+        $("#syncApply").disabled = false;
+      } catch (err) { formError($("#syncOut"), err.message); }
+      btn.disabled = false;
+    });
+    $("#syncApply").addEventListener("click", async (e) => {
+      if (!confirm("Apply these changes from SADMS to the shop?")) return;
+      e.target.disabled = true; $("#syncOut").innerHTML = `<div class="notice">Syncing…</div>`;
+      try {
+        const r = await api("POST", "admin/sadms-sync", { fields: fields() });
+        const s = r.stats;
+        $("#syncOut").innerHTML = `<div class="saving">✅ Done: ${s.created} new product(s), ${s.updated} checked, ${s.stock_changes} stock change(s), ${s.photos} photo(s) added.</div>`;
+      } catch (err) { formError($("#syncOut"), err.message); e.target.disabled = false; }
+    });
+  }
+
   // ---------- global clicks ----------
   document.addEventListener("click", (e) => {
     if (e.target.closest("[data-stop]")) return;
     const th = e.target.closest("[data-admin-theme]");
     if (th) { setAdminTheme(th.dataset.adminTheme); render(); return; }
+    const sk = e.target.closest("[data-stk]");
+    if (sk) { stockEntry(sk.dataset.stk, Number(sk.dataset.pid)); return; }
+    const ae = e.target.closest("[data-area-new],[data-area-edit]");
+    if (ae) { editArea(ae.dataset.areaEdit ? state.areas.find((x) => x.id === Number(ae.dataset.areaEdit)) : null); return; }
+    const br = e.target.closest("[data-brand-rename]");
+    if (br) {
+      const b = state.brands.find((x) => x.id === Number(br.dataset.brandRename));
+      const name = prompt(`New name for "${b.name}" (its products are renamed too):`, b.name);
+      if (name && name.trim() && name.trim() !== b.name) api("PATCH", "admin/brands/" + b.id, { name: name.trim() }).then(() => { toast("Brand renamed"); render(); }).catch((err) => toast(err.message));
+      return;
+    }
+    const bd = e.target.closest("[data-brand-del]");
+    if (bd) { if (confirm("Delete this brand?")) api("DELETE", "admin/brands/" + bd.dataset.brandDel).then(() => { toast("Deleted"); render(); }).catch((err) => toast(err.message)); return; }
+    const ud = e.target.closest("[data-unit-del]");
+    if (ud) { api("DELETE", "admin/units/" + ud.dataset.unitDel).then(() => { toast("Removed"); render(); }).catch((err) => toast(err.message)); return; }
     const ns = e.target.closest("[data-new-staff],[data-edit-staff]");
     if (ns) { editStaff(ns.dataset.editStaff ? state.staff.find((x) => x.id === Number(ns.dataset.editStaff)) : null); return; }
     const st = e.target.closest("[data-settle]");

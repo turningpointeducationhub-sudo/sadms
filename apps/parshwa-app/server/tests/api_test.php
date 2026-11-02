@@ -6,6 +6,7 @@
  *        (MySQL/MariaDB; ALL TABLES IN THAT DATABASE ARE DROPPED. Use an empty test database.)
  */
 declare(strict_types=1);
+date_default_timezone_set('Asia/Kolkata'); // same clock as the shop
 
 $root = dirname(__DIR__, 2);
 $tmp = sys_get_temp_dir() . '/ptc-test-' . getmypid();
@@ -411,6 +412,89 @@ check('owner cannot demote self', $s === 422, $e);
 check('switched-off staff logged out', $s === 200 && $s2 === 401, [$s, $s2]);
 [$s] = api('POST', '/admin/login', ['username' => 'ravi', 'password' => 'pass12345']);
 check('switched-off staff cannot log in', $s === 401, $s);
+
+// ---------------- phase 2: stock, brands & units, areas, sync
+[, $plist2] = api('GET', '/admin/products', null, $at);
+$sp = array_values(array_filter($plist2['products'], fn($p) => $p['active'] && $p['stock'] > 5 && $p['stock'] < 1000))[0];
+[$s, $r1] = api('POST', '/admin/stock', ['product_id' => $sp['id'], 'reason' => 'purchase', 'qty' => 20, 'ref' => 'INV-778', 'note' => 'From supplier'], $at);
+check('stock received', $s === 200 && $r1['stock'] === $sp['stock'] + 20, $r1);
+[$s, , $e] = api('POST', '/admin/stock', ['product_id' => $sp['id'], 'reason' => 'damage', 'qty' => 99999], $at);
+check('damage more than stock refused', $s === 422, $e);
+[$s, $r2] = api('POST', '/admin/stock', ['product_id' => $sp['id'], 'reason' => 'damage', 'qty' => 3, 'note' => 'Torn bags'], $at);
+check('damage recorded', $s === 200 && $r2['stock'] === $sp['stock'] + 17, $r2);
+[$s, $r3] = api('POST', '/admin/stock', ['product_id' => $sp['id'], 'reason' => 'count', 'qty' => 40], $at);
+check('stock count sets exact', $s === 200 && $r3['stock'] === 40, $r3);
+[$s, , $e] = api('POST', '/admin/stock', ['product_id' => $sp['id'], 'reason' => 'gift', 'qty' => 1], $at);
+check('bad stock reason', $s === 422, $e);
+[$s] = api('POST', '/admin/stock', ['product_id' => $sp['id'], 'reason' => 'purchase', 'qty' => 1], $pt);
+check('packer cannot change stock', $s === 403, $s);
+[$s, $mv] = api('GET', '/admin/stock/moves?product_id=' . $sp['id'], null, $at);
+$reasons = array_column($mv['moves'], 'reason');
+check('stock history', $s === 200 && in_array('purchase', $reasons, true) && in_array('damage', $reasons, true) && in_array('count', $reasons, true) && $mv['moves'][0]['balance'] === 40, $mv['moves'][0] ?? $mv);
+[$s, $allmv] = api('GET', '/admin/stock/moves?reason=sale', null, $at);
+check('orders recorded as sales', $s === 200 && count($allmv['moves']) > 0 && $allmv['moves'][0]['change'] < 0 && str_starts_with($allmv['moves'][0]['ref'], 'PTC'), $allmv['moves'][0] ?? $allmv);
+[$s, , ] = api('GET', '/admin/stock/moves?reason=cancel', null, $at);
+[$s, $cmv] = api('GET', '/admin/stock/moves?reason=cancel', null, $at);
+check('cancellations recorded', count($cmv['moves']) > 0 && $cmv['moves'][0]['change'] > 0, $cmv);
+api('PATCH', "/admin/products/{$sp['id']}", ['stock' => 45], $at);
+[, $mv2] = api('GET', '/admin/stock/moves?product_id=' . $sp['id'], null, $at);
+check('product edit recorded', $mv2['moves'][0]['reason'] === 'adjust' && $mv2['moves'][0]['change'] === 5, $mv2['moves'][0]);
+[$s, $stk] = api('GET', '/admin/stock', null, $at);
+check('stock page', $s === 200 && count($stk['products']) > 0 && $stk['total_value'] > 0, $s);
+
+[$s, $bl] = api('GET', '/admin/brands', null, $at);
+check('brands and units lists', $s === 200 && is_array($bl['brands']) && count($bl['units']) >= 0, $bl);
+[$s, $nb] = api('POST', '/admin/brands', ['name' => 'Fortune'], $at);
+check('brand add', $s === 200 && $nb['name'] === 'Fortune', $nb);
+[$s, , $e] = api('POST', '/admin/brands', ['name' => 'Fortune'], $at);
+check('brand duplicate', $s === 422, $e);
+api('PATCH', "/admin/products/{$sp['id']}", ['brand' => 'Fortune'], $at);
+[$s, $rb] = api('PATCH', "/admin/brands/{$nb['id']}", ['name' => 'Fortune Foods'], $at);
+[, $plist3] = api('GET', '/admin/products', null, $at);
+$spAfter = array_values(array_filter($plist3['products'], fn($p) => $p['id'] === $sp['id']))[0];
+check('brand rename updates products', $s === 200 && $spAfter['brand'] === 'Fortune Foods', $spAfter);
+[$s, , $e] = api('DELETE', "/admin/brands/{$nb['id']}", null, $at);
+check('brand in use not deleted', $s === 409, $e);
+[$s, $un] = api('POST', '/admin/units', ['code' => 'dozen', 'name' => 'Dozen'], $at);
+check('unit add', $s === 200 && in_array('dozen', array_column($un['units'], 'code'), true), $un);
+[$s, , $e] = api('POST', '/admin/units', ['code' => '12 x'], $at);
+check('bad unit', $s === 422, $e);
+
+[$s, $ar] = api('POST', '/admin/areas', ['name' => 'Pune City', 'pincodes' => '411001, 411002 411003', 'delivery_fee' => 15, 'min_order' => 100], $at);
+check('area add', $s === 200 && count($ar['pincodes']) === 3 && $ar['delivery_fee'] === 15, $ar);
+[$s, , $e] = api('POST', '/admin/areas', ['name' => 'Clash', 'pincodes' => '411002'], $at);
+check('pin in two areas refused', $s === 422, $e);
+[$s, , $e] = api('POST', '/admin/areas', ['name' => 'Bad', 'pincodes' => '1234'], $at);
+check('bad pin refused', $s === 422, $e);
+api('PUT', '/admin/settings', ['areas_enabled' => true], $at);
+[$s, $cp] = api('GET', '/check-pin?pin=411002');
+[$s2, $cp2] = api('GET', '/check-pin?pin=560001');
+check('check pin', $cp['ok'] === true && $cp['area'] === 'Pune City' && $cp2['ok'] === false, [$cp, $cp2]);
+[, $cfgA] = api('GET', '/config');
+check('areas in config', count($cfgA['areas']) === 1 && $cfgA['areas'][0]['delivery_fee'] === 15, $cfgA['areas']);
+[$s, , $e] = api('POST', '/addresses', ['label' => 'Far', 'line' => 'MG Road, Bengaluru', 'pincode' => '560001'], $tok);
+check('address outside areas refused', $s === 422 && $e['code'] === 'no_delivery', $e);
+[$s, $inArea] = api('POST', '/addresses', ['label' => 'Office', 'line' => 'Camp, Pune', 'pincode' => '411001'], $tok);
+check('address inside area', $s === 200 && $inArea['pincode'] === '411001', $inArea);
+[$s, $oldAddrOrder] = api('POST', '/orders', $order(['address_id' => $addr['id'], 'tip' => 0, 'payment_method' => 'cod']), $tok);
+check('PIN read from older address text', $s === 200, $oldAddrOrder);
+if ($s === 200) {
+    api('POST', "/orders/{$oldAddrOrder['id']}/cancel", [], $tok);
+}
+$cheap = array_values(array_filter($plist3['products'], fn($p) => $p['active'] && $p['price'] < 60 && $p['stock'] > 5))[0];
+[$s, , $e] = api('POST', '/orders', $order(['address_id' => $inArea['id'], 'tip' => 0, 'payment_method' => 'cod', 'items' => [['product_id' => $cheap['id'], 'qty' => 1]]]), $tok);
+check('area minimum order', $s === 422 && $e['code'] === 'min_order', $e);
+$mid = array_values(array_filter($plist3['products'], fn($p) => $p['active'] && $p['price'] >= 100 && $p['price'] < 199 && $p['stock'] > 5))[0] ?? null;
+if ($mid) {
+    [$s, $ao] = api('POST', '/orders', $order(['address_id' => $inArea['id'], 'tip' => 0, 'payment_method' => 'cod', 'items' => [['product_id' => $mid['id'], 'qty' => 1]]]), $tok);
+    check('area delivery fee used', $s === 200 && $ao['bill']['delivery'] === 15, $ao['bill'] ?? $ao);
+    api('POST', "/orders/{$ao['id']}/cancel", [], $tok);
+}
+api('PUT', '/admin/settings', ['areas_enabled' => false], $at);
+[$s, , $e] = api('POST', '/admin/sadms-sync', ['dry_run' => true], $at);
+check('sync without SADMS connected', $s === 409 && $e['code'] === 'not_configured', $e);
+[$s] = api('POST', '/admin/sadms-sync', ['dry_run' => true], $mt);
+check('sync is owner only', $s === 403, $s);
 
 // customers
 [$s, $cl] = api('GET', '/admin/customers', null, $at);

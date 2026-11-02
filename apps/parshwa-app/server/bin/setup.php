@@ -26,6 +26,11 @@ $upgraded = schema_upgrade();
 if ($upgraded) {
     echo 'Updated database: added ' . implode(', ', $upgraded) . "\n";
 }
+units_seed();
+$newBrands = brands_fill_from_products();
+if ($newBrands) {
+    echo "Brands list: added $newBrands brand(s) from products.\n";
+}
 
 $uploads = (string) cfg('uploads_dir', '');
 if ($uploads !== '') {

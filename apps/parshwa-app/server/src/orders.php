@@ -85,8 +85,10 @@ function order_create(array $customer, array $in): array
     }
     $note = (string) input_str($in, 'note', 200, false);
     $name = input_str($in, 'contact_name', 100, false);
+    $pin = (string) ($addr['pincode'] ?? '') ?: pin_in_text((string) $addr['line']);
+    $area = area_for_pin($pin);
 
-    return tx(function () use ($customer, $wanted, $addr, $slot, $method, $tip, $note, $name, $s) {
+    return tx(function () use ($customer, $wanted, $addr, $slot, $method, $tip, $note, $name, $s, $area, $pin) {
         $ids = array_keys($wanted);
         $marks = implode(',', array_fill(0, count($ids), '?'));
         $products = [];
@@ -118,10 +120,11 @@ function order_create(array $customer, array $in): array
             $itemsPaise += (int) $products[$pid]['price_paise'] * $qty;
             $mrpPaise += (int) $products[$pid]['mrp_paise'] * $qty;
         }
-        if ($itemsPaise < paise($s['min_order'])) {
-            fail(422, 'min_order', 'The minimum order is ₹' . $s['min_order'] . '.');
+        $minOrder = $area && $area['min_order_paise'] !== null ? (int) $area['min_order_paise'] : paise($s['min_order']);
+        if ($itemsPaise < $minOrder) {
+            fail(422, 'min_order', 'The minimum order' . ($area ? ' for ' . $area['name'] : '') . ' is ₹' . rupees($minOrder) . '.');
         }
-        $bill = compute_bill($itemsPaise, $mrpPaise, $tip * 100);
+        $bill = compute_bill($itemsPaise, $mrpPaise, $tip * 100, $area);
 
         if ($name !== null && $name !== ($customer['name'] ?? '')) {
             q('UPDATE customers SET name = ? WHERE id = ?', [$name, $customer['id']]);
@@ -138,6 +141,7 @@ function order_create(array $customer, array $in): array
             'address_line' => $addr['line'],
             'address_lat' => $addr['lat'] ?? null,
             'address_lng' => $addr['lng'] ?? null,
+            'address_pin' => (string) ($pin ?? ''),
             'slot_date' => $slot['date'],
             'slot_start' => $slot['start'],
             'slot_end' => $slot['end'],
@@ -168,6 +172,10 @@ function order_create(array $customer, array $in): array
             ]);
         }
         insert('order_events', ['order_id' => $orderId, 'status' => 'placed', 'actor' => 'customer', 'created_at' => $ts]);
+        $number = 'PTC' . (10000 + $orderId);
+        foreach ($wanted as $pid => $qty) {
+            stock_move($pid, -$qty, 'sale', '', $number);
+        }
         return order_load($orderId);
     });
 }
@@ -269,6 +277,7 @@ function order_set_status(array $o, string $to, string $actor, string $note = ''
         if ($to === 'cancelled') {
             foreach (all('SELECT product_id, qty FROM order_items WHERE order_id = ?', [$fresh['id']]) as $i) {
                 q('UPDATE products SET stock = stock + ? WHERE id = ?', [$i['qty'], $i['product_id']]);
+                stock_move((int) $i['product_id'], (int) $i['qty'], 'cancel', '', (string) $fresh['number']);
             }
         }
         if ($to === 'delivered' && $fresh['payment_status'] !== 'paid') {
