@@ -854,7 +854,7 @@
         <div class="pd-fact"><small>Pack / bag size</small><b>${esc(p.size || "—")}</b></div>
         <div class="pd-fact"><small>Rate</small><b>${esc(unitRate(p, true) || rupee(p.price) + " per pack")}</b></div>
         <div class="pd-fact"><small>Rating</small><b>${p.rating_count ? `<span class="stars" style="font-size:15px">★ ${p.rating}</span> <span class="muted" style="font-size:12px">(${p.rating_count} rating${p.rating_count === 1 ? "" : "s"})</span>` : '<span class="muted" style="font-size:13px">No ratings yet</span>'}</b></div>
-        <div class="pd-fact"><small>In stock</small><b>${p.in_stock ? `${p.stock_left} left` : '<span style="color:var(--accent)">Out of stock</span>'}</b></div>
+        <div class="pd-fact"><small>In stock</small><b>${!p.in_stock ? '<span style="color:var(--accent)">Out of stock</span>' : p.stock_left > 500 ? "Yes, available" : `${p.stock_left} left`}</b></div>
       </div>
       ${p.note ? `<div class="pd-note">${esc(p.note)}</div>` : ""}
       <div class="pd-row">

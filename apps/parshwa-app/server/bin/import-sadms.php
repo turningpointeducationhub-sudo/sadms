@@ -110,9 +110,8 @@ function shop_size(array $r, string $cat, callable $num): string
     if ($cat === 'Kirana Bags') {
         return (int) $r['pack_size'] > 1 ? ((int) $r['pack_size']) . ' pcs' : '1 pack';
     }
-    if ((float) $r['bag_size_kg'] > 0) {
-        return $num($r['bag_size_kg']) . ' kg';
-    }
+    // The SADMS rate is for the selling unit (weight_kg, usually 1 kg). bag_size_kg is only the wholesale
+    // bag the shop buys in, so it is never used as the pack size.
     if ((float) $r['weight_kg'] > 0) {
         $kg = (float) $r['weight_kg'];
         return $kg >= 1 ? $num($kg) . ' kg' : $num($kg * 1000) . ' g';
@@ -126,7 +125,10 @@ function shop_size(array $r, string $cat, callable $num): string
         return $num($m[1]) . ' ' . ($u === 'gm' ? 'g' : ($u === 'ltr' ? 'L' : $u));
     }
     $unit = strtoupper((string) $r['unit']);
-    return $unit === 'KG' ? '1 kg' : ($unit === 'LTR' ? '1 L' : '1 pc');
+    if ($unit === 'KG') {
+        return '1 kg';
+    }
+    return $unit === 'LTR' ? '1 L' : '1 pc';
 }
 
 $used = [];
