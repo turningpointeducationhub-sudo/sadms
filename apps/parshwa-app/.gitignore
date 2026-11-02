@@ -2,3 +2,4 @@ server/config.php
 server/config.test.php
 server/data/
 public/uploads/
+dist/

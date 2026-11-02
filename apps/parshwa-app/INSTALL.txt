@@ -1,0 +1,138 @@
+PARSHWA TRADING COMPANY - INSTALLING ON SHARED HOSTING (Hostinger hPanel)
+==========================================================================
+
+This zip has two folders:
+  public_html/      the website (shop, admin panel and API)
+  parshwa-server/   the program code and your settings. It must NOT be inside public_html.
+
+Below, "yourshop.com" means your domain. Replace it with your own.
+
+
+STEP 1 - Choose where the shop lives
+-------------------------------------
+Use a domain (or "addon" domain) that has nothing else on it.
+Do NOT put it into the public_html of sadms.shop: that would mix it with SADMS.
+
+In hPanel open: Websites > yourshop.com > Dashboard.
+Make sure the domain is connected and SSL (https) is active:
+  Security > SSL > install/activate the free SSL certificate.
+
+
+STEP 2 - Set the PHP version
+-----------------------------
+hPanel > Advanced > PHP Configuration > choose PHP 8.2 or newer > Save.
+
+
+STEP 3 - Create the database
+-----------------------------
+hPanel > Databases > Management (MySQL Databases):
+  - Database name: e.g. parshwa       (Hostinger adds a prefix, e.g. u123456789_parshwa)
+  - Username:      e.g. parshwa       (becomes e.g. u123456789_parshwa)
+  - Password:      make a strong one and keep it safe
+  - Click Create.
+Write down the FULL database name, FULL username and password.
+
+
+STEP 4 - Upload the files
+--------------------------
+hPanel > Files > File Manager. Open the folder:   domains/yourshop.com/
+You will see a folder called public_html in it.
+
+  a) Upload the zip into domains/yourshop.com/ and Extract it there.
+     You get a folder parshwa-upload/.
+  b) Move everything INSIDE parshwa-upload/public_html/ into domains/yourshop.com/public_html/
+     (index.html, app.js, styles.css, the admin folder and the api folder).
+     If public_html has a default "default.php" or "index.php" from Hostinger, delete it.
+  c) Move the folder parshwa-upload/parshwa-server/ into domains/yourshop.com/
+     so you have:
+         domains/yourshop.com/public_html/
+         domains/yourshop.com/parshwa-server/
+  d) Delete the now-empty parshwa-upload folder and the zip.
+
+Note: the files api/.htaccess and parshwa-server/.htaccess start with a dot. If the
+File Manager hides them, turn on "Show hidden files" in its settings to check they are there.
+
+
+STEP 5 - Fill in your settings
+-------------------------------
+In domains/yourshop.com/parshwa-server/:
+  - Copy config.example.php and name the copy  config.php
+  - Edit config.php:
+      'name' => your FULL database name        (from step 3)
+      'user' => your FULL database username
+      'pass' => your database password
+      'secret' => a long random text, at least 40 characters (letters and numbers)
+      'otp' 'mode' => 'log'    for now (see step 8)
+  - Save.
+
+
+STEP 6 - Create the tables and your admin login
+------------------------------------------------
+You need to run one command once. Use EITHER option A or option B.
+
+  Option A - SSH (if your plan has hPanel > Advanced > SSH Access)
+    Turn SSH on, connect (Hostinger shows the exact ssh command), then run:
+        cd domains/yourshop.com
+        php parshwa-server/bin/setup.php --admin=owner --name="Your Name"
+    It asks you to type a password for the admin panel (at least 8 characters).
+
+  Option B - Cron job (works on every plan, no SSH needed)
+    hPanel > Advanced > Cron Jobs > Custom:
+      Command:
+        php /home/u123456789/domains/yourshop.com/parshwa-server/bin/setup.php --admin=owner --password=ChooseAPassword123
+      (replace u123456789 with your username, shown in File Manager's path,
+       and ChooseAPassword123 with your own password)
+      Schedule: every minute.  Save.
+    Wait 2 minutes, then DELETE that cron job.
+    Log in to the admin panel and change the password (Settings > Change your password),
+    because the password was visible in the cron job.
+
+  The command also adds 22 starter products. To start empty, add  --no-sample
+
+
+STEP 7 - Check it works
+------------------------
+  https://yourshop.com/api/health   should show  {"data":{"ok":true,...}}
+  https://yourshop.com/             the shop
+  https://yourshop.com/admin/       the admin panel: log in with "owner" and your password
+
+Then in the admin panel:
+  - Settings: company details, support phone, charges, delivery hours, payment methods.
+  - Products: edit prices and stock, add photos, or use Export CSV / Import CSV.
+
+
+STEP 8 - Customer login codes (OTP)
+------------------------------------
+With 'mode' => 'log' the 6-digit login codes are NOT sent by SMS. They are written to
+    parshwa-server/data/otp.log
+which you can open in File Manager. Fine for testing with your own phone number.
+
+Before real customers use the shop, set up SMS:
+  - Open an account with an SMS provider that supports OTP in India (e.g. Fast2SMS, MSG91).
+    Indian SMS needs DLT registration; the provider guides you through it.
+  - In config.php set  'mode' => 'sms'  and put the provider's send URL in 'sms_url',
+    with {phone} and {code} where the number and the code go.
+NEVER use 'mode' => 'dev' on the live site (it shows the code on screen to anyone).
+
+
+UPDATING LATER
+--------------
+Upload the new public_html files and parshwa-server files over the old ones,
+but KEEP your parshwa-server/config.php and the public_html/uploads folder.
+Then run the setup command from step 6 again (it only adds what is missing).
+
+
+BACKUPS
+-------
+Your data is in the MySQL database plus the photos in public_html/uploads.
+Hostinger makes automatic backups (hPanel > Files > Backups). You can also export
+the database from hPanel > Databases > phpMyAdmin > Export.
+
+
+IF SOMETHING IS WRONG
+---------------------
+  "Server folder parshwa-server not found"  -> parshwa-server is in the wrong place (step 4c).
+  "Server is not set up"                    -> config.php is missing (step 5).
+  "Something went wrong"                    -> usually wrong database details in config.php.
+                                               hPanel > Advanced > Error logs shows the reason.
+  Page not found on /api/...                 -> api/.htaccess is missing (step 4, hidden files).

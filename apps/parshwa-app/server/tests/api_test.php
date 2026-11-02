@@ -1,7 +1,9 @@
 <?php
 /**
- * End-to-end API tests. Starts a throwaway PHP server on a fresh SQLite database.
- *   php server/tests/api_test.php
+ * End-to-end API tests. Starts a throwaway PHP server on a fresh database.
+ *   php server/tests/api_test.php                      (SQLite, nothing to set up)
+ *   PTC_TEST_MYSQL="host;dbname;user;pass" php server/tests/api_test.php
+ *        (MySQL/MariaDB; ALL TABLES IN THAT DATABASE ARE DROPPED. Use an empty test database.)
  */
 declare(strict_types=1);
 
@@ -9,8 +11,20 @@ $root = dirname(__DIR__, 2);
 $tmp = sys_get_temp_dir() . '/ptc-test-' . getmypid();
 mkdir($tmp . '/uploads', 0775, true);
 $configFile = "$tmp/config.php";
+$mysql = getenv('PTC_TEST_MYSQL') ? explode(';', getenv('PTC_TEST_MYSQL')) : null;
+if ($mysql) {
+    $pdo = new PDO("mysql:host={$mysql[0]};dbname={$mysql[1]};charset=utf8mb4", $mysql[2], $mysql[3] ?? '');
+    $pdo->exec('SET FOREIGN_KEY_CHECKS = 0');
+    foreach ($pdo->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN) as $t) {
+        $pdo->exec("DROP TABLE `$t`");
+    }
+    $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
+    echo "Using MySQL database {$mysql[1]}\n";
+}
 file_put_contents($configFile, '<?php return ' . var_export([
-    'db' => ['driver' => 'sqlite', 'path' => "$tmp/test.sqlite"],
+    'db' => $mysql
+        ? ['driver' => 'mysql', 'host' => $mysql[0], 'name' => $mysql[1], 'user' => $mysql[2], 'pass' => $mysql[3] ?? '']
+        : ['driver' => 'sqlite', 'path' => "$tmp/test.sqlite"],
     'secret' => 'test-secret-0123456789abcdef',
     'timezone' => 'Asia/Kolkata',
     'otp' => ['mode' => 'dev'],

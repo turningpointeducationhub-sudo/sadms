@@ -5,10 +5,18 @@ $configFile = getenv('PTC_CONFIG') ?: __DIR__ . '/config.php';
 if (!is_file($configFile)) {
     http_response_code(500);
     header('Content-Type: application/json');
-    echo json_encode(['error' => ['code' => 'not_configured', 'message' => 'Server is not set up: copy server/config.example.php to server/config.php.']]);
+    echo json_encode(['error' => ['code' => 'not_configured', 'message' => 'Server is not set up: in the parshwa-server folder, copy config.example.php to config.php and fill it in.']]);
     exit;
 }
 $GLOBALS['PTC_CONFIG'] = require $configFile;
+// Photos: by default saved in <website folder>/uploads/products and served from <site address>/uploads/products.
+if (empty($GLOBALS['PTC_CONFIG']['uploads_dir']) && defined('PTC_PUBLIC_DIR')) {
+    $GLOBALS['PTC_CONFIG']['uploads_dir'] = PTC_PUBLIC_DIR . '/uploads/products';
+}
+if (empty($GLOBALS['PTC_CONFIG']['uploads_url'])) {
+    $base = PHP_SAPI === 'cli' ? '' : rtrim(str_replace('\\', '/', dirname(dirname($_SERVER['SCRIPT_NAME'] ?? '/api/index.php'))), '/');
+    $GLOBALS['PTC_CONFIG']['uploads_url'] = $base . '/uploads/products';
+}
 date_default_timezone_set($GLOBALS['PTC_CONFIG']['timezone'] ?? 'Asia/Kolkata');
 mb_internal_encoding('UTF-8');
 

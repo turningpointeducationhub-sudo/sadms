@@ -23,12 +23,13 @@ $opts = getopt('', ['admin:', 'password:', 'name:', 'no-sample']);
 $created = schema_install();
 echo $created ? 'Created tables: ' . implode(', ', $created) . "\n" : "Tables already exist.\n";
 
-$uploads = (string) cfg('uploads_dir');
-if (!is_dir($uploads)) {
-    mkdir($uploads, 0775, true);
+$uploads = (string) cfg('uploads_dir', '');
+if ($uploads !== '') {
+    if (!is_dir($uploads)) {
+        mkdir($uploads, 0775, true);
+    }
+    protect_uploads_dir($uploads);
 }
-// Photos folder must never run code.
-file_put_contents(dirname($uploads) . '/.htaccess', "Options -Indexes\n<FilesMatch \"\\.(php|phtml|phar|pl|py|cgi|sh)$\">\n  Require all denied\n</FilesMatch>\n");
 
 if (!isset($opts['no-sample']) && (int) scalar('SELECT COUNT(*) FROM products') === 0) {
     $seed = json_decode(file_get_contents(dirname(__DIR__) . '/seed/catalog.json'), true);

@@ -27,7 +27,8 @@ return [
         'sms_url' => '',  // e.g. 'https://www.fast2sms.com/dev/bulkV2?authorization=YOUR_KEY&route=otp&variables_values={code}&numbers={phone}'
     ],
 
-    // Where product photos are saved and the web address they are served from.
-    'uploads_dir' => dirname(__DIR__) . '/public/uploads/products',
-    'uploads_url' => '/uploads/products',
+    // Product photos are saved in <website folder>/uploads/products automatically.
+    // Only set these if you need a different place:
+    // 'uploads_dir' => '/home/u000000000/domains/yourshop.com/public_html/uploads/products',
+    // 'uploads_url' => '/uploads/products',
 ];

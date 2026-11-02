@@ -447,9 +447,10 @@ function product_image_upload(int $id): array
         fail(422, 'invalid', 'The photo must be a JPG, PNG or WebP image.');
     }
     $dir = (string) cfg('uploads_dir');
-    if (!is_dir($dir) && !mkdir($dir, 0775, true)) {
+    if ($dir === '' || (!is_dir($dir) && !mkdir($dir, 0775, true))) {
         fail(500, 'storage', 'The photo folder could not be created.');
     }
+    protect_uploads_dir($dir);
     $name = $p['id'] . '-' . bin2hex(random_bytes(8)) . '.' . $types[$info[2]];
     $ok = is_uploaded_file($f['tmp_name']) ? move_uploaded_file($f['tmp_name'], "$dir/$name") : rename($f['tmp_name'], "$dir/$name");
     if (!$ok) {
@@ -458,6 +459,15 @@ function product_image_upload(int $id): array
     product_image_delete_file($p['image']);
     q('UPDATE products SET image = ?, updated_at = ? WHERE id = ?', [$name, now(), $id]);
     return one('SELECT * FROM products WHERE id = ?', [$id]);
+}
+
+/** The photos folder must never run code, even if someone manages to upload a script. */
+function protect_uploads_dir(string $dir): void
+{
+    $file = dirname($dir) . '/.htaccess';
+    if (!is_file($file)) {
+        @file_put_contents($file, "Options -Indexes\n<FilesMatch \"\\.(php|phtml|phar|pl|py|cgi|sh)$\">\n  Require all denied\n</FilesMatch>\n");
+    }
 }
 
 function product_image_delete_file(?string $file): void

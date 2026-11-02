@@ -17,7 +17,7 @@ public/            the website: upload this to public_html
   admin/                            the admin panel
   api/                              the API entry point (index.php + .htaccess)
   uploads/                          product photos (created by setup)
-server/            code and settings: keep this OUTSIDE public_html
+server/            code and settings ("parshwa-server" on the host): keep OUTSIDE public_html
   config.example.php                copy to config.php and fill in
   bin/setup.php                     creates the database tables and the first admin login
   src/                              API code
@@ -51,26 +51,17 @@ You need PHP 8.2 or newer (on a Mac: `brew install php`).
    ```
 4. Open http://localhost:8080 for the shop and http://localhost:8080/admin/ for the admin panel.
 
-## Put it online (Hostinger)
+## Put it online (shared hosting / Hostinger)
 
-1. **Database:** in hPanel go to *Databases → MySQL Databases*, create a database and user, and note the name, user and password.
-2. **Upload files** with the File Manager or FTP:
-   - the **contents** of `public/` go into `public_html/`, or into the folder of the domain or subdomain you use for the shop
-   - the `server/` folder goes **next to** that folder, not inside it. For example `~/domains/yourshop.com/public_html/` and `~/domains/yourshop.com/server/`. If it has to go somewhere else, set the environment variable `PTC_SERVER_DIR` to its path.
-3. **Settings:** copy `server/config.example.php` to `server/config.php` and fill in:
-   - the database details from step 1
-   - `secret`: a long random string. Generate one with `php -r "echo bin2hex(random_bytes(32));"`
-   - `otp.mode`: see "Login codes" below
-   - `uploads_dir`: the full path to `public_html/uploads/products`
-4. **Set up the database** over SSH (*hPanel → Advanced → SSH Access*):
+1. Build the upload package (or use one you were sent):
    ```bash
-   cd ~/domains/yourshop.com && php server/bin/setup.php --admin=owner --name="Your Name"
+   bash build-package.sh        # -> dist/parshwa-upload-YYYYMMDD.zip
    ```
-   It asks for a password for the admin login. Add `--no-sample` to start without the 22 starter products.
-5. **HTTPS:** turn on SSL for the domain in hPanel. Login codes and passwords must only travel over https.
-6. Open `https://yourshop.com/admin/`, log in, check *Settings*, and add your products.
+2. Follow **[INSTALL.txt](INSTALL.txt)**: set PHP 8.2+, create a MySQL database, upload `public_html/` and `parshwa-server/`, fill in `parshwa-server/config.php`, and run the setup command once (over SSH, or with a one-time cron job if your plan has no SSH).
 
-Setup is safe to run again: it only adds what is missing. To add another admin later, run `php server/bin/setup.php --admin=name` again.
+The `parshwa-server` folder must sit next to `public_html`, not inside it. The API finds it automatically there or one level higher; otherwise set the `PTC_SERVER_DIR` environment variable. Photos go to `public_html/uploads/products` automatically.
+
+Tested on Apache with `.htaccess` (as on Hostinger's LiteSpeed) with MariaDB 10.11, and on PHP's built-in server with SQLite.
 
 ## Login codes (OTP)
 
@@ -123,7 +114,8 @@ Limits: 5 codes per number per hour and 5 wrong tries per code. Codes expire aft
 ## Tests
 
 ```bash
-php server/tests/api_test.php
+php server/tests/api_test.php                                     # SQLite
+PTC_TEST_MYSQL="localhost;test_db;user;pass" php server/tests/api_test.php   # MySQL/MariaDB (empties test_db!)
 ```
 Runs about 70 checks against a temporary database: login codes, pricing, stock, slots, order privacy, status changes, admin lockout, product import and photo upload.
 
