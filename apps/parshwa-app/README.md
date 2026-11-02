@@ -122,3 +122,13 @@ Runs about 70 checks against a temporary database: login codes, pricing, stock, 
 ## Backups
 
 All data is in the MySQL database, plus product photos in `public_html/uploads/`. Use Hostinger's automatic backups, or download a database export from phpMyAdmin regularly.
+
+## Copy products from SADMS
+
+`server/bin/import-sadms.php` copies the SADMS catalogue into this shop: names, rates (SADMS retailer rate becomes the shop price), MRP, categories (the part before "/", e.g. "Pulses / Dal" becomes "Pulses"), brands, pack sizes, descriptions (as the product note), stock and the real product photos. SADMS is only read: its database is opened read-only and photos are copied, never moved.
+
+```bash
+php parshwa-server/bin/import-sadms.php --sadms-env=PATH/TO/SADMS/.env --sadms-public=PATH/TO/SADMS/public_html --dry-run
+php parshwa-server/bin/import-sadms.php --sadms-env=... --sadms-public=... --replace --wipe-orders
+```
+`--dry-run` only shows what would happen. `--replace` removes the shop's sample products and categories. `--wipe-orders` deletes the shop's test orders and ratings first. Running it again updates the products, so it can be used to re-sync.

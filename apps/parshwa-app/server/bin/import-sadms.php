@@ -1,0 +1,338 @@
+<?php
+/**
+ * Copies the product catalogue from SADMS into this shop: names, rates, MRP, categories, brands,
+ * pack sizes, descriptions, stock and the real product photos.
+ *
+ * SADMS is only READ: its database is opened in a read-only transaction and photos are copied, never moved.
+ *
+ *   php bin/import-sadms.php --sadms-env=PATH/.env --sadms-public=PATH/public_html --dry-run
+ *   php bin/import-sadms.php --sadms-env=PATH/.env --sadms-public=PATH/public_html --replace [--wipe-orders]
+ *
+ * --sadms-env      the SADMS .env file (DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASS)
+ * --sadms-public   the SADMS folder that contains uploads/ (where its product photos are)
+ * --dry-run        show what would be imported; change nothing
+ * --replace        remove this shop's products and categories that are not in SADMS (sample data)
+ * --wipe-orders    also delete this shop's TEST orders and ratings, so sample products can be removed
+ * --uploads=DIR    where this shop keeps photos (default: public_html/uploads/products next to this server folder)
+ * --tenant=ID      only needed if the SADMS database holds more than one company
+ */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit;
+}
+require dirname(__DIR__) . '/bootstrap.php';
+
+$o = getopt('', ['sadms-env:', 'sadms-public:', 'dry-run', 'replace', 'wipe-orders', 'uploads:', 'tenant:']);
+$dry = isset($o['dry-run']);
+function out(string $s): void { echo $s, "\n"; }
+function stop(string $s): void { fwrite(STDERR, "ERROR: $s\n"); exit(1); }
+
+// ---------------------------------------------------------------- read SADMS (read-only)
+$envFile = $o['sadms-env'] ?? '';
+if (!is_file($envFile)) {
+    stop('Give the SADMS .env file with --sadms-env=PATH');
+}
+$env = [];
+foreach (file($envFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $line) {
+    if (preg_match('/^\s*([A-Z0-9_]+)\s*=\s*(.*)$/', $line, $m)) {
+        $v = trim($m[2]);
+        if (strlen($v) >= 2 && ($v[0] === '"' || $v[0] === "'") && substr($v, -1) === $v[0]) {
+            $v = substr($v, 1, -1);
+        }
+        $env[$m[1]] = $v;
+    }
+}
+$dsn = sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $env['DB_HOST'] ?? '127.0.0.1', (int) ($env['DB_PORT'] ?? 3306), $env['DB_NAME'] ?? '');
+$src = new PDO($dsn, $env['DB_USER'] ?? $env['DB_USERNAME'] ?? '', $env['DB_PASS'] ?? $env['DB_PASSWORD'] ?? '', [
+    PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+]);
+$src->exec('SET SESSION TRANSACTION READ ONLY');
+$src->beginTransaction(); // read-only: any write would be refused by the database
+
+$tenants = $src->query('SELECT tenant_id, COUNT(*) n FROM products WHERE deleted_at IS NULL GROUP BY tenant_id ORDER BY n DESC')->fetchAll();
+if (!$tenants) {
+    stop('No products found in SADMS.');
+}
+$tenant = $o['tenant'] ?? null;
+if ($tenant === null) {
+    if (count($tenants) > 1) {
+        foreach ($tenants as $t) {
+            out("  tenant {$t['tenant_id']}: {$t['n']} products");
+        }
+        stop('SADMS has more than one company. Choose one with --tenant=ID');
+    }
+    $tenant = $tenants[0]['tenant_id'];
+}
+$st = $src->prepare("SELECT p.id, p.sku, p.name, p.description, p.image_url, p.mrp, p.retailer_price, p.weight_kg, p.volume_ltr,
+        p.pack_size, p.bag_size_kg, p.bag_size_pieces, p.stock_qty, c.name AS category, b.name AS brand, u.code AS unit
+    FROM products p
+    LEFT JOIN categories c ON c.id = p.category_id AND c.deleted_at IS NULL
+    LEFT JOIN brands b ON b.id = p.brand_id AND b.deleted_at IS NULL
+    LEFT JOIN units u ON u.id = p.unit_id
+    WHERE p.tenant_id = ? AND p.deleted_at IS NULL AND p.is_active = 1
+    ORDER BY c.sort_order IS NULL, c.sort_order, p.name");
+$st->execute([$tenant]);
+$rows = $st->fetchAll();
+$src->rollBack();
+out(count($rows) . ' active products found in SADMS.');
+
+// ---------------------------------------------------------------- map to this shop
+$num = fn($x) => rtrim(rtrim(number_format((float) $x, 3, '.', ''), '0'), '.');
+function shop_category(array $r): string
+{
+    $c = trim((string) ($r['category'] ?? ''));
+    if ($c !== '') {
+        $top = trim(preg_split('#\s*/\s*#', $c)[0]);
+        return mb_convert_case(mb_strtolower($top), MB_CASE_TITLE) ?: 'Other';
+    }
+    return preg_match('/\bbag\b/i', $r['name']) ? 'Kirana Bags' : 'Other';
+}
+function shop_sku(array $r, array &$used): string
+{
+    $name = (string) $r['name'];
+    $base = preg_match('/\(([^()]*[A-Za-z][^()]*)\)\s*$/u', $name, $m) ? $m[1] : $name;
+    $code = strtoupper(trim(preg_replace('/[^A-Za-z0-9]+/', '-', $base), '-'));
+    if ($code === '') {
+        $code = 'P-' . strtoupper(substr(preg_replace('/[^a-f0-9]/i', '', (string) $r['id']), 0, 8));
+    }
+    $code = substr($code, 0, 36);
+    $try = $code;
+    for ($i = 2; isset($used[$try]); $i++) {
+        $try = $code . '-' . $i;
+    }
+    $used[$try] = true;
+    return $try;
+}
+function shop_size(array $r, string $cat, callable $num): string
+{
+    if ($cat === 'Kirana Bags') {
+        return (int) $r['pack_size'] > 1 ? ((int) $r['pack_size']) . ' pcs' : '1 pack';
+    }
+    if ((float) $r['bag_size_kg'] > 0) {
+        return $num($r['bag_size_kg']) . ' kg';
+    }
+    if ((float) $r['weight_kg'] > 0) {
+        $kg = (float) $r['weight_kg'];
+        return $kg >= 1 ? $num($kg) . ' kg' : $num($kg * 1000) . ' g';
+    }
+    if ((float) $r['volume_ltr'] > 0) {
+        $l = (float) $r['volume_ltr'];
+        return $l >= 1 ? $num($l) . ' L' : $num($l * 1000) . ' ml';
+    }
+    if (preg_match('/(\d+(?:\.\d+)?)\s*(kg|gm|g|ml|ltr|l)\b/i', (string) $r['name'], $m)) {
+        $u = strtolower($m[2]);
+        return $num($m[1]) . ' ' . ($u === 'gm' ? 'g' : ($u === 'ltr' ? 'L' : $u));
+    }
+    $unit = strtoupper((string) $r['unit']);
+    return $unit === 'KG' ? '1 kg' : ($unit === 'LTR' ? '1 L' : '1 pc');
+}
+
+$used = [];
+$items = [];
+foreach ($rows as $r) {
+    $cat = shop_category($r);
+    $price = (float) $r['retailer_price'] > 0 ? (float) $r['retailer_price'] : (float) $r['mrp'];
+    if ($price <= 0) {
+        out("  skip (no price): {$r['name']}");
+        continue;
+    }
+    $items[] = [
+        'sku' => shop_sku($r, $used),
+        'name' => mb_substr(trim((string) $r['name']), 0, 150),
+        'category' => $cat,
+        'brand' => mb_substr(trim((string) ($r['brand'] ?? '')), 0, 80),
+        'size' => shop_size($r, $cat, $num),
+        'price' => round($price, 2),
+        'mrp' => round(max((float) $r['mrp'], $price), 2),
+        'stock' => max(0, (int) floor((float) $r['stock_qty'])),
+        'note' => mb_substr(trim(preg_replace('/\s+/', ' ', (string) ($r['description'] ?? ''))), 0, 150),
+        'image' => trim((string) ($r['image_url'] ?? '')),
+    ];
+}
+
+// ---------------------------------------------------------------- find photos
+$sadmsPublic = rtrim((string) ($o['sadms-public'] ?? ''), '/');
+$sadmsUploads = $sadmsPublic !== '' ? realpath($sadmsPublic . '/uploads') : false;
+function find_photo(string $ref, $sadmsUploads): ?string
+{
+    if ($ref === '' || str_starts_with($ref, 'data:')) {
+        return null;
+    }
+    $path = parse_url($ref, PHP_URL_PATH) ?: '';
+    $pos = strpos($path, '/uploads/');
+    if ($pos !== false && $sadmsUploads) {
+        $rel = substr($path, $pos + strlen('/uploads/'));
+        $file = realpath($sadmsUploads . '/' . $rel);
+        if ($file && str_starts_with($file, $sadmsUploads . '/') && is_file($file)) {
+            return $file;
+        }
+    }
+    if (preg_match('#^https?://#i', $ref)) {
+        return $ref; // downloaded later
+    }
+    return null;
+}
+$photos = 0;
+foreach ($items as &$it) {
+    $it['photo'] = find_photo($it['image'], $sadmsUploads);
+    $photos += $it['photo'] ? 1 : 0;
+}
+unset($it);
+
+$cats = [];
+foreach ($items as $it) {
+    $cats[$it['category']] = ($cats[$it['category']] ?? 0) + 1;
+}
+out(count($items) . ' products to import, ' . $photos . ' with a photo found.');
+out('Categories: ' . implode(', ', array_map(fn($k, $v) => "$k ($v)", array_keys($cats), $cats)));
+foreach ($items as $it) {
+    out(sprintf('  %-28s %-40s %-12s ₹%-8s MRP ₹%-8s stock %-8d %s', $it['sku'], mb_strimwidth($it['name'], 0, 40, '…'), $it['size'], $it['price'], $it['mrp'], $it['stock'], $it['photo'] ? 'photo' : 'NO PHOTO'));
+}
+if ($dry) {
+    out('Dry run: nothing was changed.');
+    exit(0);
+}
+
+// ---------------------------------------------------------------- photos into this shop
+$uploads = (string) ($o['uploads'] ?? cfg('uploads_dir', ''));
+if ($uploads === '') {
+    $guess = dirname(__DIR__, 2) . '/public_html/uploads/products';
+    $uploads = is_dir(dirname($guess, 2)) ? $guess : '';
+}
+if ($uploads === '') {
+    stop('Could not find the shop photo folder. Pass --uploads=PATH/public_html/uploads/products');
+}
+if (!is_dir($uploads) && !mkdir($uploads, 0755, true)) {
+    stop("Cannot create $uploads");
+}
+protect_uploads_dir($uploads);
+
+/** Copies (never moves) a photo, shrinking big ones to 1000px JPEG when GD is available. Returns the new file name. */
+function copy_photo(string $from, string $uploads, string $prefix): ?string
+{
+    $data = null;
+    if (preg_match('#^https?://#i', $from)) {
+        $ctx = stream_context_create(['http' => ['timeout' => 15]]);
+        $data = @file_get_contents($from, false, $ctx);
+    } else {
+        $data = @file_get_contents($from);
+    }
+    if (!$data || strlen($data) > 20 * 1024 * 1024) {
+        return null;
+    }
+    $info = @getimagesizefromstring($data);
+    $types = [IMAGETYPE_JPEG => 'jpg', IMAGETYPE_PNG => 'png', IMAGETYPE_WEBP => 'webp'];
+    if (!$info || !isset($types[$info[2]])) {
+        return null;
+    }
+    $name = $prefix . '-' . bin2hex(random_bytes(6));
+    if (function_exists('imagecreatefromstring') && max($info[0], $info[1]) > 1000 && ($img = @imagecreatefromstring($data))) {
+        $scale = 1000 / max($info[0], $info[1]);
+        $w = (int) round($info[0] * $scale);
+        $h = (int) round($info[1] * $scale);
+        $dst = imagecreatetruecolor($w, $h);
+        imagefill($dst, 0, 0, imagecolorallocate($dst, 255, 255, 255));
+        imagecopyresampled($dst, $img, 0, 0, 0, 0, $w, $h, $info[0], $info[1]);
+        $ok = imagejpeg($dst, "$uploads/$name.jpg", 85);
+        return $ok ? "$name.jpg" : null;
+    }
+    return file_put_contents("$uploads/$name." . $types[$info[2]], $data) ? "$name." . $types[$info[2]] : null;
+}
+
+$tints = ['#fdf1e6', '#fbece8', '#f8f4e3', '#fceef3', '#eef3fc', '#f4effc', '#e8f6f7', '#eef6e6'];
+$stats = tx(function () use ($items, $uploads, $o, $tints) {
+    $s = ['orders_deleted' => 0, 'created' => 0, 'updated' => 0, 'photos' => 0, 'removed' => 0, 'hidden' => 0, 'cats_removed' => 0];
+    if (isset($o['wipe-orders'])) {
+        $s['orders_deleted'] = (int) scalar('SELECT COUNT(*) FROM orders');
+        q('DELETE FROM product_ratings');
+        q('DELETE FROM order_events');
+        q('DELETE FROM order_items');
+        q('DELETE FROM orders');
+        q('UPDATE products SET rating_sum = 0, rating_count = 0');
+    }
+    $catIds = [];
+    $order = 10;
+    foreach ($items as $it) {
+        if (!isset($catIds[$it['category']])) {
+            $c = one('SELECT id FROM categories WHERE name = ?', [$it['category']]);
+            $catIds[$it['category']] = $c ? (int) $c['id'] : insert('categories', [
+                'name' => $it['category'], 'emoji' => '📦', 'tint' => $tints[count($catIds) % count($tints)], 'sort_order' => $order,
+            ]);
+            q('UPDATE categories SET active = 1, sort_order = ? WHERE id = ?', [$order, $catIds[$it['category']]]);
+            $order += 10;
+        }
+    }
+    $keep = [];
+    $sort = 10;
+    foreach ($items as $it) {
+        $existing = one('SELECT * FROM products WHERE sku = ?', [$it['sku']]);
+        $data = [
+            'sku' => $it['sku'], 'category_id' => $catIds[$it['category']], 'name' => $it['name'], 'brand' => $it['brand'],
+            'size' => $it['size'], 'price_paise' => paise($it['price']), 'mrp_paise' => paise($it['mrp']), 'stock' => $it['stock'],
+            'note' => $it['note'], 'active' => 1, 'emoji' => '📦', 'sort_order' => $sort, 'updated_at' => now(),
+        ];
+        $sort += 10;
+        if ($existing) {
+            update('products', (int) $existing['id'], $data);
+            $id = (int) $existing['id'];
+            $s['updated']++;
+        } else {
+            $data['created_at'] = now();
+            $id = insert('products', $data);
+            $s['created']++;
+        }
+        $keep[$id] = true;
+        if ($it['photo']) {
+            $file = copy_photo($it['photo'], $uploads, 'p' . $id);
+            if ($file) {
+                $old = one('SELECT image FROM products WHERE id = ?', [$id]);
+                product_image_delete_file($old['image'] ?? null);
+                q('UPDATE products SET image = ? WHERE id = ?', [$file, $id]);
+                $s['photos']++;
+            }
+        }
+    }
+    if (isset($o['replace'])) {
+        foreach (all('SELECT id, image FROM products') as $p) {
+            if (isset($keep[(int) $p['id']])) {
+                continue;
+            }
+            if ((int) scalar('SELECT COUNT(*) FROM order_items WHERE product_id = ?', [$p['id']])) {
+                q('UPDATE products SET active = 0 WHERE id = ?', [$p['id']]);
+                $s['hidden']++;
+            } else {
+                q('DELETE FROM product_ratings WHERE product_id = ?', [$p['id']]);
+                q('DELETE FROM products WHERE id = ?', [$p['id']]);
+                product_image_delete_file($p['image']);
+                $s['removed']++;
+            }
+        }
+        foreach (all('SELECT c.id, c.image FROM categories c WHERE NOT EXISTS (SELECT 1 FROM products p WHERE p.category_id = c.id)') as $c) {
+            q('DELETE FROM categories WHERE id = ?', [$c['id']]);
+            product_image_delete_file($c['image'] ?? null);
+            $s['cats_removed']++;
+        }
+    }
+    // Category photo: the first product photo in that category, if the category has none yet.
+    foreach (all('SELECT id FROM categories WHERE image IS NULL') as $c) {
+        $p = one('SELECT image FROM products WHERE category_id = ? AND image IS NOT NULL AND active = 1 ORDER BY sort_order LIMIT 1', [$c['id']]);
+        if ($p) {
+            $src = rtrim($uploads, '/') . '/' . $p['image'];
+            $name = 'c' . $c['id'] . '-' . bin2hex(random_bytes(6)) . '.' . pathinfo($p['image'], PATHINFO_EXTENSION);
+            if (@copy($src, rtrim($uploads, '/') . '/' . $name)) {
+                q('UPDATE categories SET image = ? WHERE id = ?', [$name, $c['id']]);
+            }
+        }
+    }
+    return $s;
+});
+
+out(sprintf('Done: %d added, %d updated, %d photos copied.', $stats['created'], $stats['updated'], $stats['photos']));
+if (isset($o['wipe-orders'])) {
+    out("Test orders deleted: {$stats['orders_deleted']}.");
+}
+if (isset($o['replace'])) {
+    out("Sample products removed: {$stats['removed']}, hidden (had orders): {$stats['hidden']}, empty categories removed: {$stats['cats_removed']}.");
+}
