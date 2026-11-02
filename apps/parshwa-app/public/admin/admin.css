@@ -97,8 +97,8 @@ table.t .thumbcell img { width: 100%; height: 100%; object-fit: cover; }
 .photo-row .thumbcell img { width: 100%; height: 100%; object-fit: cover; }
 
 @media print {
-  body.admin > *:not(#drawer) { display: none !important; }
-  #drawer { position: static; transform: none; width: 100%; box-shadow: none; }
+  body.admin.drawer-open > *:not(#drawer) { display: none !important; }
+  body.admin.drawer-open #drawer { position: static; transform: none; width: 100%; box-shadow: none; }
   .drawer-head .icon-btn, .no-print { display: none !important; }
 }
 
@@ -144,3 +144,32 @@ table.t .chk input { width: 18px; height: 18px; accent-color: var(--brand); }
 .form-grid > *, .field input, .field select, .field textarea { min-width: 0; width: 100%; }
 @media (max-width: 900px) { .form-grid { grid-template-columns: minmax(0, 1fr); } }
 .ph-empty { font-size: 26px; opacity: .45; }
+
+/* phase 1 admin modules */
+.who { font-weight: 700; font-size: 14px; color: var(--ink); display: flex; flex-direction: column; }
+.who small { font-weight: 600; font-size: 12px; color: var(--ink-3); }
+.tickbox { display: inline-block; width: 18px; height: 18px; border: 2px solid var(--ink-3); border-radius: 4px; }
+.dcard .dacts { display: grid; grid-template-columns: 1fr 1fr 1.4fr; gap: 8px; margin-top: 10px; }
+.dcard .dacts .btn { height: 44px; padding: 0 8px; font-size: 14px; }
+.dcard .collect { color: var(--accent); font-size: 16px; }
+.dcard { margin-bottom: 12px; }
+body.role-delivery .side-nav a:not([data-nav="deliveries"]) { display: none; }
+.invoice { background: #fff; color: #111; border-radius: 14px; padding: 24px; max-width: 900px; }
+.invoice .muted { color: #555; }
+.inv-head { display: flex; justify-content: space-between; gap: 20px; border-bottom: 2px solid #222; padding-bottom: 12px; margin-bottom: 12px; }
+.inv-head h1 { font-size: 22px; } .inv-head h2 { font-size: 18px; letter-spacing: 1px; }
+.inv-to { display: flex; flex-direction: column; margin-bottom: 14px; font-size: 14px; }
+.inv-to small { text-transform: uppercase; font-size: 11px; color: #666; font-weight: 700; }
+.inv-table th, .inv-table td { color: #111; border-color: #ddd !important; padding: 7px 8px !important; font-size: 13px; }
+.inv-table .sub { color: #666; }
+.inv-sum { margin-left: auto; width: min(340px, 100%); margin-top: 12px; }
+.inv-sum .kv { border-color: #ddd; color: #111; }
+.inv-sum .total { border-top: 2px solid #222; font-size: 16px; }
+.inv-note { border-top: 1px dashed #bbb; padding-top: 10px; margin-top: 18px; }
+@media print {
+  body.admin { background: #fff; }
+  body.admin .shell { display: block; }
+  body.admin .side, .no-print, .toast { display: none !important; }
+  body.admin .page { padding: 0; max-width: none; }
+  .invoice { box-shadow: none; padding: 0; }
+}

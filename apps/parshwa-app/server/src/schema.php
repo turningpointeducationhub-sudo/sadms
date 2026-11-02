@@ -179,6 +179,19 @@ function schema_install(): array
                 FOREIGN KEY (customer_id) REFERENCES customers(id)
             )$END",
         ],
+        'activity_log' => [
+            "CREATE TABLE activity_log (
+                id $ID,
+                admin_id $REF NULL,
+                admin_name VARCHAR(120) NOT NULL DEFAULT '',
+                action VARCHAR(40) NOT NULL,
+                entity VARCHAR(40) NOT NULL,
+                entity_id $REF NULL,
+                summary VARCHAR(300) NOT NULL,
+                created_at DATETIME NOT NULL
+            )$END",
+            'CREATE INDEX activity_created ON activity_log (created_at)',
+        ],
         'order_events' => [
             "CREATE TABLE order_events (
                 id $ID,
@@ -220,6 +233,17 @@ function schema_upgrade(): array
         ['orders', 'address_lat', 'DECIMAL(10,7) NULL'],
         ['orders', 'address_lng', 'DECIMAL(10,7) NULL'],
         ['orders', 'payment_ref', "VARCHAR(40) NOT NULL DEFAULT ''"],
+        ['admins', 'role', "VARCHAR(20) NOT NULL DEFAULT 'owner'"],
+        ['admins', 'phone', "VARCHAR(15) NOT NULL DEFAULT ''"],
+        ['admins', 'vehicle', "VARCHAR(60) NOT NULL DEFAULT ''"],
+        ['admins', 'active', 'TINYINT NOT NULL DEFAULT 1'],
+        ['orders', 'partner_id', 'INT NULL'],
+        ['orders', 'collected_method', "VARCHAR(10) NOT NULL DEFAULT ''"],
+        ['orders', 'collected_paise', 'INT NOT NULL DEFAULT 0'],
+        ['orders', 'collected_at', 'DATETIME NULL'],
+        ['orders', 'cash_settled', 'TINYINT NOT NULL DEFAULT 0'],
+        ['products', 'hsn', "VARCHAR(10) NOT NULL DEFAULT ''"],
+        ['products', 'gst_rate', 'DECIMAL(5,2) NOT NULL DEFAULT 0'],
     ];
     foreach ($columns as [$table, $column, $type]) {
         if (!column_exists($table, $column)) {

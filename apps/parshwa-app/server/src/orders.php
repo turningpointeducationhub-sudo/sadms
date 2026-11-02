@@ -239,6 +239,9 @@ function order_out(array $o, bool $admin = false): array
         $out['customer'] = ['id' => (int) $o['customer_id'], 'name' => $o['contact_name'], 'phone' => $o['contact_phone']];
         $out['admin_note'] = $o['admin_note'];
         $out['next_statuses'] = ORDER_FLOW[$o['status']];
+        $out['partner_id'] = isset($o['partner_id']) ? (int) $o['partner_id'] : null;
+        $out['collected_method'] = (string) ($o['collected_method'] ?? '');
+        $out['cash_settled'] = (bool) ($o['cash_settled'] ?? 0);
         $out['updated_at'] = $o['updated_at'];
     }
     return $out;

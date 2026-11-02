@@ -23,14 +23,20 @@
     <aside class="side">
       <div class="logo"><span class="logo-mark">P</span><span class="logo-text">Parshwa<small>Admin panel</small></span></div>
       <nav class="side-nav" id="nav">
-        <a href="#/dashboard" data-nav="dashboard"><span>📊</span>Dashboard</a>
-        <a href="#/orders" data-nav="orders"><span>🧾</span>Orders <b class="nav-badge" id="openBadge" hidden></b></a>
-        <a href="#/products" data-nav="products"><span>📦</span>Products</a>
-        <a href="#/categories" data-nav="categories"><span>🗂️</span>Categories</a>
-        <a href="#/customers" data-nav="customers"><span>👥</span>Customers</a>
-        <a href="#/settings" data-nav="settings"><span>⚙️</span>Settings</a>
+        <a href="#/deliveries" data-nav="deliveries" data-roles="delivery"><span>🛵</span>My deliveries</a>
+        <a href="#/dashboard" data-nav="dashboard" data-roles="owner manager packer"><span>📊</span>Dashboard</a>
+        <a href="#/orders" data-nav="orders" data-roles="owner manager packer"><span>🧾</span>Orders <b class="nav-badge" id="openBadge" hidden></b></a>
+        <a href="#/picking" data-nav="picking" data-roles="owner manager packer"><span>📋</span>Picking list</a>
+        <a href="#/collections" data-nav="collections" data-roles="owner manager"><span>💰</span>Collections</a>
+        <a href="#/products" data-nav="products" data-roles="owner manager"><span>📦</span>Products</a>
+        <a href="#/categories" data-nav="categories" data-roles="owner manager"><span>🗂️</span>Categories</a>
+        <a href="#/customers" data-nav="customers" data-roles="owner manager"><span>👥</span>Customers</a>
+        <a href="#/staff" data-nav="staff" data-roles="owner"><span>🧑‍💼</span>Staff</a>
+        <a href="#/activity" data-nav="activity" data-roles="owner manager"><span>🕘</span>Activity log</a>
+        <a href="#/settings" data-nav="settings" data-roles="owner"><span>⚙️</span>Settings</a>
       </nav>
       <div class="side-foot">
+        <div class="who" id="whoAmI"></div>
         <a href="../" target="_blank" rel="noopener">Open shop ↗</a>
         <button type="button" class="linkish" id="logoutBtn">Log out</button>
       </div>

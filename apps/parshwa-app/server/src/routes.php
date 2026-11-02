@@ -4,6 +4,11 @@ declare(strict_types=1);
 /** [method, path pattern, handler]. {id} matches a number. */
 function routes(): array
 {
+    return array_merge(admin_ops_routes(), base_routes());
+}
+
+function base_routes(): array
+{
     return [
         // ------------------------------------------------ public
         ['GET', '/health', fn() => ['ok' => true, 'time' => now()]],
@@ -121,13 +126,13 @@ function routes(): array
             (string) input_str(body(), 'username', 60, true),
             (string) input_str(body(), 'password', 200, true)
         )],
-        ['POST', '/admin/logout', function () { require_admin(); logout_current(); return ['ok' => true]; }],
+        ['POST', '/admin/logout', function () { require_admin(ROLES_ALL); logout_current(); return ['ok' => true]; }],
         ['GET', '/admin/me', function () {
-            $a = require_admin();
-            return ['id' => (int) $a['id'], 'username' => $a['username'], 'name' => $a['name']];
+            $a = require_admin(ROLES_ALL);
+            return admin_out($a);
         }],
         ['POST', '/admin/password', function () {
-            $a = require_admin();
+            $a = require_admin(ROLES_ALL);
             $cur = (string) input_str(body(), 'current', 200, true, 'current password');
             $new = (string) input_str(body(), 'new', 200, true, 'new password');
             if (!password_verify($cur, $a['password_hash'])) {
@@ -141,10 +146,10 @@ function routes(): array
             q("DELETE FROM tokens WHERE kind = 'admin' AND subject_id = ? AND token_hash <> ?", [$a['id'], token_hash((string) bearer_token())]);
             return ['ok' => true];
         }],
-        ['GET', '/admin/dashboard', fn() => admin_dashboard(require_admin())],
+        ['GET', '/admin/dashboard', fn() => admin_dashboard(require_admin(ROLES_ORDERS))],
 
         ['GET', '/admin/orders', function () {
-            require_admin();
+            require_admin(ROLES_ORDERS);
             $where = [];
             $p = [];
             $status = $_GET['status'] ?? '';
@@ -169,14 +174,23 @@ function routes(): array
             return ['orders' => array_map(fn($o) => admin_order_row($o), all("$sql LIMIT $limit", $p))];
         }],
         ['GET', '/admin/orders/{id}', function ($id) {
-            require_admin();
+            require_admin(ROLES_ORDERS);
             return order_out(order_load($id), true);
         }],
         ['POST', '/admin/orders/{id}/status', function ($id) {
-            $a = require_admin();
+            $a = require_admin(ROLES_ORDERS);
             $to = (string) input_str(body(), 'status', 30, true);
             $note = (string) input_str(body(), 'note', 200, false);
-            return order_out(order_set_status(order_load($id), $to, 'admin:' . $a['username'], $note), true);
+            if (!can_set_status($a, $to)) {
+                fail(403, 'forbidden', 'Your login cannot change orders to ' . strtolower(status_label($to)) . '.');
+            }
+            $o = order_load($id);
+            if ($to === 'delivered') {
+                return order_out(mark_delivered($o, $a, body()), true);
+            }
+            $o2 = order_set_status($o, $to, 'admin:' . $a['username'], $note);
+            log_activity('order.status', 'order', (int) $o['id'], "{$o['number']}: " . status_label($o['status']) . ' → ' . status_label($to) . ($note ? " ($note)" : ''));
+            return order_out($o2, true);
         }],
         ['PATCH', '/admin/orders/{id}', function ($id) {
             require_admin();
@@ -198,6 +212,17 @@ function routes(): array
             if ($data) {
                 $data['updated_at'] = now();
                 update('orders', (int) $o['id'], $data);
+                $what = [];
+                if (isset($data['payment_status'])) {
+                    $what[] = 'payment ' . ($data['payment_status'] === 'paid' ? 'received' : 'marked unpaid');
+                }
+                if (isset($data['delivery_partner'])) {
+                    $what[] = 'partner "' . $data['delivery_partner'] . '"';
+                }
+                if (isset($data['admin_note'])) {
+                    $what[] = 'note';
+                }
+                log_activity('order.update', 'order', (int) $o['id'], "{$o['number']}: " . implode(', ', $what));
             }
             return order_out(order_load($id), true);
         }],
@@ -301,6 +326,8 @@ function routes(): array
             require_admin();
             $blocked = input_bool(body(), 'blocked');
             if ($blocked !== null) {
+                $c = one('SELECT phone FROM customers WHERE id = ?', [$id]);
+                log_activity($blocked ? 'customer.block' : 'customer.unblock', 'customer', $id, ($blocked ? 'Blocked ' : 'Unblocked ') . ($c['phone'] ?? "#$id"));
                 q('UPDATE customers SET blocked = ? WHERE id = ?', [$blocked ? 1 : 0, $id]);
                 if ($blocked) {
                     q("DELETE FROM tokens WHERE kind = 'customer' AND subject_id = ?", [$id]);
@@ -309,8 +336,8 @@ function routes(): array
             return ['ok' => true];
         }],
 
-        ['GET', '/admin/settings', function () { require_admin(); return ['settings' => settings(), 'spec' => settings_spec()]; }],
-        ['PUT', '/admin/settings', function () { require_admin(); return ['settings' => settings_save(body())]; }],
+        ['GET', '/admin/settings', function () { require_admin(['owner']); return ['settings' => settings(), 'spec' => settings_spec()]; }],
+        ['PUT', '/admin/settings', function () { require_admin(['owner']); return ['settings' => settings_save(body())]; }],
     ];
 }
 
@@ -464,6 +491,20 @@ function product_save(?int $id, array $b): array
         }
         $data['category_id'] = $cid;
     }
+    if (array_key_exists('hsn', $b)) {
+        $hsn = preg_replace('/\s+/', '', (string) input_str($b, 'hsn', 10, false));
+        if ($hsn !== '' && !preg_match('/^\d{4,8}$/', $hsn)) {
+            fail(422, 'invalid', 'HSN code must be 4 to 8 digits.', ['field' => 'hsn']);
+        }
+        $data['hsn'] = $hsn;
+    }
+    if (array_key_exists('gst_rate', $b) && $b['gst_rate'] !== '' && $b['gst_rate'] !== null) {
+        $g = (float) input_num($b, 'gst_rate', 0, 28, true, 'GST rate');
+        if (!in_array($g, [0.0, 0.25, 3.0, 5.0, 12.0, 18.0, 28.0], true)) {
+            fail(422, 'invalid', 'GST rate must be 0, 0.25, 3, 5, 12, 18 or 28.', ['field' => 'gst_rate']);
+        }
+        $data['gst_rate'] = $g;
+    }
     foreach (['brand' => 80, 'size' => 40, 'note' => 150] as $k => $max) {
         if (array_key_exists($k, $b)) {
             $data[$k] = (string) input_str($b, $k, $max, false);
@@ -498,8 +539,30 @@ function product_save(?int $id, array $b): array
     if ($isNew) {
         $data['created_at'] = now();
         $id = insert('products', $data);
+        log_activity('product.create', 'product', $id, 'Added ' . $data['name'] . ' at ₹' . rupees($data['price_paise']));
     } else {
         update('products', $id, $data);
+        $changes = [];
+        if (isset($data['price_paise']) && (int) $data['price_paise'] !== (int) $existing['price_paise']) {
+            $changes[] = 'price ₹' . rupees((int) $existing['price_paise']) . ' → ₹' . rupees($data['price_paise']);
+        }
+        if (isset($data['mrp_paise']) && (int) $data['mrp_paise'] !== (int) $existing['mrp_paise']) {
+            $changes[] = 'MRP ₹' . rupees((int) $existing['mrp_paise']) . ' → ₹' . rupees($data['mrp_paise']);
+        }
+        if (isset($data['stock']) && (int) $data['stock'] !== (int) $existing['stock']) {
+            $changes[] = 'stock ' . $existing['stock'] . ' → ' . $data['stock'];
+        }
+        if (isset($data['active']) && (int) $data['active'] !== (int) $existing['active']) {
+            $changes[] = $data['active'] ? 'shown in shop' : 'hidden from shop';
+        }
+        foreach (['name', 'note', 'hsn', 'gst_rate', 'size', 'brand'] as $k) {
+            if (isset($data[$k]) && (string) $data[$k] !== (string) $existing[$k]) {
+                $changes[] = $k;
+            }
+        }
+        if ($changes) {
+            log_activity('product.update', 'product', $id, $existing['name'] . ': ' . implode(', ', $changes));
+        }
     }
     return one('SELECT * FROM products WHERE id = ?', [$id]);
 }
@@ -587,7 +650,7 @@ function products_import($rows): array
                 $sku = strtoupper(trim((string) ($r['sku'] ?? '')));
                 $existing = $sku !== '' ? one('SELECT id FROM products WHERE sku = ?', [$sku]) : null;
                 $data = ['sku' => $sku, 'name' => $r['name'] ?? '', 'category_id' => $catId, 'price' => $r['price'] ?? ''];
-                foreach (['brand', 'size', 'mrp', 'stock', 'note'] as $k) {
+                foreach (['brand', 'size', 'mrp', 'stock', 'note', 'hsn', 'gst_rate'] as $k) {
                     if (isset($r[$k]) && trim((string) $r[$k]) !== '') {
                         $data[$k] = is_string($r[$k]) ? trim($r[$k]) : $r[$k];
                     }
@@ -604,6 +667,7 @@ function products_import($rows): array
             $errors[] = "Row $line" . (!empty($r['sku']) ? ' (' . $r['sku'] . ')' : '') . ': ' . $e->getMessage();
         }
     }
+    log_activity('product.import', 'product', null, "CSV import: $created added, $updated updated, " . count($errors) . ' skipped');
     return ['created' => $created, 'updated' => $updated, 'errors' => array_slice($errors, 0, 200), 'error_count' => count($errors)];
 }
 
@@ -615,6 +679,7 @@ function product_delete(array $p): void
     }
     q('DELETE FROM products WHERE id = ?', [$p['id']]);
     product_image_delete_file($p['image']);
+    log_activity('product.delete', 'product', (int) $p['id'], 'Deleted ' . $p['name']);
 }
 
 /** Hide, show or delete several products at once. */
@@ -646,6 +711,9 @@ function products_bulk(array $b): array
             q('UPDATE products SET active = ?, updated_at = ? WHERE id = ?', [$action === 'show' ? 1 : 0, now(), $id]);
             $done++;
         }
+    }
+    if ($action !== 'delete') {
+        log_activity('product.bulk', 'product', null, ($action === 'show' ? 'Showed ' : 'Hid ') . "$done product(s)");
     }
     return ['done' => $done, 'skipped' => $skipped];
 }

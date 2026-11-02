@@ -71,11 +71,13 @@
     $("#drawerInner").innerHTML = html;
     $("#scrim").hidden = false;
     $("#drawer").classList.add("open");
+    document.body.classList.add("drawer-open");
     $("#drawer").setAttribute("aria-hidden", "false");
   }
   function closeDrawer() {
     $("#scrim").hidden = true;
     $("#drawer").classList.remove("open");
+    document.body.classList.remove("drawer-open");
     $("#drawer").setAttribute("aria-hidden", "true");
     if (/^#\/orders\/\d+/.test(location.hash)) history.replaceState(null, "", "#/orders" + (closeDrawer.back || ""));
   }
@@ -120,7 +122,11 @@
     if (!state.token) return showLogin();
     const r = route();
     $$("[data-nav]").forEach((a) => a.classList.toggle("on", a.dataset.nav === r.page));
-    const pages = { dashboard: pageDashboard, orders: pageOrders, products: pageProducts, categories: pageCategories, customers: pageCustomers, settings: pageSettings };
+    const pages = { dashboard: pageDashboard, orders: pageOrders, products: pageProducts, categories: pageCategories, customers: pageCustomers, settings: pageSettings,
+      staff: pageStaff, activity: pageActivity, picking: pagePicking, collections: pageCollections, deliveries: pageDeliveries, invoice: pageInvoice };
+    const role = state.admin ? state.admin.role : "owner";
+    const allowed = { delivery: ["deliveries"], packer: ["dashboard", "orders", "picking", "invoice"] }[role];
+    if (allowed && !allowed.includes(r.page)) { location.hash = "#/" + allowed[0]; return; }
     const fn = pages[r.page] || pageDashboard;
     const seq = ++pageSeq;
     const el = $("#page");
@@ -199,17 +205,24 @@
         <button class="btn sm" type="submit">Search</button>
         ${date || q ? `<a class="btn sm ghost" href="${"#/orders?status=" + encodeURIComponent(status)}">Clear</a>` : `<button class="btn sm ghost" type="button" data-today>Today's deliveries</button>`}
       </form>
+      <div class="bulk-bar" id="obBar" hidden>
+        <b id="obCount"></b>
+        <button class="btn sm ghost" type="button" data-obulk="confirmed">Accept</button>
+        <button class="btn sm ghost" type="button" data-obulk="packed">Mark packed</button>
+        ${["owner", "manager"].includes(state.admin.role) ? `<button class="btn sm" type="button" data-obulk="out_for_delivery">Send out…</button>` : ""}
+      </div>
       <div class="table-wrap"><table class="t">
-        <thead><tr><th>Order</th><th>Customer</th><th class="hide-sm">Delivery time</th><th class="num">Total</th><th class="hide-sm">Payment</th><th>Status</th></tr></thead>
+        <thead><tr><th class="chk"><input type="checkbox" id="obAll" aria-label="Select all"></th><th>Order</th><th>Customer</th><th class="hide-sm">Delivery time</th><th class="num">Total</th><th class="hide-sm">Payment</th><th>Status</th></tr></thead>
         <tbody>${data.orders.length ? data.orders.map((o) => `
           <tr class="click" data-order="${o.id}">
+            <td class="chk" data-stop><input type="checkbox" data-osel="${o.id}" aria-label="Select ${esc(o.number)}"></td>
             <td><b>${esc(o.number)}</b><div class="sub">${when(o.created_at)}</div></td>
             <td>${esc(o.customer.name || "—")}<div class="sub">${esc(o.customer.phone)}</div></td>
             <td class="hide-sm">${esc(o.slot)}</td>
             <td class="num">${rupee(o.total)}</td>
             <td class="hide-sm">${esc(o.payment_label)}<div>${o.payment_status === "paid" ? pill("paid", "Paid") : o.payment_ref ? pill("pending", "To verify") : pill("pending", o.payment_label.startsWith("UPI (paid") ? "Awaiting payment" : "To collect")}</div></td>
             <td>${pill(o.status)}</td>
-          </tr>`).join("") : `<tr><td colspan="6" class="empty-row">No orders here.</td></tr>`}</tbody>
+          </tr>`).join("") : `<tr><td colspan="7" class="empty-row">No orders here.</td></tr>`}</tbody>
       </table></div>`;
   }
   pageOrders.after = (r) => {
@@ -225,7 +238,41 @@
     const t = $("[data-today]");
     if (t) t.addEventListener("click", () => { location.hash = "#/orders?status=open&date=" + today(); });
     $("#refreshOrders").addEventListener("click", render);
+    const boxes = $$("[data-osel]");
+    const sync = () => {
+      const n = boxes.filter((b) => b.checked).length;
+      $("#obBar").hidden = !n; $("#obCount").textContent = `${n} selected`;
+      $("#obAll").checked = n > 0 && n === boxes.length; $("#obAll").indeterminate = n > 0 && n < boxes.length;
+    };
+    boxes.forEach((b) => b.addEventListener("change", sync));
+    $("#obAll").addEventListener("change", (e) => { boxes.forEach((b) => { b.checked = e.target.checked; }); sync(); });
+    $$("[data-obulk]").forEach((btn) => btn.addEventListener("click", async () => {
+      const ids = boxes.filter((b) => b.checked).map((b) => Number(b.dataset.osel));
+      const status = btn.dataset.obulk;
+      let partner = 0;
+      if (status === "out_for_delivery") { partner = await pickPartner(`Send ${ids.length} order(s) out with:`); if (partner === null) return; }
+      try {
+        const res = await api("POST", "admin/orders/bulk", { ids, status, partner_id: partner || undefined });
+        if (res.skipped.length) openModal(`<h2>${res.done} order(s) updated</h2><p class="muted">These were skipped:</p><div class="notice warn">${res.skipped.map(esc).join("<br>")}</div><button class="btn block" type="button" data-close-modal>OK</button>`);
+        else toast(`${res.done} order(s): ${STATUS[status]}`);
+        render();
+      } catch (e) { toast(e.message); }
+    }));
   };
+  // Asks which delivery partner. Resolves to an id, 0 for none, or null if closed.
+  async function pickPartner(title) {
+    let list = [];
+    try { list = (await api("GET", "admin/partners")).partners; } catch (e) { toast(e.message); return null; }
+    return new Promise((resolve) => {
+      openModal(`<h2>${esc(title)}</h2>
+        ${list.length ? `<div class="sheet-opts">${list.map((p) => `<button type="button" class="opt" data-pp="${p.id}" style="width:100%;text-align:left"><span><div class="t">${esc(p.name)}</div><div class="d">${esc([p.phone, p.vehicle].filter(Boolean).join(" · "))} · ${p.open_orders} open order(s)</div></span></button>`).join("")}</div>`
+          : `<p class="muted">No delivery partners yet. Add them under <b>Staff</b> with the role "Delivery partner".</p>`}
+        <button class="btn ghost block" type="button" data-pp="0">Continue without a partner</button>`);
+      const done = (v) => { $("#modalCard").removeEventListener("click", onClick); resolve(v); };
+      const onClick = (e) => { const b = e.target.closest("[data-pp]"); if (b) { closeModal(); done(Number(b.dataset.pp)); } else if (e.target.closest("[data-close-modal]")) done(null); };
+      $("#modalCard").addEventListener("click", onClick);
+    });
+  }
 
   async function openOrder(id) {
     const qs = location.hash.includes("?") ? "?" + location.hash.split("?")[1] : "";
@@ -236,8 +283,10 @@
     catch (e) { $("#drawerInner .drawer-body").innerHTML = `<div class="notice warn">${esc(e.message)}</div>`; }
   }
   function renderOrder(o) {
-    const next = o.next_statuses.filter((s) => s !== "cancelled");
-    const canCancel = o.next_statuses.includes("cancelled");
+    const may = ROLE_STATUS[state.admin.role] || [];
+    const next = o.next_statuses.filter((s) => s !== "cancelled" && may.includes(s));
+    const canCancel = o.next_statuses.includes("cancelled") && may.includes("cancelled");
+    const canEdit = ["owner", "manager"].includes(state.admin.role);
     const map = "https://www.google.com/maps/search/?api=1&query=" + (o.address.lat != null ? `${o.address.lat},${o.address.lng}` : encodeURIComponent(o.address.line));
     $("#drawerInner").innerHTML = `
       <div class="drawer-head"><h2>${esc(o.number)} ${pill(o.status)}</h2><button class="icon-btn" type="button" data-close-drawer aria-label="Close">✕</button></div>
@@ -273,20 +322,23 @@
           ${o.bill.tip ? `<div class="bill-row"><span>Tip (for delivery partner)</span><span>${rupee(o.bill.tip)}</span></div>` : ""}
           <div class="bill-row total"><span>Total</span><span>${rupee(o.bill.total)}</span></div>
         </div>
-        <form class="panel no-print" id="orderMeta">
-          <h3>Delivery partner & notes</h3>
-          <div class="field"><label for="omPartner">Delivery partner (name and phone, shown to the customer)</label><input id="omPartner" maxlength="100" value="${esc(o.delivery_partner)}" placeholder="e.g. Ravi · 98200 00000"></div>
+        ${canEdit && !["delivered", "cancelled"].includes(o.status) ? `<div class="panel no-print"><h3>Delivery partner</h3>
+          <div class="kv"><span>${o.delivery_partner ? esc(o.delivery_partner) : '<span class="muted">Not assigned</span>'}</span><button class="btn sm ghost" type="button" data-assign="${o.id}">${o.partner_id ? "Change" : "Assign"}</button></div></div>` : ""}
+        ${o.collected_method ? `<div class="panel"><div class="kv"><span>Collected at delivery</span><b>${o.collected_method === "online" ? "Paid online" : esc(o.collected_method.toUpperCase()) + " · " + rupee(o.bill.total)}${o.collected_method === "cash" ? (o.cash_settled ? " · handed over ✓" : " · with partner") : ""}</b></div></div>` : ""}
+        ${canEdit ? `<form class="panel no-print" id="orderMeta">
+          <h3>Notes & payment</h3>
           <div class="field"><label for="omNote">Private note (only admins see this)</label><textarea id="omNote" rows="2" maxlength="500">${esc(o.admin_note)}</textarea></div>
           ${o.status !== "cancelled" ? `<label class="switch" style="margin-bottom:12px"><input type="checkbox" id="omPaid" ${o.payment_status === "paid" ? "checked" : ""}><i></i><span>Payment received</span></label>` : ""}
           <div id="omErr"></div>
           <button class="btn sm" type="submit">Save</button>
-        </form>
+        </form>` : ""}
         <div class="panel"><h3>History</h3><ul class="timeline">${o.events.map((e) => `<li><span>${esc(e.label)}${e.note ? " — " + esc(e.note) : ""}</span><span class="muted">${when(e.at)} · ${esc(e.actor)}</span></li>`).join("")}</ul></div>
-        <button class="btn ghost block no-print" type="button" onclick="window.print()">🖨 Print packing slip</button>
+        <div class="od-actions no-print"><button class="btn ghost" type="button" onclick="window.print()">🖨 Packing slip</button>
+          ${state.admin.role !== "delivery" ? `<a class="btn ghost" href="#/invoice/${o.id}" target="_blank" rel="noopener">🧾 GST invoice</a>` : ""}</div>
       </div>`;
-    $("#orderMeta").addEventListener("submit", async (e) => {
+    if ($("#orderMeta")) $("#orderMeta").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const body = { delivery_partner: $("#omPartner").value, admin_note: $("#omNote").value };
+      const body = { admin_note: $("#omNote").value };
       if ($("#omPaid")) body.payment_status = $("#omPaid").checked ? "paid" : "pending";
       try { renderOrder(await api("PATCH", "admin/orders/" + o.id, body)); toast("Saved"); refreshOrdersPage(); }
       catch (err) { formError($("#omErr"), err.message); }
@@ -298,13 +350,26 @@
       note = prompt("Reason for cancelling (the customer will see this):", "Item not available");
       if (note === null) return;
     }
+    let collected;
+    if (status === "delivered") {
+      const cur = await api("GET", "admin/orders/" + id);
+      if (cur.payment_status !== "paid") { collected = await askCollected(cur); if (!collected) return; }
+    }
     if (btn) btn.disabled = true;
     try {
-      const o = await api("POST", `admin/orders/${id}/status`, { status, note });
+      const o = await api("POST", `admin/orders/${id}/status`, { status, note, collected });
       renderOrder(o);
       toast(`${o.number}: ${STATUS[o.status]}`);
       refreshOrdersPage();
     } catch (e) { if (btn) btn.disabled = false; toast(e.message); }
+  }
+  function askCollected(o) {
+    return new Promise((resolve) => {
+      openModal(`<h2>How did the customer pay ${rupee(o.bill.total)}?</h2>
+        <div class="od-actions" style="margin-top:6px"><button class="btn ok" type="button" data-col="cash">💵 Cash</button><button class="btn" type="button" data-col="upi">📱 UPI</button></div>`);
+      const onClick = (e) => { const b = e.target.closest("[data-col]"); if (b) { closeModal(); $("#modalCard").removeEventListener("click", onClick); resolve(b.dataset.col); } else if (e.target.closest("[data-close-modal]")) { $("#modalCard").removeEventListener("click", onClick); resolve(null); } };
+      $("#modalCard").addEventListener("click", onClick);
+    });
   }
   // Refresh the list behind the open order so its status pill is current.
   function refreshOrdersPage() { if (["orders", "dashboard"].includes(route().page)) render(); }
@@ -470,6 +535,8 @@
           <div class="field"><label for="pPrice">Selling price (₹)</label><input id="pPrice" name="price" type="number" step="0.01" min="0.01" required value="${esc(p.price)}"></div>
           <div class="field"><label for="pMrp">MRP (₹)</label><input id="pMrp" name="mrp" type="number" step="0.01" min="0.01" value="${esc(p.mrp)}" placeholder="Same as price if empty"></div>
           <div class="field"><label for="pStock">Stock</label><input id="pStock" name="stock" type="number" step="1" min="0" required value="${esc(p.stock)}"></div>
+          <div class="field"><label for="pHsn">HSN code</label><input id="pHsn" name="hsn" inputmode="numeric" maxlength="8" value="${esc(p.hsn || "")}" placeholder="e.g. 0713"></div>
+          <div class="field"><label for="pGst">GST rate (price includes GST)</label><select id="pGst" name="gst_rate">${[0, 0.25, 3, 5, 12, 18, 28].map((g) => `<option value="${g}" ${Number(p.gst_rate || 0) === g ? "selected" : ""}>${g}%</option>`).join("")}</select></div>
           <div class="field full"><label for="pNote">Short note (one line, shown on the product)</label><input id="pNote" name="note" maxlength="150" value="${esc(p.note || "")}" placeholder="e.g. Freshly milled, no preservatives"></div>
         </div>
         <label class="switch" style="margin-bottom:14px"><input type="checkbox" name="active" ${p.active ? "checked" : ""}><i></i><span>Show in shop</span></label>
@@ -493,7 +560,7 @@
       const f = new FormData(e.target);
       const body = {
         name: f.get("name"), sku: f.get("sku"), category_id: Number(f.get("category_id")), brand: f.get("brand"), size: f.get("size"),
-        price: f.get("price"), mrp: f.get("mrp") || null, stock: f.get("stock"), note: f.get("note"), active: !!f.get("active")
+        price: f.get("price"), mrp: f.get("mrp") || null, stock: f.get("stock"), note: f.get("note"), hsn: f.get("hsn"), gst_rate: Number(f.get("gst_rate")), active: !!f.get("active")
       };
       const btn = e.target.querySelector("button[type=submit]");
       btn.disabled = true;
@@ -795,6 +862,7 @@
         <div class="settings-grid">
           <div class="panel"><h3>Shop</h3>
             ${field("company_name")}${field("tagline")}${field("support_phone", 'placeholder="Shown to customers for help"')}
+            ${field("company_address", 'placeholder="Shop address printed on invoices"')}${field("company_gstin", 'placeholder="e.g. 27ABCDE1234F1Z5"')}${field("invoice_note")}
             ${field("accepting_orders")}
             ${field("store_message", 'placeholder="e.g. Closed on 1 Jan. Shown at the top of the shop."')}
           </div>
@@ -846,8 +914,225 @@
     });
   };
 
+  // ---------- roles (mirrors the server) ----------
+  const ROLE_STATUS = {
+    owner: ["confirmed", "packed", "out_for_delivery", "delivered", "cancelled"],
+    manager: ["confirmed", "packed", "out_for_delivery", "delivered", "cancelled"],
+    packer: ["confirmed", "packed"],
+    delivery: ["out_for_delivery", "delivered"]
+  };
+  const ROLE_HELP = {
+    owner: "Everything, including staff and settings",
+    manager: "Orders, products, customers, collections, activity",
+    packer: "Accept and pack orders, picking list",
+    delivery: "Only their own deliveries, on their phone"
+  };
+
+  // ---------- staff ----------
+  async function pageStaff() {
+    const d = await api("GET", "admin/staff");
+    state.staff = d.staff;
+    return `<div class="page-head"><h1>Staff</h1><div class="actions"><button class="btn sm" type="button" data-new-staff>+ Add staff</button></div></div>
+      <div class="table-wrap"><table class="t">
+        <thead><tr><th>Name</th><th>Role</th><th class="hide-sm">Phone · vehicle</th><th>Login</th><th></th></tr></thead>
+        <tbody>${d.staff.map((a) => `<tr>
+          <td><b>${esc(a.name)}</b><div class="sub">${esc(a.username)}</div></td>
+          <td>${pill(a.role === "owner" ? "packed" : a.role === "delivery" ? "out_for_delivery" : "confirmed", a.role_label)}</td>
+          <td class="hide-sm">${esc([a.phone, a.vehicle].filter(Boolean).join(" · ") || "—")}</td>
+          <td>${a.active ? pill("paid", "Active") : pill("cancelled", "Switched off")}</td>
+          <td class="num"><button class="btn sm ghost" type="button" data-edit-staff="${a.id}">Edit</button></td>
+        </tr>`).join("")}</tbody></table></div>
+      <div class="panel" style="margin-top:14px"><h3>What each role can do</h3>
+        ${Object.entries(d.roles).map(([k, v]) => `<div class="kv"><b>${esc(v)}</b><span class="muted">${esc(ROLE_HELP[k] || "")}</span></div>`).join("")}
+        <p class="muted" style="margin:10px 0 0">Delivery partners log in at this same address (<b>${esc(location.origin + location.pathname)}</b>) on their phone and only see their own deliveries.</p></div>`;
+  }
+  function editStaff(a) {
+    const isNew = !a;
+    a = a || { username: "", name: "", role: "packer", phone: "", vehicle: "", active: true };
+    openModal(`<h2>${isNew ? "Add staff" : "Edit " + esc(a.name)}</h2>
+      <form id="staffForm">
+        <div class="form-grid">
+          <div class="field"><label for="sfName">Name</label><input id="sfName" required maxlength="100" value="${esc(a.name)}"></div>
+          <div class="field"><label for="sfUser">Username (for login)</label><input id="sfUser" ${isNew ? "required" : "disabled"} maxlength="60" value="${esc(a.username)}" autocomplete="off"></div>
+          <div class="field"><label for="sfRole">Role</label><select id="sfRole">${["owner", "manager", "packer", "delivery"].map((r) => `<option value="${r}" ${a.role === r ? "selected" : ""}>${{ owner: "Owner", manager: "Manager", packer: "Packer", delivery: "Delivery partner" }[r]}</option>`).join("")}</select></div>
+          <div class="field"><label for="sfPhone">Phone</label><input id="sfPhone" inputmode="tel" maxlength="15" value="${esc(a.phone)}"></div>
+          <div class="field full"><label for="sfVeh">Vehicle (delivery partners)</label><input id="sfVeh" maxlength="60" value="${esc(a.vehicle)}" placeholder="e.g. Activa · MH12 AB 1234"></div>
+          <div class="field full"><label for="sfPass">${isNew ? "Password (at least 8 characters)" : "New password (leave empty to keep)"}</label><input id="sfPass" type="password" ${isNew ? "required" : ""} minlength="8" autocomplete="new-password"></div>
+        </div>
+        ${isNew ? "" : `<label class="switch" style="margin-bottom:14px"><input type="checkbox" id="sfActive" ${a.active ? "checked" : ""}><i></i><span>Can log in</span></label>`}
+        <div id="sfErr"></div>
+        <button class="btn block" type="submit">${isNew ? "Add staff" : "Save"}</button>
+      </form>`);
+    $("#staffForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = { name: $("#sfName").value, role: $("#sfRole").value, phone: $("#sfPhone").value, vehicle: $("#sfVeh").value, password: $("#sfPass").value };
+      if (isNew) body.username = $("#sfUser").value; else body.active = $("#sfActive").checked;
+      try { await api(isNew ? "POST" : "PATCH", "admin/staff" + (isNew ? "" : "/" + a.id), body); closeModal(); toast("Saved"); render(); }
+      catch (err) { formError($("#sfErr"), err.message); }
+    });
+  }
+
+  // ---------- activity log ----------
+  async function pageActivity(r) {
+    const q = r.params.get("q") || "";
+    const entity = r.params.get("entity") || "";
+    const d = await api("GET", "admin/activity?" + new URLSearchParams({ q, entity }));
+    const kinds = [["", "Everything"], ["order", "Orders"], ["product", "Products"], ["collection", "Cash"], ["staff", "Staff"], ["settings", "Settings"], ["customer", "Customers"]];
+    return `<div class="page-head"><h1>Activity log</h1></div>
+      <div class="tabs">${kinds.map(([k, t]) => `<a class="chip ${k === entity ? "on" : ""}" href="#/activity?entity=${k}${q ? "&q=" + encodeURIComponent(q) : ""}">${t}</a>`).join("")}</div>
+      <form class="filters" id="actFilters"><input class="search-box" name="q" value="${esc(q)}" placeholder="Search: order number, product, staff name"><button class="btn sm" type="submit">Search</button></form>
+      <div class="table-wrap"><table class="t"><thead><tr><th>When</th><th>Who</th><th>What</th></tr></thead>
+      <tbody>${d.entries.length ? d.entries.map((x) => `<tr><td style="white-space:nowrap">${when(x.at)}</td><td>${esc(x.who)}</td><td>${esc(x.summary)}</td></tr>`).join("") : `<tr><td colspan="3" class="empty-row">Nothing yet.</td></tr>`}</tbody></table></div>`;
+  }
+  pageActivity.after = (r) => {
+    $("#actFilters").addEventListener("submit", (e) => {
+      e.preventDefault();
+      location.hash = "#/activity?" + new URLSearchParams({ entity: r.params.get("entity") || "", q: new FormData(e.target).get("q").trim() });
+    });
+  };
+
+  // ---------- picking list ----------
+  async function pagePicking(r) {
+    const date = r.params.get("date") || today();
+    const slot = r.params.get("slot") || "";
+    const d = await api("GET", "admin/picking?" + new URLSearchParams({ date, slot }));
+    const slots = [...new Set(d.orders.map((o) => o.slot))];
+    return `<div class="page-head"><h1>Picking list</h1><div class="actions"><button class="btn sm ghost no-print" type="button" onclick="window.print()">🖨 Print</button></div></div>
+      <form class="filters no-print" id="pickFilters">
+        <input type="date" name="date" value="${esc(date)}" aria-label="Delivery date">
+        <select name="slot" aria-label="Delivery time"><option value="">All delivery times</option>${[8, 10, 12, 14, 16, 18, 20].map((h) => `<option value="${h}" ${String(h) === slot ? "selected" : ""}>${(h % 12 || 12) + (h < 12 ? " AM" : " PM")} slot</option>`).join("")}</select>
+        <button class="btn sm" type="submit">Show</button>
+      </form>
+      <p class="muted">Everything to pack for new and accepted orders delivering on <b>${esc(date)}</b>${slot ? "" : (slots.length ? " (" + slots.map(esc).join(", ") + ")" : "")}. ${d.orders.length} order(s).</p>
+      <div class="table-wrap"><table class="t"><thead><tr><th>✓</th><th>Product</th><th class="hide-sm">Code</th><th class="num">Quantity</th><th class="num">In orders</th></tr></thead>
+      <tbody>${d.items.length ? d.items.map((i) => `<tr><td><span class="tickbox"></span></td><td><b>${esc(i.name)}</b><div class="sub">${esc(i.size)}</div></td><td class="hide-sm">${esc(i.sku)}</td><td class="num"><b style="font-size:16px">${i.qty}</b></td><td class="num">${i.orders}</td></tr>`).join("") : `<tr><td colspan="5" class="empty-row">Nothing to pack for this date.</td></tr>`}</tbody></table></div>
+      ${d.orders.length ? `<div class="panel" style="margin-top:14px"><h3>Orders in this list</h3>${d.orders.map((o) => `<a class="kv" href="#/orders/${o.id}?status=open"><span><b>${esc(o.number)}</b> · ${esc(o.customer || "—")}</span><span>${esc(o.slot)} ${pill(o.status)}</span></a>`).join("")}</div>` : ""}`;
+  }
+  pagePicking.after = () => {
+    $("#pickFilters").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      location.hash = "#/picking?" + new URLSearchParams({ date: f.get("date") || today(), slot: f.get("slot") || "" });
+    });
+  };
+
+  // ---------- collections ----------
+  async function pageCollections(r) {
+    const date = r.params.get("date") || today();
+    const d = await api("GET", "admin/collections?date=" + date);
+    const row = (o, extra) => `<a class="kv" href="#/orders/${o.id}?status="><span><b>${esc(o.number)}</b> · ${esc(o.customer || o.phone)}</span><span>${rupee(o.total)}${extra ? " · " + extra : ""}</span></a>`;
+    return `<div class="page-head"><h1>Collections</h1>
+        <form class="filters" id="colFilters" style="margin:0"><input type="date" name="date" value="${esc(date)}" aria-label="Date"><button class="btn sm" type="submit">Show</button></form></div>
+      <div class="stats">
+        <div class="stat"><div class="k">Cash collected</div><div class="v">${rupee(d.totals.cash)}</div></div>
+        <div class="stat"><div class="k">UPI at the door</div><div class="v">${rupee(d.totals.upi_at_door)}</div></div>
+        <div class="stat"><div class="k">Paid online (UPI)</div><div class="v">${rupee(d.totals.upi_online)}</div></div>
+        <div class="stat"><div class="k">UPI to verify</div><div class="v">${d.to_verify.length}</div></div>
+      </div>
+      <div class="panel"><h3>By delivery partner · ${esc(date)}</h3>
+        ${d.partners.length ? `<div class="table-wrap" style="border:0"><table class="t"><thead><tr><th>Partner</th><th class="num">Orders</th><th class="num">Cash</th><th class="num">UPI</th><th class="num">Cash still with partner</th><th></th></tr></thead><tbody>
+          ${d.partners.map((p) => `<tr><td><b>${esc(p.name)}</b><div class="sub">${esc(p.phone || "")}</div></td><td class="num">${p.orders}</td><td class="num">${rupee(p.cash)}</td><td class="num">${rupee(p.upi)}</td>
+            <td class="num"><b style="color:${p.cash_to_settle > 0 ? "var(--accent)" : "var(--ok)"}">${rupee(p.cash_to_settle)}</b></td>
+            <td class="num">${p.cash_to_settle > 0 && p.partner_id ? `<button class="btn sm" type="button" data-settle="${p.partner_id}" data-date="${esc(date)}" data-amt="${p.cash_to_settle}">Cash received</button>` : '<span class="muted">✓</span>'}</td></tr>`).join("")}
+        </tbody></table></div>` : `<p class="muted">No deliveries collected on this date.</p>`}</div>
+      <div class="two-col" style="margin-top:14px">
+        <div class="panel"><h3>UPI payments to verify</h3>${d.to_verify.length ? d.to_verify.map((o) => row(o, o.ref ? "UTR " + esc(o.ref) : "no UTR yet")).join("") : `<p class="muted">Nothing to verify.</p>`}</div>
+        <div class="panel"><h3>Refunds to give</h3>${d.refunds.length ? d.refunds.map((o) => row(o, o.ref ? "UTR " + esc(o.ref) : "")).join("") : `<p class="muted">No refunds due.</p>`}</div>
+      </div>`;
+  }
+  pageCollections.after = () => {
+    $("#colFilters").addEventListener("submit", (e) => { e.preventDefault(); location.hash = "#/collections?date=" + (new FormData(e.target).get("date") || today()); });
+  };
+
+  // ---------- delivery partner app ----------
+  async function pageDeliveries() {
+    const d = await api("GET", "admin/my-deliveries");
+    const open = d.orders.filter((o) => o.status !== "delivered");
+    const done = d.orders.filter((o) => o.status === "delivered");
+    const cash = done.filter((o) => o.collected_method === "cash").reduce((s, o) => s + Number(o.collected), 0);
+    const upi = done.filter((o) => o.collected_method === "upi").reduce((s, o) => s + Number(o.collected), 0);
+    const card = (o) => {
+      const map = "https://www.google.com/maps/search/?api=1&query=" + (o.address.lat != null ? `${o.address.lat},${o.address.lng}` : encodeURIComponent(o.address.line));
+      const toCollect = o.payment_status === "paid" ? `<span class="pill paid">Paid online</span>` : `<b class="collect">Collect ${rupee(o.bill.total)}</b>`;
+      return `<div class="panel dcard">
+        <div class="kv" style="border:0;padding-top:0"><span><b>${esc(o.number)}</b> · ${esc(o.slot.label.replace(/^[^,]*, /, ""))}</span>${pill(o.status)}</div>
+        <div style="font-weight:700;font-size:16px">${esc(o.customer.name || "Customer")}</div>
+        <div class="muted" style="margin:2px 0 8px">${esc(o.address.label)}, ${esc(o.address.line)}</div>
+        ${o.note ? `<div class="notice" style="margin:0 0 8px">📝 ${esc(o.note)}</div>` : ""}
+        <div class="kv"><span>${o.item_count} item(s)</span>${o.status === "delivered" ? `<span>${o.collected_method === "online" ? "Paid online" : esc(o.collected_method.toUpperCase()) + " " + rupee(o.collected)}</span>` : toCollect}</div>
+        ${o.status !== "delivered" ? `<div class="dacts">
+          <a class="btn ghost" href="tel:+91${esc(o.customer.phone)}">📞 Call</a>
+          <a class="btn ghost" href="${map}" target="_blank" rel="noopener">🗺 Map</a>
+          ${o.status === "packed" ? `<button class="btn" type="button" data-dstart="${o.id}">Start delivery</button>` : `<button class="btn ok" type="button" data-ddone="${o.id}" data-paid="${o.payment_status === "paid" ? 1 : 0}" data-total="${o.bill.total}">Delivered</button>`}
+        </div>` : ""}
+      </div>`;
+    };
+    return `<div class="page-head"><h1>My deliveries</h1><button class="btn sm ghost" type="button" onclick="location.reload()">↻</button></div>
+      <div class="stats" style="grid-template-columns:repeat(3,1fr)">
+        <div class="stat"><div class="k">To deliver</div><div class="v">${open.length}</div></div>
+        <div class="stat"><div class="k">Cash today</div><div class="v">${rupee(cash)}</div></div>
+        <div class="stat"><div class="k">UPI today</div><div class="v">${rupee(upi)}</div></div>
+      </div>
+      ${open.length ? open.map(card).join("") : `<div class="empty"><div class="big">🛵</div><h2>No deliveries right now</h2><p>New deliveries appear here when the shop assigns them to you.</p></div>`}
+      ${done.length ? `<h3 style="margin:18px 0 10px">Delivered today</h3>${done.map(card).join("")}` : ""}`;
+  }
+
+  // ---------- GST invoice (printable) ----------
+  async function pageInvoice(r) {
+    const v = await api("GET", `admin/orders/${r.id}/invoice`);
+    const t = v.totals;
+    const extra = [["Delivery charge", t.delivery], ["Handling charge", t.handling], ["Small cart charge", t.small_cart], ["Tip for delivery partner", t.tip]].filter((x) => Number(x[1]) > 0);
+    return `<div class="invoice">
+      <div class="no-print od-actions" style="margin-bottom:14px"><button class="btn" type="button" onclick="window.print()">🖨 Print / Save as PDF</button><a class="btn ghost" href="#/orders/${r.id}">Back to order</a></div>
+      <div class="inv-head"><div><h1>${esc(v.company.name)}</h1><div class="muted">${esc(v.company.address || "")}</div>
+        ${v.company.gstin ? `<div>GSTIN: <b>${esc(v.company.gstin)}</b></div>` : ""}${v.company.phone ? `<div>Phone: ${esc(v.company.phone)}</div>` : ""}</div>
+        <div style="text-align:right"><h2>TAX INVOICE</h2><div>Invoice no: <b>${esc(v.invoice_no)}</b></div><div>Date: ${esc(v.date)}</div>${v.status === "cancelled" ? '<div class="pill cancelled">CANCELLED</div>' : ""}</div></div>
+      <div class="inv-to"><small>Bill to</small><b>${esc(v.customer.name || "Customer")}</b><div>${esc(v.customer.phone)}</div><div>${esc(v.customer.address)}</div></div>
+      <table class="t inv-table"><thead><tr><th>#</th><th>Item</th><th>HSN</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Taxable</th><th class="num">GST</th><th class="num">CGST</th><th class="num">SGST</th><th class="num">Amount</th></tr></thead>
+      <tbody>${v.lines.map((l, i) => `<tr><td>${i + 1}</td><td>${esc(l.name)}<div class="sub">${esc(l.size)}</div></td><td>${esc(l.hsn || "—")}</td><td class="num">${l.qty}</td><td class="num">${rupee(l.rate)}</td><td class="num">${rupee(l.taxable)}</td><td class="num">${l.gst_rate}%</td><td class="num">${rupee(l.cgst)}</td><td class="num">${rupee(l.sgst)}</td><td class="num">${rupee(l.amount)}</td></tr>`).join("")}</tbody></table>
+      <div class="inv-sum">
+        <div class="kv"><span>Taxable value</span><span>${rupee(t.taxable)}</span></div>
+        <div class="kv"><span>CGST</span><span>${rupee(t.cgst)}</span></div>
+        <div class="kv"><span>SGST</span><span>${rupee(t.sgst)}</span></div>
+        <div class="kv"><span>Items total (incl. GST)</span><span>${rupee(t.items)}</span></div>
+        ${extra.map(([k, a]) => `<div class="kv"><span>${k}</span><span>${rupee(a)}</span></div>`).join("")}
+        <div class="kv total"><b>Total</b><b>${rupee(t.total)}</b></div>
+        <div class="muted" style="margin-top:6px">${esc(v.payment)}</div>
+      </div>
+      ${v.note ? `<p class="inv-note">${esc(v.note)}</p>` : ""}
+      <p class="muted" style="font-size:11px">Prices include GST. This is a computer-generated invoice.</p>
+    </div>`;
+  }
+
   // ---------- global clicks ----------
   document.addEventListener("click", (e) => {
+    if (e.target.closest("[data-stop]")) return;
+    const ns = e.target.closest("[data-new-staff],[data-edit-staff]");
+    if (ns) { editStaff(ns.dataset.editStaff ? state.staff.find((x) => x.id === Number(ns.dataset.editStaff)) : null); return; }
+    const st = e.target.closest("[data-settle]");
+    if (st) {
+      if (!confirm(`Mark ${rupee(Number(st.dataset.amt))} cash as received from this partner?`)) return;
+      api("POST", "admin/collections/settle", { partner_id: Number(st.dataset.settle), date: st.dataset.date }).then((r) => { toast(`Received ${rupee(r.settled)}`); render(); }).catch((err) => toast(err.message));
+      return;
+    }
+    const ds = e.target.closest("[data-dstart]");
+    if (ds) { ds.disabled = true; api("POST", `admin/my-deliveries/${ds.dataset.dstart}/start`).then(() => { toast("Delivery started"); render(); }).catch((err) => { ds.disabled = false; toast(err.message); }); return; }
+    const dd = e.target.closest("[data-ddone]");
+    if (dd) {
+      const finish = (collected) => api("POST", `admin/my-deliveries/${dd.dataset.ddone}/delivered`, collected ? { collected } : {}).then(() => { toast("Marked delivered ✓"); render(); }).catch((err) => toast(err.message));
+      if (dd.dataset.paid === "1") { if (confirm("Mark this order as delivered?")) finish(null); }
+      else askCollected({ bill: { total: Number(dd.dataset.total) } }).then((c) => { if (c) finish(c); });
+      return;
+    }
+    const asg = e.target.closest("[data-assign]");
+    if (asg) {
+      pickPartner("Assign a delivery partner").then(async (pid) => {
+        if (pid === null) return;
+        try { renderOrder(await api("POST", `admin/orders/${asg.dataset.assign}/assign`, { partner_id: pid })); toast(pid ? "Partner assigned" : "Partner removed"); refreshOrdersPage(); }
+        catch (err) { toast(err.message); }
+      });
+      return;
+    }
     const t = e.target.closest("[data-close-modal],[data-close-drawer],[data-order],[data-status],[data-edit-product],[data-new-product],[data-new-cat],[data-edit-cat],[data-block]");
     if (!t) return;
     const d = t.dataset;
@@ -888,7 +1173,7 @@
     } catch (e) { /* no sound available */ }
   }
   async function poll() {
-    if (!state.token || document.hidden) return;
+    if (!state.token || document.hidden || !state.admin || state.admin.role === "delivery") return;
     try {
       const d = await api("GET", "admin/dashboard");
       updateBadge(d.open_total);
@@ -909,6 +1194,10 @@
     } catch (e) { return; }
     $("#login").hidden = true;
     $("#shell").hidden = false;
+    document.body.classList.toggle("role-delivery", state.admin.role === "delivery");
+    $$("[data-nav]").forEach((a) => { a.hidden = !(a.dataset.roles || "").split(" ").includes(state.admin.role); });
+    $("#whoAmI").innerHTML = `${esc(state.admin.name)}<small>${esc(state.admin.role_label || "")}</small>`;
+    if (state.admin.role === "delivery" && !/^#\/deliveries/.test(location.hash)) location.hash = "#/deliveries";
     state.lastOrderId = null;
     await poll();
     render();

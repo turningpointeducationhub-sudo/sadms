@@ -104,6 +104,16 @@ Limits: 5 codes per number per hour and 5 wrong tries per code. Codes expire aft
 - Orders keep a copy of each item's name and price at the time of ordering, so later price changes don't alter old orders.
 - Customers only ever see their own orders and addresses. Admin pages need an admin login, which locks for 15 minutes after 5 wrong passwords.
 
+## Staff, delivery and collections (admin)
+
+- **Staff** (Owner only): add logins with a role. **Owner**: everything. **Manager**: orders, products, customers, collections, activity. **Packer**: accept and pack orders, picking list. **Delivery partner**: only their own deliveries. Switching a login off logs it out at once. The shop always keeps at least one active owner.
+- **Delivery partner app**: partners log in at `/admin/` on their phone and see **My deliveries**: call the customer, open the map, **Start delivery**, **Delivered**, choosing whether the customer paid cash or UPI.
+- **Orders**: tick several orders to **Accept**, **Mark packed** or **Send out** with a partner. Each order has **Assign partner** and a printable **GST invoice** (HSN, GST rate, CGST/SGST; prices include GST). Company address, GSTIN and invoice note are set in Settings.
+- **Picking list**: everything to pack for a delivery date and time slot, totalled across orders, printable.
+- **Collections**: cash and UPI collected per partner per day, **Cash received** when a partner hands over cash, UPI payments to verify, refunds to give.
+- **Activity log**: who changed what and when (orders, prices, stock, staff, settings, cash).
+- Products have **HSN** and **GST rate**. `import-sadms.php` copies both from SADMS.
+
 ## Pay online with UPI (QR)
 
 Turn it on in **Admin → Settings → Payment**: tick "Pay online with UPI (QR)", enter the company UPI ID (e.g. `yourname@okicici`) and the name shown in UPI apps. Customers then see **Pay now with UPI** at checkout. After ordering they get a QR code for the exact amount (any UPI app can scan it) and, on phones, an **Open UPI app** button. They enter the UPI reference (UTR) after paying. The order shows **To verify** in the admin panel. Check the UTR in the bank app, then tick **Payment received**. There is no automatic confirmation without a payment gateway (Razorpay etc.). The QR code is made in the browser with the MIT-licensed `qrcode-generator` (public/vendor/qrcode.js).

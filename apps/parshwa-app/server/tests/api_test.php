@@ -321,6 +321,97 @@ check('admin marks paid', $s === 200 && $paid['payment_status'] === 'paid', $pai
 check('no utr after paid', $s === 409, $e);
 api('POST', "/orders/{$ou['id']}/cancel", [], $tok);
 
+// ---------------- phase 1 admin modules
+$staff = function (string $u, string $role, array $extra = []) use ($at) {
+    [$s, $d, $e] = api('POST', '/admin/staff', array_merge(['username' => $u, 'name' => ucfirst($u), 'role' => $role, 'password' => 'pass12345'], $extra), $at);
+    return [$s, $d, $e];
+};
+[$s, $mgr] = $staff('manny', 'manager');
+check('staff create manager', $s === 200 && $mgr['role'] === 'manager', $mgr);
+[$s, $pk] = $staff('packy', 'packer');
+[$s, $dl] = $staff('ravi', 'delivery', ['phone' => '9820000000', 'vehicle' => 'MH12 AB 1234']);
+check('staff create delivery', $s === 200 && $dl['vehicle'] === 'MH12 AB 1234', $dl);
+[$s, , $e] = $staff('ravi', 'packer');
+check('duplicate username', $s === 422, $e);
+[$s, , $e] = $staff('weak', 'packer', ['password' => '123']);
+check('weak staff password', $s === 422, $e);
+$tokOf = fn($u) => api('POST', '/admin/login', ['username' => $u, 'password' => 'pass12345'])[1]['token'] ?? null;
+$pt = $tokOf('packy'); $dt = $tokOf('ravi'); $mt = $tokOf('manny');
+check('staff can log in', strlen((string) $pt) === 64 && strlen((string) $dt) === 64 && strlen((string) $mt) === 64);
+[$s] = api('GET', '/admin/products', null, $pt);
+check('packer cannot open products', $s === 403, $s);
+[$s] = api('GET', '/admin/staff', null, $mt);
+check('manager cannot manage staff', $s === 403, $s);
+[$s] = api('GET', '/admin/orders', null, $dt);
+check('delivery cannot list all orders', $s === 403, $s);
+[$s] = api('GET', '/admin/settings', null, $mt);
+check('manager cannot open settings', $s === 403, $s);
+[$s, $me] = api('GET', '/admin/me', null, $dt);
+check('me shows role', $s === 200 && $me['role'] === 'delivery', $me);
+
+// products with GST for the invoice
+[, $plist] = api('GET', '/admin/products', null, $at);
+$gp = array_values(array_filter($plist['products'], fn($p) => $p['active'] && $p['stock'] > 5))[0];
+[$s, $gp2] = api('PATCH', "/admin/products/{$gp['id']}", ['hsn' => '0713', 'gst_rate' => 5], $at);
+check('product gst', $s === 200 && $gp2['hsn'] === '0713' && $gp2['gst_rate'] == 5, $gp2);
+[$s, , $e] = api('PATCH', "/admin/products/{$gp['id']}", ['gst_rate' => 7], $at);
+check('bad gst rate', $s === 422, $e);
+
+// two COD orders for delivery
+[, $sl] = api('GET', '/slots');
+$mk = fn() => api('POST', '/orders', $order(['payment_method' => 'cod', 'tip' => 0, 'slot' => $sl['slots'][0]['id'], 'items' => [['product_id' => $gp['id'], 'qty' => 2]]]), $tok)[1];
+$c1 = $mk(); $c2 = $mk();
+check('cod orders placed', isset($c1['id'], $c2['id']), [$c1, $c2]);
+[$s, , $e] = api('POST', "/admin/orders/{$c1['id']}/status", ['status' => 'cancelled'], $pt);
+check('packer cannot cancel', $s === 403, $e);
+[$s, $bk] = api('POST', '/admin/orders/bulk', ['ids' => [$c1['id'], $c2['id']], 'status' => 'confirmed'], $pt);
+check('packer bulk accept', $s === 200 && $bk['done'] === 2, $bk);
+[$s, $pick] = api('GET', '/admin/picking?date=' . $sl['slots'][0]['date'], null, $pt);
+$pickRow = array_values(array_filter($pick['items'], fn($i) => $i['product_id'] === $gp['id']))[0] ?? null;
+check('picking list totals', $s === 200 && $pickRow && $pickRow['qty'] >= 4 && $pickRow['orders'] >= 2, $pick);
+[$s, $bk] = api('POST', '/admin/orders/bulk', ['ids' => [$c1['id'], $c2['id']], 'status' => 'packed'], $pt);
+check('packer bulk pack', $s === 200 && $bk['done'] === 2, $bk);
+[$s, , $e] = api('POST', '/admin/orders/bulk', ['ids' => [$c1['id']], 'status' => 'out_for_delivery'], $pt);
+check('packer cannot send out', $s === 403, $e);
+[$s, $as] = api('POST', "/admin/orders/{$c1['id']}/assign", ['partner_id' => $dl['id']], $at);
+check('assign partner', $s === 200 && $as['partner_id'] === $dl['id'] && str_contains($as['delivery_partner'], 'Ravi'), $as);
+[$s, $bk] = api('POST', '/admin/orders/bulk', ['ids' => [$c2['id']], 'status' => 'out_for_delivery', 'partner_id' => $dl['id']], $at);
+check('bulk send out with partner', $s === 200 && $bk['done'] === 1, $bk);
+[$s, $md] = api('GET', '/admin/my-deliveries', null, $dt);
+check('partner sees own orders', $s === 200 && count($md['orders']) === 2, $md);
+[$s] = api('POST', "/admin/my-deliveries/{$ou['id']}/start", [], $dt);
+check('partner cannot touch others', $s === 404, $s);
+[$s, $st] = api('POST', "/admin/my-deliveries/{$c1['id']}/start", [], $dt);
+check('partner starts delivery', $s === 200 && $st['status'] === 'out_for_delivery', $st);
+[$s, , $e] = api('POST', "/admin/my-deliveries/{$c1['id']}/delivered", [], $dt);
+check('partner must say how paid', $s === 422, $e);
+[$s, $dv] = api('POST', "/admin/my-deliveries/{$c1['id']}/delivered", ['collected' => 'cash'], $dt);
+check('partner delivered cash', $s === 200 && $dv['status'] === 'delivered' && $dv['payment_status'] === 'paid' && $dv['collected_method'] === 'cash', $dv);
+[$s, $dv2] = api('POST', "/admin/my-deliveries/{$c2['id']}/delivered", ['collected' => 'upi'], $dt);
+check('partner delivered upi', $s === 200 && $dv2['collected_method'] === 'upi', $dv2);
+[$s, $col] = api('GET', '/admin/collections?date=' . date('Y-m-d'), null, $mt);
+$rp = array_values(array_filter($col['partners'], fn($p) => $p['partner_id'] === $dl['id']))[0] ?? null;
+check('collections per partner', $s === 200 && $rp && (float) $rp['cash'] === (float) $c1['bill']['total'] && (float) $rp['upi'] === (float) $c2['bill']['total'] && (float) $rp['cash_to_settle'] === (float) $c1['bill']['total'], $col);
+[$s, $set] = api('POST', '/admin/collections/settle', ['partner_id' => $dl['id'], 'date' => date('Y-m-d')], $mt);
+[, $col2] = api('GET', '/admin/collections?date=' . date('Y-m-d'), null, $mt);
+$rp2 = array_values(array_filter($col2['partners'], fn($p) => $p['partner_id'] === $dl['id']))[0];
+check('cash settled', $s === 200 && (float) $set['settled'] === (float) $c1['bill']['total'] && (float) $rp2['cash_to_settle'] == 0, [$set, $rp2]);
+[$s, $inv] = api('GET', "/admin/orders/{$c1['id']}/invoice", null, $pt);
+$line = $inv['lines'][0];
+$gross = $gp['price'] * 2;
+check('invoice gst split', $s === 200 && $line['hsn'] === '0713' && abs($line['taxable'] + $line['cgst'] + $line['sgst'] - $gross) < 0.02 && abs($line['taxable'] - $gross / 1.05) < 0.02, $inv);
+check('invoice header', $inv['invoice_no'] === $c1['number'] && $inv['customer']['phone'] === '9876543210', $inv);
+[$s, $act] = api('GET', '/admin/activity', null, $mt);
+$sums = implode(' | ', array_column($act['entries'], 'summary'));
+check('activity log', $s === 200 && str_contains($sums, 'delivered') && str_contains($sums, 'Assigned') && str_contains($sums, 'Ravi') && str_contains($sums, 'hsn'), $sums);
+[$s, , $e] = api('PATCH', '/admin/staff/' . $a['admin']['id'], ['role' => 'manager'], $at);
+check('owner cannot demote self', $s === 422, $e);
+[$s] = api('PATCH', "/admin/staff/{$dl['id']}", ['active' => false], $at);
+[$s2] = api('GET', '/admin/my-deliveries', null, $dt);
+check('switched-off staff logged out', $s === 200 && $s2 === 401, [$s, $s2]);
+[$s] = api('POST', '/admin/login', ['username' => 'ravi', 'password' => 'pass12345']);
+check('switched-off staff cannot log in', $s === 401, $s);
+
 // customers
 [$s, $cl] = api('GET', '/admin/customers', null, $at);
 check('customers', $s === 200 && count($cl['customers']) === 2, $cl);

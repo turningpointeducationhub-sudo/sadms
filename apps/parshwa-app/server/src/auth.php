@@ -65,12 +65,18 @@ function require_customer(): array
     return $c;
 }
 
-function require_admin(): array
+/** Logged-in staff member. $roles: who may use this; default owner and manager. */
+function require_admin(?array $roles = null): array
 {
     $tok = token_row('admin');
     $a = $tok ? one('SELECT * FROM admins WHERE id = ?', [$tok['subject_id']]) : null;
-    if (!$a) {
+    if (!$a || (int) ($a['active'] ?? 1) !== 1) {
         fail(401, 'unauthenticated', 'Please log in again.');
+    }
+    $a['role'] = $a['role'] ?? 'owner';
+    $GLOBALS['PTC_ADMIN'] = $a;
+    if (!in_array($a['role'], $roles ?? ['owner', 'manager'], true)) {
+        fail(403, 'forbidden', 'Your login does not have access to this.');
     }
     return $a;
 }
@@ -199,7 +205,7 @@ function admin_login(string $username, string $password): array
     if ($a && $a['locked_until'] && $a['locked_until'] > now()) {
         fail(429, 'locked', 'Too many failed attempts. Try again in ' . ADMIN_LOCK_MINUTES . ' minutes.');
     }
-    if (!$a || !password_verify($password, $a['password_hash'])) {
+    if (!$a || !password_verify($password, $a['password_hash']) || (int) ($a['active'] ?? 1) !== 1) {
         if ($a) {
             $fails = (int) $a['failed_attempts'] + 1;
             $lock = $fails >= ADMIN_MAX_FAILS ? date('Y-m-d H:i:s', time() + ADMIN_LOCK_MINUTES * 60) : null;
@@ -216,7 +222,7 @@ function admin_login(string $username, string $password): array
     }
     return [
         'token' => issue_token('admin', (int) $a['id'], ADMIN_TOKEN_HOURS * 3600),
-        'admin' => ['id' => (int) $a['id'], 'username' => $a['username'], 'name' => $a['name']],
+        'admin' => admin_out($a),
     ];
 }
 

@@ -10,6 +10,9 @@ function settings_spec(): array
         'company_name' => ['default' => 'Parshwa Trading Company', 'type' => 'str', 'max' => 100, 'label' => 'Company name'],
         'tagline' => ['default' => 'Daily essentials delivered to your home', 'type' => 'str', 'max' => 150, 'label' => 'Tagline'],
         'support_phone' => ['default' => '', 'type' => 'str', 'max' => 20, 'label' => 'Support phone'],
+        'company_address' => ['default' => '', 'type' => 'str', 'max' => 250, 'label' => 'Company address (on invoices)'],
+        'company_gstin' => ['default' => '', 'type' => 'str', 'max' => 15, 'label' => 'GSTIN (on invoices)'],
+        'invoice_note' => ['default' => 'Thank you for shopping with us!', 'type' => 'str', 'max' => 200, 'label' => 'Invoice footer note'],
         'accepting_orders' => ['default' => true, 'type' => 'bool', 'label' => 'Accepting orders'],
         'store_message' => ['default' => '', 'type' => 'str', 'max' => 200, 'label' => 'Message for customers'],
         'free_delivery_at' => ['default' => 199, 'type' => 'money', 'max' => 100000, 'label' => 'Free delivery from'],
@@ -103,6 +106,7 @@ function settings_save(array $input): array
     if ($merged['close_hour'] - $merged['open_hour'] < $merged['slot_hours']) {
         fail(422, 'invalid', 'Delivery hours must be at least one slot long.', ['field' => 'close_hour']);
     }
+    log_activity('settings.update', 'settings', null, 'Changed ' . implode(', ', array_map(fn($k) => settings_spec()[$k]['label'], array_keys($clean))));
     tx(function () use ($clean) {
         foreach ($clean as $k => $v) {
             $json = json_encode($v, JSON_UNESCAPED_UNICODE);
@@ -265,6 +269,8 @@ function product_out(array $p, bool $admin = false): array
         $out['active'] = (bool) $p['active'];
         $out['sort_order'] = (int) $p['sort_order'];
         $out['updated_at'] = $p['updated_at'];
+        $out['hsn'] = (string) ($p['hsn'] ?? '');
+        $out['gst_rate'] = (float) ($p['gst_rate'] ?? 0);
         if (array_key_exists('order_lines', $p)) {
             $out['can_delete'] = (int) $p['order_lines'] === 0;
         }

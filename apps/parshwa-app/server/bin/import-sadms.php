@@ -66,8 +66,10 @@ if ($tenant === null) {
     $tenant = $tenants[0]['tenant_id'];
 }
 $st = $src->prepare("SELECT p.id, p.sku, p.name, p.description, p.image_url, p.mrp, p.retailer_price, p.weight_kg, p.volume_ltr,
-        p.pack_size, p.bag_size_kg, p.bag_size_pieces, p.stock_qty, c.name AS category, b.name AS brand, u.code AS unit
+        p.pack_size, p.bag_size_kg, p.bag_size_pieces, p.stock_qty, p.hsn_code, t.rate AS gst_rate,
+        c.name AS category, b.name AS brand, u.code AS unit
     FROM products p
+    LEFT JOIN tax_rates t ON t.id = p.tax_rate_id
     LEFT JOIN categories c ON c.id = p.category_id AND c.deleted_at IS NULL
     LEFT JOIN brands b ON b.id = p.brand_id AND b.deleted_at IS NULL
     LEFT JOIN units u ON u.id = p.unit_id
@@ -150,6 +152,8 @@ foreach ($rows as $r) {
         'mrp' => round(max((float) $r['mrp'], $price), 2),
         'stock' => max(0, (int) floor((float) $r['stock_qty'])),
         'note' => mb_substr(trim(preg_replace('/\s+/', ' ', (string) ($r['description'] ?? ''))), 0, 150),
+        'hsn' => preg_match('/^\d{4,8}$/', $h = preg_replace('/\D/', '', (string) ($r['hsn_code'] ?? ''))) ? $h : '',
+        'gst_rate' => in_array((float) ($r['gst_rate'] ?? 0), [0.0, 0.25, 3.0, 5.0, 12.0, 18.0, 28.0], true) ? (float) $r['gst_rate'] : 0.0,
         'image' => trim((string) ($r['image_url'] ?? '')),
     ];
 }
@@ -190,7 +194,7 @@ foreach ($items as $it) {
 out(count($items) . ' products to import, ' . $photos . ' with a photo found.');
 out('Categories: ' . implode(', ', array_map(fn($k, $v) => "$k ($v)", array_keys($cats), $cats)));
 foreach ($items as $it) {
-    out(sprintf('  %-28s %-40s %-12s ₹%-8s MRP ₹%-8s stock %-8d %s', $it['sku'], mb_strimwidth($it['name'], 0, 40, '…'), $it['size'], $it['price'], $it['mrp'], $it['stock'], $it['photo'] ? 'photo' : 'NO PHOTO'));
+    out(sprintf('  %-28s %-40s %-12s ₹%-8s MRP ₹%-8s GST %-5s HSN %-8s stock %-8d %s', $it['sku'], mb_strimwidth($it['name'], 0, 40, '…'), $it['size'], $it['price'], $it['mrp'], $it['gst_rate'] . '%', $it['hsn'] ?: '-', $it['stock'], $it['photo'] ? 'photo' : 'NO PHOTO'));
 }
 if ($dry) {
     out('Dry run: nothing was changed.');
@@ -288,7 +292,8 @@ $stats = tx(function () use ($items, $uploads, $o, $tints) {
         $data = [
             'sku' => $it['sku'], 'category_id' => $catIds[$it['category']], 'name' => $it['name'], 'brand' => $it['brand'],
             'size' => $it['size'], 'price_paise' => paise($it['price']), 'mrp_paise' => paise($it['mrp']), 'stock' => $it['stock'],
-            'note' => $it['note'], 'active' => 1, 'emoji' => '📦', 'sort_order' => $sort, 'updated_at' => now(),
+            'note' => $it['note'], 'hsn' => $it['hsn'], 'gst_rate' => $it['gst_rate'],
+            'active' => 1, 'emoji' => '📦', 'sort_order' => $sort, 'updated_at' => now(),
         ];
         $sort += 10;
         if ($existing) {
