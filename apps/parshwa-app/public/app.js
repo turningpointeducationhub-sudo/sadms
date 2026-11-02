@@ -296,7 +296,7 @@
           ticker = setInterval(async () => {
             try {
               const fresh = await api("GET", "orders/" + encodeURIComponent(r.id));
-              if (seq === renderSeq && fresh.status !== o.status) { o.status = fresh.status; app.innerHTML = viewOrder(fresh); if (["delivered", "cancelled"].includes(fresh.status)) clearInterval(ticker); }
+              if (seq === renderSeq && (fresh.status !== o.status || fresh.payment_status !== o.payment_status)) { o.status = fresh.status; o.payment_status = fresh.payment_status; app.innerHTML = viewOrder(fresh); if (["delivered", "cancelled"].includes(fresh.status)) clearInterval(ticker); }
             } catch (e) { /* try again next tick */ }
           }, 15000);
         }
@@ -652,7 +652,7 @@
         ${tipPanel()}
         <div class="panel">
           <h3>Payment method</h3>
-          ${methods.map((m) => `<label class="opt ${state.payment === m.id ? "on" : ""}"><input type="radio" name="pay" value="${esc(m.id)}" ${state.payment === m.id ? "checked" : ""}><span class="ico">${m.id === "cod" ? "💵" : "📱"}</span><span><div class="t">${esc(m.title)}</div><div class="d">${esc(m.note)}</div></span></label>`).join("")}
+          ${methods.map((m) => `<label class="opt ${state.payment === m.id ? "on" : ""}"><input type="radio" name="pay" value="${esc(m.id)}" ${state.payment === m.id ? "checked" : ""}><span class="ico">${m.id === "cod" ? "💵" : m.id === "upi_online" ? "⚡" : "📱"}</span><span><div class="t">${esc(m.title)}</div><div class="d">${esc(m.note)}</div></span></label>`).join("")}
         </div>
       </div>
       <div class="stack sticky">
@@ -665,7 +665,7 @@
         ${minShort ? `<div class="panel muted">Minimum order is ${rupee(c.min_order)}. Add ${rupee(c.min_order - b.items)} more.</div>` : ""}
         <div id="placeError"></div>
         <button class="btn block split" type="button" id="placeOrder" ${blocked ? "disabled" : ""}>
-          <span class="sm">${rupee(b.total)}<small>TOTAL</small></span><span>${!addr ? "Add an address" : "Place order ›"}</span>
+          <span class="sm">${rupee(b.total)}<small>TOTAL</small></span><span>${!addr ? "Add an address" : state.payment === "upi_online" ? "Place order & pay ›" : "Place order ›"}</span>
         </button>
       </div>
     </div>`;
@@ -730,6 +730,42 @@
     delivered: ["Delivered", "Delivered. Thank you!"]
   };
 
+  // ---------- pay online with UPI ----------
+  function upiLink(o) {
+    const c = state.config;
+    // Standard UPI payment link. The UPI ID keeps its "@" (some apps don't decode %40); no merchant
+    // fields, because personal/business UPI IDs without a gateway can be refused when they are present.
+    const enc = (v) => encodeURIComponent(v).replace(/%40/g, "@");
+    return `upi://pay?pa=${enc(c.upi_id)}&pn=${enc(c.upi_name)}&am=${Number(o.bill.total).toFixed(2)}&cu=INR&tn=${enc("Order " + o.number)}`;
+  }
+  function qrSvg(text) {
+    try {
+      const q = qrcode(0, "M");
+      q.addData(text);
+      q.make();
+      return q.createSvgTag({ cellSize: 5, margin: 3, scalable: true });
+    } catch (e) { return ""; }
+  }
+  function upiPanel(o) {
+    const c = state.config;
+    if (o.payment_method !== "upi_online" || o.status === "cancelled" || !c.upi_id) return "";
+    if (o.payment_status === "paid") return `<div class="panel upi-pay paid"><b>✅ Payment received</b><div class="muted">Thank you! ${rupee(o.bill.total)} paid by UPI.</div></div>`;
+    const link = upiLink(o);
+    return `<div class="panel upi-pay">
+      <h3>Pay ${rupee(o.bill.total)} with UPI</h3>
+      <p class="muted" style="margin:0 0 10px">Scan with any UPI app (Google Pay, PhonePe, Paytm, BHIM). The amount is filled in for you.</p>
+      <div class="upi-qr">${qrSvg(link)}</div>
+      <div class="upi-to"><span>To <b>${esc(c.upi_name)}</b></span><span class="upi-id">${esc(c.upi_id)} <button class="linkish" type="button" data-copy="${esc(c.upi_id)}">Copy</button></span></div>
+      <a class="btn block upi-app" href="${esc(link)}">⚡ Open UPI app to pay ${rupee(o.bill.total)}</a>
+      ${o.payment_ref
+        ? `<div class="saving" style="margin-top:12px">Payment reference <b>${esc(o.payment_ref)}</b> sent. We'll confirm it shortly.</div>`
+        : `<form id="utrForm" data-order="${o.id}" style="margin-top:12px">
+            <div class="field" style="margin-bottom:8px"><label for="utrIn">After paying, enter the UPI reference / UTR number</label>
+            <input id="utrIn" inputmode="numeric" maxlength="30" required placeholder="e.g. 412356789012"></div>
+            <div id="utrErr"></div><button class="btn ghost block" type="submit">I have paid</button></form>`}
+    </div>`;
+  }
+
   function viewOrder(o) {
     const c = state.config;
     const done = o.status === "delivered";
@@ -744,6 +780,7 @@
     return `<div class="checkout">
       <div class="stack">
         ${hero}
+        ${upiPanel(o)}
         ${cancelled ? "" : `<div class="map" aria-hidden="true">
           <div class="route"><i style="width:${((truck - 12) / 76) * 100}%"></i></div>
           <div class="pin" style="left:12%">🏪</div><div class="pin" style="left:88%">🏠</div>
@@ -761,7 +798,7 @@
           <div style="margin-top:8px">${o.items.map((i) => `<div class="line-item"><div class="pic">${pic(i)}</div><div class="info"><div>${esc(i.name)}</div><div>${esc(i.size)} × ${i.qty}</div></div><b>${rupee(i.price * i.qty)}</b></div>`).join("")}</div>
         </div>
         ${billPanel(Object.assign({}, o.bill))}
-        <div class="panel muted">Payment: ${esc(o.payment_label)} · ${o.payment_status === "paid" ? "Paid" : "To pay on delivery"}</div>
+        <div class="panel muted">Payment: ${esc(o.payment_label)} · ${o.payment_status === "paid" ? "<b style=\"color:var(--ok)\">Paid ✓</b>" : o.payment_method === "upi_online" ? (o.payment_ref ? "Checking your payment" : "Waiting for payment") : "To pay on delivery"}${o.status === "cancelled" && o.payment_status === "paid" ? "<br>Your refund will be sent to the same UPI account." : ""}</div>
         ${o.can_cancel ? `<button class="btn ghost block" type="button" data-cancel="${o.id}">Cancel order</button>` : ""}
         ${o.status === "delivered" ? `<div class="panel"><h3>Rate your items</h3>
           ${o.items.map((i) => `<div class="rate-row"><div class="grow">${esc(i.name)}</div><div class="star-pick" role="radiogroup" aria-label="Rate ${esc(i.name)}">${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="${i.my_rating >= n ? "on" : ""}" data-rate="${o.id}:${i.product_id}:${n}" aria-label="${n} star${n > 1 ? "s" : ""}">★</button>`).join("")}</div></div>`).join("")}
@@ -1126,6 +1163,24 @@
     }
   });
 
+  document.addEventListener("submit", async (e) => {
+    if (e.target.id !== "utrForm") return;
+    e.preventDefault();
+    const f = e.target;
+    const btn = f.querySelector("button");
+    btn.disabled = true;
+    try {
+      const o = await api("POST", `orders/${f.dataset.order}/payment-ref`, { ref: $("#utrIn").value });
+      $("#app").innerHTML = viewOrder(o);
+      toast("Thanks! We'll confirm your payment shortly.");
+    } catch (err) { btn.disabled = false; $("#utrErr").innerHTML = `<div class="notice warn">${esc(err.message)}</div>`; }
+  });
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-copy]");
+    if (!b) return;
+    const done = () => toast("UPI ID copied");
+    if (navigator.clipboard) navigator.clipboard.writeText(b.dataset.copy).then(done, () => toast(b.dataset.copy)); else toast(b.dataset.copy);
+  });
   document.addEventListener("change", (e) => {
     if (e.target.id === "sortSel") {
       const r = route();

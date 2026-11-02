@@ -219,6 +219,7 @@ function schema_upgrade(): array
         ['addresses', 'lng', 'DECIMAL(10,7) NULL'],
         ['orders', 'address_lat', 'DECIMAL(10,7) NULL'],
         ['orders', 'address_lng', 'DECIMAL(10,7) NULL'],
+        ['orders', 'payment_ref', "VARCHAR(40) NOT NULL DEFAULT ''"],
     ];
     foreach ($columns as [$table, $column, $type]) {
         if (!column_exists($table, $column)) {

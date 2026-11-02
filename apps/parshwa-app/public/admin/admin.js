@@ -207,7 +207,7 @@
             <td>${esc(o.customer.name || "—")}<div class="sub">${esc(o.customer.phone)}</div></td>
             <td class="hide-sm">${esc(o.slot)}</td>
             <td class="num">${rupee(o.total)}</td>
-            <td class="hide-sm">${esc(o.payment_label)}<div>${pill(o.payment_status, o.payment_status === "paid" ? "Paid" : "To collect")}</div></td>
+            <td class="hide-sm">${esc(o.payment_label)}<div>${o.payment_status === "paid" ? pill("paid", "Paid") : o.payment_ref ? pill("pending", "To verify") : pill("pending", o.payment_label.startsWith("UPI (paid") ? "Awaiting payment" : "To collect")}</div></td>
             <td>${pill(o.status)}</td>
           </tr>`).join("") : `<tr><td colspan="6" class="empty-row">No orders here.</td></tr>`}</tbody>
       </table></div>`;
@@ -247,13 +247,18 @@
           ${canCancel ? `<button class="btn ghost" type="button" data-status="cancelled" data-id="${o.id}">Cancel order</button>` : ""}
         </div>` : ""}
         ${o.status === "cancelled" && o.cancel_reason ? `<div class="notice warn">Cancelled: ${esc(o.cancel_reason)}</div>` : ""}
+        ${o.status === "cancelled" && o.payment_status === "paid" ? `<div class="notice warn">💸 This order was paid (${rupee(o.bill.total)}) and then cancelled. Refund the customer${o.payment_ref ? ` (UPI ref ${esc(o.payment_ref)})` : ""}.</div>` : ""}
+        ${o.payment_method === "upi_online" && o.payment_status !== "paid" && o.status !== "cancelled" ? (o.payment_ref
+          ? `<div class="notice">💳 Customer says they paid ${rupee(o.bill.total)} by UPI. Reference (UTR): <b>${esc(o.payment_ref)}</b>. Find it in your bank app, then tick <b>Payment received</b> below.</div>`
+          : `<div class="notice">⏳ Waiting for the customer to pay ${rupee(o.bill.total)} by UPI.</div>`) : ""}
         <div class="panel">
           <h3>Delivery</h3>
           <div class="kv"><span>Customer</span><span><b>${esc(o.customer.name || "—")}</b> · <a href="tel:+91${esc(o.customer.phone)}">${esc(o.customer.phone)}</a></span></div>
           <div class="kv"><span>Address</span><span style="text-align:right"><b>${esc(o.address.label)}</b>, ${esc(o.address.line)}<br><a class="no-print" href="${map}" target="_blank" rel="noopener">${o.address.lat != null ? "📍 Open exact location in Maps ↗" : "Open in Maps ↗"}</a></span></div>
           <div class="kv"><span>Delivery time</span><b>${esc(o.slot.label)}</b></div>
           ${o.note ? `<div class="kv"><span>Customer note</span><b>${esc(o.note)}</b></div>` : ""}
-          <div class="kv"><span>Payment</span><span>${esc(o.payment_label)} ${pill(o.payment_status, o.payment_status === "paid" ? "Paid" : "To collect " + rupee(o.bill.total))}</span></div>
+          <div class="kv"><span>Payment</span><span>${esc(o.payment_label)} ${pill(o.payment_status, o.payment_status === "paid" ? "Paid" : o.payment_ref ? "To verify" : "To collect " + rupee(o.bill.total))}</span></div>
+          ${o.payment_ref ? `<div class="kv"><span>UPI reference (UTR)</span><b>${esc(o.payment_ref)}</b></div>` : ""}
         </div>
         <div class="panel">
           <h3>Items (${o.item_count})</h3>
@@ -780,7 +785,7 @@
       const v = s[k];
       if (sp.type === "bool") return `<label class="switch" style="margin-bottom:12px"><input type="checkbox" name="${k}" ${v ? "checked" : ""}><i></i><span>${esc(sp.label)}</span></label>`;
       if (sp.type === "tips") return `<div class="field"><label for="s_${k}">${esc(sp.label)} (₹, comma separated)</label><input id="s_${k}" name="${k}" value="${esc(v.join(", "))}" placeholder="20, 30, 50"><span class="hint">Leave empty to turn tips off.</span></div>`;
-      if (sp.type === "str") return `<div class="field"><label for="s_${k}">${esc(sp.label)}</label><input id="s_${k}" name="${k}" maxlength="${sp.max}" value="${esc(v)}" ${extra}></div>`;
+      if (sp.type === "str" || sp.type === "upi") return `<div class="field"><label for="s_${k}">${esc(sp.label)}</label><input id="s_${k}" name="${k}" maxlength="${sp.max}" value="${esc(v)}" ${extra}></div>`;
       const step = sp.type === "money" ? "0.01" : "1";
       return `<div class="field"><label for="s_${k}">${esc(sp.label)}${sp.type === "money" ? " (₹)" : ""}</label><input id="s_${k}" name="${k}" type="number" step="${step}" min="${sp.min || 0}" max="${sp.max}" value="${esc(v)}" required ${extra}></div>`;
     };
@@ -803,7 +808,11 @@
           </div>
           <div class="panel"><h3>Payment</h3>
             ${field("cod_enabled")}${field("upi_on_delivery_enabled")}
-            <p class="muted" style="margin:0">Online payment (paying in the app) needs a payment gateway account such as Razorpay. Ask us to add it when you have one.</p>
+            <hr style="border:0;border-top:1px solid var(--line);margin:6px 0 14px">
+            ${field("upi_online_enabled")}
+            ${field("upi_id", 'placeholder="e.g. parshwatrading@okicici" autocomplete="off"')}
+            ${field("upi_name", 'placeholder="e.g. Parshwa Trading Company"')}
+            <p class="muted" style="margin:0">With this on, customers can pick <b>Pay now with UPI</b>. After ordering they see a QR code for the exact amount, pay in any UPI app, and send you the UPI reference (UTR). Check it in your bank app, then tick <b>Payment received</b> on the order. Automatic confirmation needs a payment gateway such as Razorpay.</p>
           </div>
         </div>
         <div class="save-bar"><button class="btn" type="submit">Save settings</button><div id="setErr" style="flex:1"></div></div>

@@ -27,6 +27,9 @@ function settings_spec(): array
         'slot_capacity' => ['default' => 20, 'type' => 'int', 'min' => 1, 'max' => 10000, 'label' => 'Orders per slot'],
         'cod_enabled' => ['default' => true, 'type' => 'bool', 'label' => 'Cash on delivery'],
         'upi_on_delivery_enabled' => ['default' => true, 'type' => 'bool', 'label' => 'UPI on delivery'],
+        'upi_online_enabled' => ['default' => false, 'type' => 'bool', 'label' => 'Pay online with UPI (QR)'],
+        'upi_id' => ['default' => '', 'type' => 'upi', 'max' => 100, 'label' => 'Company UPI ID'],
+        'upi_name' => ['default' => '', 'type' => 'str', 'max' => 60, 'label' => 'Name shown in UPI apps'],
     ];
 }
 
@@ -64,6 +67,13 @@ function settings_save(array $input): array
             case 'bool':
                 $clean[$k] = (bool) input_bool($input, $k);
                 break;
+            case 'upi':
+                $upi = strtolower((string) input_str($input, $k, $s['max'], false, $s['label']));
+                if ($upi !== '' && !preg_match('/^[a-z0-9._-]{2,256}@[a-z][a-z0-9.]{1,63}$/', $upi)) {
+                    fail(422, 'invalid', 'Enter a UPI ID like yourname@okicici.', ['field' => $k]);
+                }
+                $clean[$k] = $upi;
+                break;
             case 'money':
                 $clean[$k] = rupees(paise(input_num($input, $k, 0, $s['max'], true, $s['label'])));
                 break;
@@ -87,6 +97,9 @@ function settings_save(array $input): array
         }
     }
     $merged = array_merge(settings(true), $clean);
+    if ($merged['upi_online_enabled'] && $merged['upi_id'] === '') {
+        fail(422, 'invalid', 'Enter the company UPI ID to turn on online UPI payment.', ['field' => 'upi_id']);
+    }
     if ($merged['close_hour'] - $merged['open_hour'] < $merged['slot_hours']) {
         fail(422, 'invalid', 'Delivery hours must be at least one slot long.', ['field' => 'close_hour']);
     }
@@ -108,6 +121,9 @@ function public_settings(): array
 {
     $s = settings();
     $methods = [];
+    if ($s['upi_online_enabled'] && $s['upi_id'] !== '') {
+        $methods[] = ['id' => 'upi_online', 'title' => 'Pay now with UPI', 'note' => 'Scan the QR code or open any UPI app after placing the order'];
+    }
     if ($s['upi_on_delivery_enabled']) {
         $methods[] = ['id' => 'upi_on_delivery', 'title' => 'UPI on delivery', 'note' => 'Scan and pay when your order arrives'];
     }
@@ -130,12 +146,14 @@ function public_settings(): array
         'open_hour' => $s['open_hour'],
         'close_hour' => $s['close_hour'],
         'payment_methods' => $methods,
+        'upi_id' => $s['upi_online_enabled'] ? $s['upi_id'] : '',
+        'upi_name' => $s['upi_online_enabled'] ? ($s['upi_name'] ?: $s['company_name']) : '',
     ];
 }
 
 function payment_label(string $id): string
 {
-    return ['cod' => 'Cash on delivery', 'upi_on_delivery' => 'UPI on delivery'][$id] ?? $id;
+    return ['cod' => 'Cash on delivery', 'upi_on_delivery' => 'UPI on delivery', 'upi_online' => 'UPI (paid online)'][$id] ?? $id;
 }
 
 // ---------------------------------------------------------------- charges

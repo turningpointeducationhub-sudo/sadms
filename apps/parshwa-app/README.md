@@ -104,6 +104,10 @@ Limits: 5 codes per number per hour and 5 wrong tries per code. Codes expire aft
 - Orders keep a copy of each item's name and price at the time of ordering, so later price changes don't alter old orders.
 - Customers only ever see their own orders and addresses. Admin pages need an admin login, which locks for 15 minutes after 5 wrong passwords.
 
+## Pay online with UPI (QR)
+
+Turn it on in **Admin → Settings → Payment**: tick "Pay online with UPI (QR)", enter the company UPI ID (e.g. `yourname@okicici`) and the name shown in UPI apps. Customers then see **Pay now with UPI** at checkout. After ordering they get a QR code for the exact amount (any UPI app can scan it) and, on phones, an **Open UPI app** button. They enter the UPI reference (UTR) after paying. The order shows **To verify** in the admin panel. Check the UTR in the bank app, then tick **Payment received**. There is no automatic confirmation without a payment gateway (Razorpay etc.). The QR code is made in the browser with the MIT-licensed `qrcode-generator` (public/vendor/qrcode.js).
+
 ## Not included yet
 
 - **Online payment** in the app needs a payment gateway account (e.g. Razorpay). Until then customers pay cash or UPI when the order arrives.

@@ -294,6 +294,33 @@ check('settings save', $s === 200 && $st['settings']['delivery_fee'] === 25 && $
 check('closed store refuses orders', $s === 409 && $e['message'] === 'Closed for Diwali', $e);
 api('PUT', '/admin/settings', ['accepting_orders' => true], $at);
 
+// online UPI
+[$s, $cfg] = api('GET', '/config');
+check('upi online off by default', !in_array('upi_online', array_column($cfg['payment_methods'], 'id'), true) && $cfg['upi_id'] === '', $cfg['payment_methods']);
+[$s, , $e] = api('PUT', '/admin/settings', ['upi_online_enabled' => true], $at);
+check('upi online needs an id', $s === 422, $e);
+[$s, , $e] = api('PUT', '/admin/settings', ['upi_id' => 'not a upi'], $at);
+check('bad upi id rejected', $s === 422, $e);
+[$s] = api('PUT', '/admin/settings', ['upi_online_enabled' => true, 'upi_id' => 'ParshwaTrading@OKICICI', 'upi_name' => 'Parshwa Trading Co'], $at);
+[$s, $cfg] = api('GET', '/config');
+check('upi online on', in_array('upi_online', array_column($cfg['payment_methods'], 'id'), true) && $cfg['upi_id'] === 'parshwatrading@okicici' && $cfg['upi_name'] === 'Parshwa Trading Co', $cfg);
+[$s, $ou] = api('POST', '/orders', $order(['payment_method' => 'upi_online', 'tip' => 0, 'items' => [['product_id' => $munch['id'], 'qty' => 2]]]), $tok);
+check('order with online upi', $s === 200 && $ou['payment_method'] === 'upi_online' && $ou['payment_status'] === 'pending' && $ou['payment_ref'] === '', $ou);
+[$s, , $e] = api('POST', "/orders/{$ou['id']}/payment-ref", ['ref' => '12'], $tok);
+check('short utr rejected', $s === 422, $e);
+[$s, $ou2] = api('POST', "/orders/{$ou['id']}/payment-ref", ['ref' => '4123 5678 9012'], $tok);
+check('utr saved', $s === 200 && $ou2['payment_ref'] === '412356789012' && $ou2['payment_status'] === 'pending', $ou2);
+[$s, , $e] = api('POST', "/orders/{$o['id']}/payment-ref", ['ref' => '412356789012'], $tok);
+check('utr only for online upi', $s === 409, $e);
+[, $ol2] = api('GET', '/admin/orders?status=open', null, $at);
+$row = array_values(array_filter($ol2['orders'], fn($x) => $x['id'] === $ou['id']))[0];
+check('admin sees utr', $row['payment_ref'] === '412356789012', $row);
+[$s, $paid] = api('PATCH', "/admin/orders/{$ou['id']}", ['payment_status' => 'paid'], $at);
+check('admin marks paid', $s === 200 && $paid['payment_status'] === 'paid', $paid);
+[$s, , $e] = api('POST', "/orders/{$ou['id']}/payment-ref", ['ref' => '999999999999'], $tok);
+check('no utr after paid', $s === 409, $e);
+api('POST', "/orders/{$ou['id']}/cancel", [], $tok);
+
 // customers
 [$s, $cl] = api('GET', '/admin/customers', null, $at);
 check('customers', $s === 200 && count($cl['customers']) === 2, $cl);

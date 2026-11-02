@@ -11,7 +11,7 @@ const ORDER_FLOW = [
     'cancelled' => [],
 ];
 const CUSTOMER_CAN_CANCEL = ['placed', 'confirmed'];
-const PAYMENT_METHODS = ['cod', 'upi_on_delivery'];
+const PAYMENT_METHODS = ['cod', 'upi_on_delivery', 'upi_online'];
 
 function status_label(string $s): string
 {
@@ -197,6 +197,7 @@ function order_out(array $o, bool $admin = false): array
         'payment_method' => $o['payment_method'],
         'payment_label' => payment_label($o['payment_method']),
         'payment_status' => $o['payment_status'],
+        'payment_ref' => (string) ($o['payment_ref'] ?? ''),
         'address' => [
             'label' => $o['address_label'], 'line' => $o['address_line'],
             'lat' => isset($o['address_lat']) ? (float) $o['address_lat'] : null,

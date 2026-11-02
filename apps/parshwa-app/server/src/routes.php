@@ -65,6 +65,23 @@ function routes(): array
             return ['orders' => array_map('order_out', all('SELECT * FROM orders WHERE customer_id = ? ORDER BY id DESC LIMIT 50', [$c['id']]))];
         }],
         ['GET', '/orders/{id}', fn($id) => order_out(customer_order($id))],
+        // Customer paid by UPI QR: they send the UPI reference (UTR) so the shop can match it in its bank app.
+        ['POST', '/orders/{id}/payment-ref', function ($id) {
+            $o = customer_order($id);
+            if ($o['payment_method'] !== 'upi_online') {
+                fail(409, 'invalid', 'This order is not paid online.');
+            }
+            if ($o['status'] === 'cancelled' || $o['payment_status'] === 'paid') {
+                fail(409, 'invalid', $o['payment_status'] === 'paid' ? 'This order is already paid.' : 'This order was cancelled.');
+            }
+            $ref = strtoupper(preg_replace('/\s+/', '', (string) (body()['ref'] ?? '')));
+            if (!preg_match('/^[A-Z0-9]{6,30}$/', $ref)) {
+                fail(422, 'invalid', 'Enter the UPI reference / UTR number from your UPI app (usually 12 digits).', ['field' => 'ref']);
+            }
+            q('UPDATE orders SET payment_ref = ?, updated_at = ? WHERE id = ?', [$ref, now(), $o['id']]);
+            insert('order_events', ['order_id' => $o['id'], 'status' => $o['status'], 'note' => "UPI payment reported, ref $ref", 'actor' => 'customer', 'created_at' => now()]);
+            return order_out(order_load((int) $o['id']));
+        }],
         ['POST', '/orders/{id}/ratings', function ($id) {
             $o = customer_order($id);
             if ($o['status'] !== 'delivered') {
@@ -329,6 +346,7 @@ function admin_order_row(array $o): array
         'total' => rupees((int) $o['total_paise']),
         'payment_label' => payment_label($o['payment_method']),
         'payment_status' => $o['payment_status'],
+        'payment_ref' => (string) ($o['payment_ref'] ?? ''),
         'delivery_partner' => $o['delivery_partner'],
         'created_at' => $o['created_at'],
     ];
