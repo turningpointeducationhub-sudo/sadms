@@ -200,12 +200,29 @@ function routes(): array
         ['GET', '/admin/categories', function () { require_admin(); return ['categories' => admin_categories()]; }],
         ['POST', '/admin/categories', function () { require_admin(); return category_save(null, body()); }],
         ['PATCH', '/admin/categories/{id}', function ($id) { require_admin(); return category_save($id, body()); }],
+        ['POST', '/admin/categories/{id}/image', function ($id) {
+            require_admin();
+            $c = one('SELECT * FROM categories WHERE id = ?', [$id]) ?? fail(404, 'not_found', 'Category not found.');
+            $name = save_uploaded_image('c' . $id);
+            product_image_delete_file($c['image'] ?? null);
+            q('UPDATE categories SET image = ? WHERE id = ?', [$name, $id]);
+            return category_save($id, []);
+        }],
+        ['DELETE', '/admin/categories/{id}/image', function ($id) {
+            require_admin();
+            $c = one('SELECT * FROM categories WHERE id = ?', [$id]) ?? fail(404, 'not_found', 'Category not found.');
+            product_image_delete_file($c['image'] ?? null);
+            q('UPDATE categories SET image = NULL WHERE id = ?', [$id]);
+            return category_save($id, []);
+        }],
         ['DELETE', '/admin/categories/{id}', function ($id) {
             require_admin();
             if ((int) scalar('SELECT COUNT(*) FROM products WHERE category_id = ?', [$id])) {
                 fail(409, 'in_use', 'Move or delete the products in this category first.');
             }
+            $c = one('SELECT * FROM categories WHERE id = ?', [$id]);
             q('DELETE FROM categories WHERE id = ?', [$id]);
+            product_image_delete_file($c['image'] ?? null);
             return ['ok' => true];
         }],
 
@@ -443,6 +460,15 @@ function product_image_upload(int $id): array
     if (!$p) {
         fail(404, 'not_found', 'Product not found.');
     }
+    $name = save_uploaded_image('p' . $p['id']);
+    product_image_delete_file($p['image']);
+    q('UPDATE products SET image = ?, updated_at = ? WHERE id = ?', [$name, now(), $id]);
+    return one('SELECT * FROM products WHERE id = ?', [$id]);
+}
+
+/** Checks and saves the uploaded "image" file; returns the new file name. */
+function save_uploaded_image(string $prefix): string
+{
     $f = $_FILES['image'] ?? null;
     if (!$f || !is_array($f) || ($f['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
         $err = $f['error'] ?? UPLOAD_ERR_NO_FILE;
@@ -461,14 +487,12 @@ function product_image_upload(int $id): array
         fail(500, 'storage', 'The photo folder could not be created.');
     }
     protect_uploads_dir($dir);
-    $name = $p['id'] . '-' . bin2hex(random_bytes(8)) . '.' . $types[$info[2]];
+    $name = $prefix . '-' . bin2hex(random_bytes(8)) . '.' . $types[$info[2]];
     $ok = is_uploaded_file($f['tmp_name']) ? move_uploaded_file($f['tmp_name'], "$dir/$name") : rename($f['tmp_name'], "$dir/$name");
     if (!$ok) {
         fail(500, 'storage', 'The photo could not be saved.');
     }
-    product_image_delete_file($p['image']);
-    q('UPDATE products SET image = ?, updated_at = ? WHERE id = ?', [$name, now(), $id]);
-    return one('SELECT * FROM products WHERE id = ?', [$id]);
+    return $name;
 }
 
 /** The photos folder must never run code, even if someone manages to upload a script. */

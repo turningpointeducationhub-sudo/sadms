@@ -307,6 +307,15 @@ if ($im) {
         'header' => "Content-Type: multipart/form-data; boundary=$boundary\r\nAuthorization: Bearer $at", 'content' => $bodyRaw]]);
     $r = json_decode(file_get_contents("$base/admin/products/{$tea['id']}/image", false, $ctx), true);
     check('image upload', isset($r['data']['image_url']) && str_starts_with($r['data']['image_url'], '/uploads/products/'), $r);
+    $ctx = stream_context_create(['http' => ['method' => 'POST', 'ignore_errors' => true,
+        'header' => "Content-Type: multipart/form-data; boundary=$boundary\r\nAuthorization: Bearer $at", 'content' => $bodyRaw]]);
+    $r = json_decode(file_get_contents("$base/admin/categories/$catId/image", false, $ctx), true);
+    check('category photo upload', isset($r['data']['image_url']) && str_starts_with($r['data']['image_url'], '/uploads/products/c'), $r);
+    [, $cat7] = api('GET', '/catalog');
+    $c7 = array_values(array_filter($cat7['categories'], fn($c) => $c['id'] === $catId))[0];
+    check('category photo in shop', $c7['image_url'] === $r['data']['image_url'], $c7);
+    [$s, $cr] = api('DELETE', "/admin/categories/$catId/image", null, $at);
+    check('category photo remove', $s === 200 && $cr['image_url'] === null, $cr);
 } else {
     check('image upload (gd missing, skipped)', true);
 }

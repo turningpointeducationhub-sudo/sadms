@@ -274,7 +274,7 @@
       <section class="section">
         <div class="section-head"><h2>Shop by category</h2></div>
         <div class="cat-grid">
-          ${state.categories.map((cat) => `<a class="cat-tile" href="#/c/${cat.id}"><div class="pic" style="background:${esc(cat.tint)}">${esc(cat.emoji)}</div><span>${esc(cat.name)}</span></a>`).join("")}
+          ${state.categories.map((cat) => `<a class="cat-tile" href="#/c/${cat.id}"><div class="pic" style="background:${esc(cat.tint)}">${pic(cat)}</div><span>${esc(cat.name)}</span></a>`).join("")}
         </div>
       </section>
       ${brands.length ? `<section class="section">
@@ -311,7 +311,7 @@
     };
     return `${storeNotice()}<div class="cat-layout">
       <nav class="subnav" aria-label="Brands">
-        ${navBtn("", "All", esc(c.emoji))}
+        ${navBtn("", "All", pic(c))}
         ${brands.map((b) => navBtn(b, b, pic(inCat.find((p) => p.brand === b)))).join("")}
       </nav>
       <div>

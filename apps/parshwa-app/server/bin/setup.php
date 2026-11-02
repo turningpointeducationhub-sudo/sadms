@@ -22,6 +22,10 @@ $opts = getopt('', ['admin:', 'password:', 'name:', 'no-sample']);
 
 $created = schema_install();
 echo $created ? 'Created tables: ' . implode(', ', $created) . "\n" : "Tables already exist.\n";
+$upgraded = schema_upgrade();
+if ($upgraded) {
+    echo 'Updated database: added ' . implode(', ', $upgraded) . "\n";
+}
 
 $uploads = (string) cfg('uploads_dir', '');
 if ($uploads !== '') {

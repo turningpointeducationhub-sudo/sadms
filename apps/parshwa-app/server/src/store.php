@@ -257,6 +257,7 @@ function category_out(array $c, bool $admin = false): array
         'name' => $c['name'],
         'emoji' => $c['emoji'],
         'tint' => $c['tint'],
+        'image_url' => image_url($c['image'] ?? null),
     ];
     if ($admin) {
         $out['sort_order'] = (int) $c['sort_order'];

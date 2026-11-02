@@ -373,3 +373,4 @@ main { max-width: 1240px; margin: 0 auto; padding: 20px 16px 120px; outline: non
 .account-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .chip:disabled { opacity: .45; cursor: not-allowed; text-decoration: line-through; }
 .opt .icon-btn { flex-shrink: 0; }
+.cat-tile .pic { overflow: hidden; } .cat-tile .pic img { width: 100%; height: 100%; object-fit: cover; }

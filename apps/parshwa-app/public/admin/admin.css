@@ -143,3 +143,4 @@ table.t .chk input { width: 18px; height: 18px; accent-color: var(--brand); }
 .form-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .form-grid > *, .field input, .field select, .field textarea { min-width: 0; width: 100%; }
 @media (max-width: 900px) { .form-grid { grid-template-columns: minmax(0, 1fr); } }
+.ph-empty { font-size: 26px; opacity: .45; }

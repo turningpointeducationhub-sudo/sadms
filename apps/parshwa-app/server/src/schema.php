@@ -84,6 +84,7 @@ function schema_install(): array
                 name VARCHAR(80) NOT NULL,
                 emoji VARCHAR(16) NOT NULL DEFAULT '📦',
                 tint VARCHAR(16) NOT NULL DEFAULT '#eef3fc',
+                image VARCHAR(200) NULL,
                 sort_order INT NOT NULL DEFAULT 0,
                 active TINYINT NOT NULL DEFAULT 1,
                 UNIQUE (name)
@@ -189,6 +190,30 @@ function schema_install(): array
         $created[] = $name;
     }
     return $created;
+}
+
+/** Changes for databases created by an earlier version. Safe to run again. */
+function schema_upgrade(): array
+{
+    $done = [];
+    if (!column_exists('categories', 'image')) {
+        db()->exec('ALTER TABLE categories ADD COLUMN image VARCHAR(200) NULL');
+        $done[] = 'categories.image';
+    }
+    return $done;
+}
+
+function column_exists(string $table, string $column): bool
+{
+    if (is_sqlite()) {
+        foreach (all("PRAGMA table_info($table)") as $c) {
+            if ($c['name'] === $column) {
+                return true;
+            }
+        }
+        return false;
+    }
+    return (bool) scalar('SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?', [$table, $column]);
 }
 
 function table_exists(string $name): bool

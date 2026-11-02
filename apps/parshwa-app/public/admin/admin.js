@@ -404,16 +404,55 @@
     }));
   };
 
+  // Photo box used in the product and category forms. New items: the photo is uploaded right after saving.
+  function photoPicker(item, tint) {
+    const has = item && item.image_url;
+    return `<div class="photo-row" style="margin-bottom:14px">
+      <div class="thumbcell" id="phPrev" ${tint ? `style="background:${esc(tint)}"` : ""}>${has ? `<img src="${esc(item.image_url)}" alt="">` : `<span class="ph-empty">📷</span>`}</div>
+      <div><label class="btn sm ghost" style="cursor:pointer">📷 <span id="phLabel">${has ? "Change photo" : "Add photo"}</span><input type="file" id="photoIn" accept="image/jpeg,image/png,image/webp,.heic,.heif" hidden></label>
+      ${has ? `<button class="btn sm ghost" type="button" id="photoDel">Remove</button>` : ""}
+      <div class="hint muted" style="font-size:12px;margin-top:4px">JPG, PNG or WebP. Square photos look best. Big phone photos are made smaller automatically.</div></div></div>`;
+  }
+  // Returns () => the photo chosen for a new item (or null).
+  function bindPhotoPicker({ id, uploadPath, deletePath, onDone, errBox }) {
+    let pending = null;
+    const input = $("#photoIn");
+    input.addEventListener("change", async () => {
+      const file = input.files[0];
+      if (!file) return;
+      try {
+        const ready = await prepareImage(file);
+        if (!id) { // not saved yet: preview now, upload after saving
+          pending = ready;
+          $("#phPrev").innerHTML = `<img src="${URL.createObjectURL(ready)}" alt="">`;
+          $("#phLabel").textContent = "Change photo";
+          return;
+        }
+        const fd = new FormData(); fd.append("image", ready);
+        await api("POST", uploadPath(id), fd, true);
+        toast("Photo saved"); onDone();
+      } catch (err) { formError(errBox(), err.message); }
+    });
+    const del = $("#photoDel");
+    if (del) del.addEventListener("click", async () => {
+      try { await api("DELETE", deletePath(id)); toast("Photo removed"); onDone(); }
+      catch (err) { formError(errBox(), err.message); }
+    });
+    return () => pending;
+  }
+  async function uploadPending(file, path) {
+    if (!file) return;
+    const fd = new FormData(); fd.append("image", file);
+    await api("POST", path, fd, true);
+  }
+
   function productForm(p) {
     const isNew = !p;
     p = p || { sku: "", name: "", brand: "", size: "", price: "", mrp: "", stock: 0, emoji: "📦", active: true, category_id: state.categories[0] ? state.categories[0].id : "" };
     if (!state.categories.length) return `<h2>Add a category first</h2><p class="muted">Products belong to a category.</p><a class="btn" href="#/categories" data-close-modal>Go to categories</a>`;
     return `<h2>${isNew ? "Add product" : "Edit product"}</h2>
       <form id="prodForm">
-        ${isNew ? "" : `<div class="photo-row" style="margin-bottom:14px">${thumb(p)}
-          <div><label class="btn sm ghost" style="cursor:pointer">📷 ${p.image_url ? "Change photo" : "Add photo"}<input type="file" id="photoIn" accept="image/jpeg,image/png,image/webp" hidden></label>
-          ${p.image_url ? `<button class="btn sm ghost" type="button" id="photoDel">Remove</button>` : ""}
-          <div class="hint muted" style="font-size:12px;margin-top:4px">JPG, PNG or WebP, up to 3 MB. Square photos look best.</div></div></div>`}
+        ${photoPicker(isNew ? null : p)}
         <div class="form-grid">
           <div class="field full"><label for="pName">Name</label><input id="pName" name="name" required maxlength="150" value="${esc(p.name)}"></div>
           <div class="field"><label for="pSku">Product code</label><input id="pSku" name="sku" required maxlength="40" value="${esc(p.sku)}" placeholder="e.g. BEV-0004"></div>
@@ -423,7 +462,6 @@
           <div class="field"><label for="pPrice">Selling price (₹)</label><input id="pPrice" name="price" type="number" step="0.01" min="0.01" required value="${esc(p.price)}"></div>
           <div class="field"><label for="pMrp">MRP (₹)</label><input id="pMrp" name="mrp" type="number" step="0.01" min="0.01" value="${esc(p.mrp)}" placeholder="Same as price if empty"></div>
           <div class="field"><label for="pStock">Stock</label><input id="pStock" name="stock" type="number" step="1" min="0" required value="${esc(p.stock)}"></div>
-          <div class="field"><label for="pEmoji">Icon (used when there is no photo)</label><input id="pEmoji" name="emoji" maxlength="16" value="${esc(p.emoji)}"></div>
         </div>
         <label class="switch" style="margin-bottom:14px"><input type="checkbox" name="active" ${p.active ? "checked" : ""}><i></i><span>Show in shop</span></label>
         <div id="prodErr"></div>
@@ -434,40 +472,35 @@
       </form>`;
   }
   function bindProductForm(p) {
+    const pendingPhoto = bindPhotoPicker({
+      id: p ? p.id : null,
+      uploadPath: (id) => `admin/products/${id}/image`,
+      deletePath: (id) => `admin/products/${id}/image`,
+      onDone: async () => { await loadProducts(); editProduct(p.id); render(); },
+      errBox: () => $("#prodErr")
+    });
     $("#prodForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const f = new FormData(e.target);
       const body = {
         name: f.get("name"), sku: f.get("sku"), category_id: Number(f.get("category_id")), brand: f.get("brand"), size: f.get("size"),
-        price: f.get("price"), mrp: f.get("mrp") || null, stock: f.get("stock"), emoji: f.get("emoji"), active: !!f.get("active")
+        price: f.get("price"), mrp: f.get("mrp") || null, stock: f.get("stock"), active: !!f.get("active")
       };
       const btn = e.target.querySelector("button[type=submit]");
       btn.disabled = true;
       try {
         const saved = await api(p ? "PATCH" : "POST", "admin/products" + (p ? "/" + p.id : ""), body);
-        toast(p ? "Product saved" : "Product added. You can now add a photo.");
-        if (p) closeModal(); else { await loadProducts(); editProduct(saved.id); }
+        try { await uploadPending(pendingPhoto(), `admin/products/${saved.id}/image`); }
+        catch (err) { toast("Product added, but the photo failed: " + err.message); }
+        toast(p ? "Product saved" : "Product added");
+        closeModal();
         render();
       } catch (err) { btn.disabled = false; formError($("#prodErr"), err.message); }
-    });
-    const photo = $("#photoIn");
-    if (photo) photo.addEventListener("change", async () => {
-      if (!photo.files[0]) return;
-      const fd = new FormData();
-      try {
-        fd.append("image", await prepareImage(photo.files[0]));
-        await api("POST", `admin/products/${p.id}/image`, fd, true); toast("Photo saved"); await loadProducts(); editProduct(p.id); render(); }
-      catch (err) { formError($("#prodErr"), err.message); }
     });
     const prodDel = $("#prodDel");
     if (prodDel) prodDel.addEventListener("click", async () => {
       if (!confirm(`Delete "${p.name}"? This cannot be undone.`)) return;
       try { await api("DELETE", "admin/products/" + p.id); closeModal(); toast("Product deleted"); render(); }
-      catch (err) { formError($("#prodErr"), err.message); }
-    });
-    const del = $("#photoDel");
-    if (del) del.addEventListener("click", async () => {
-      try { await api("DELETE", `admin/products/${p.id}/image`); toast("Photo removed"); await loadProducts(); editProduct(p.id); render(); }
       catch (err) { formError($("#prodErr"), err.message); }
     });
   }
@@ -648,7 +681,7 @@
         <thead><tr><th></th><th>Name</th><th class="num">Products</th><th class="num hide-sm">Order</th><th>In shop</th><th></th></tr></thead>
         <tbody>${d.categories.length ? d.categories.map((c) => `
           <tr>
-            <td><div class="thumbcell" style="background:${esc(c.tint)}">${esc(c.emoji)}</div></td>
+            <td><div class="thumbcell" style="background:${esc(c.tint)}">${c.image_url ? `<img src="${esc(c.image_url)}" alt="">` : esc(c.emoji)}</div></td>
             <td><b>${esc(c.name)}</b></td>
             <td class="num"><a href="#/products?cat=${c.id}">${c.product_count}</a></td>
             <td class="num hide-sm">${c.sort_order}</td>
@@ -669,21 +702,30 @@
     c = c || { name: "", emoji: "📦", tint: "#eef3fc", sort_order: 100, active: true };
     openModal(`<h2>${isNew ? "Add category" : "Edit category"}</h2>
       <form id="catForm">
+        ${photoPicker(isNew ? null : c, c.tint)}
         <div class="field"><label for="cName">Name</label><input id="cName" name="name" required maxlength="80" value="${esc(c.name)}"></div>
         <div class="form-grid">
-          <div class="field"><label for="cEmoji">Icon</label><input id="cEmoji" name="emoji" maxlength="16" value="${esc(c.emoji)}"></div>
-          <div class="field"><label for="cTint">Tile colour</label><input id="cTint" name="tint" type="color" value="${esc(c.tint)}" style="height:46px;padding:4px"></div>
+          <div class="field"><label for="cTint">Tile colour (behind the photo)</label><input id="cTint" name="tint" type="color" value="${esc(c.tint)}" style="height:46px;padding:4px"></div>
           <div class="field"><label for="cSort">Order</label><input id="cSort" name="sort_order" type="number" step="1" value="${esc(c.sort_order)}"></div>
         </div>
         <div id="catErr"></div>
         <div class="od-actions"><button class="btn" type="submit">${isNew ? "Add category" : "Save"}</button>
         ${isNew ? "" : `<button class="btn ghost" type="button" id="catDel">Delete</button>`}</div>
       </form>`);
+    const pendingPhoto = bindPhotoPicker({
+      id: isNew ? null : c.id,
+      uploadPath: (id) => `admin/categories/${id}/image`,
+      deletePath: (id) => `admin/categories/${id}/image`,
+      onDone: async () => { const d = await api("GET", "admin/categories"); state.categories = d.categories; editCategory(d.categories.find((x) => x.id === c.id)); render(); },
+      errBox: () => $("#catErr")
+    });
     $("#catForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const f = new FormData(e.target);
       try {
-        await api(isNew ? "POST" : "PATCH", "admin/categories" + (isNew ? "" : "/" + c.id), { name: f.get("name"), emoji: f.get("emoji"), tint: f.get("tint"), sort_order: Number(f.get("sort_order") || 0) });
+        const saved = await api(isNew ? "POST" : "PATCH", "admin/categories" + (isNew ? "" : "/" + c.id), { name: f.get("name"), tint: f.get("tint"), sort_order: Number(f.get("sort_order") || 0) });
+        try { await uploadPending(pendingPhoto(), `admin/categories/${saved.id}/image`); }
+        catch (err) { toast("Category saved, but the photo failed: " + err.message); }
         closeModal(); toast("Saved"); render();
       } catch (err) { formError($("#catErr"), err.message); }
     });
