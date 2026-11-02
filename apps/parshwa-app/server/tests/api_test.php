@@ -236,6 +236,26 @@ $teaAfter = array_values(array_filter($pl2['products'], fn($p) => $p['sku'] === 
 check('import updated price', $teaAfter['price'] === 170, $teaAfter);
 check('import made category', in_array('Fresh Category', array_column($pl2['categories'], 'name'), true));
 
+// delete
+[$s, $pl3] = api('GET', '/admin/products', null, $at);
+$byId = array_column($pl3['products'], null, 'id');
+check('can_delete flags', $byId[$tea['id']]['can_delete'] === false && $byId[$np['id']]['can_delete'] === true, [$byId[$tea['id']]['can_delete'] ?? null, $byId[$np['id']]['can_delete'] ?? null]);
+[$s, , $e] = api('DELETE', "/admin/products/{$tea['id']}", null, $at);
+check('ordered product cannot be deleted', $s === 409 && $e['code'] === 'has_orders', $e);
+[$s] = api('DELETE', "/admin/products/{$np['id']}", null, $at);
+[$s2] = api('PATCH', "/admin/products/{$np['id']}", ['stock' => 1], $at);
+check('product deleted', $s === 200 && $s2 === 404, [$s, $s2]);
+$imp1 = array_values(array_filter($pl3['products'], fn($p) => $p['sku'] === 'IMP-1'))[0];
+[$s, $bk] = api('POST', '/admin/products/bulk', ['action' => 'hide', 'ids' => [$imp1['id'], $munch['id']]], $at);
+check('bulk hide', $s === 200 && $bk['done'] === 2, $bk);
+[, $cat6] = api('GET', '/catalog');
+check('bulk hidden not in shop', !in_array($munch['id'], array_column($cat6['products'], 'id'), true));
+[$s, $bk] = api('POST', '/admin/products/bulk', ['action' => 'delete', 'ids' => [$imp1['id'], $tea['id'], $munch['id']]], $at);
+check('bulk delete skips ordered', $s === 200 && $bk['done'] === 1 && count($bk['skipped']) === 2, $bk);
+[$s, , $e] = api('POST', '/admin/products/bulk', ['action' => 'explode', 'ids' => [1]], $at);
+check('bulk bad action', $s === 422, $e);
+api('POST', '/admin/products/bulk', ['action' => 'show', 'ids' => [$munch['id']]], $at);
+
 // categories
 [$s, $nc] = api('POST', '/admin/categories', ['name' => 'Frozen', 'emoji' => '🧊'], $at);
 check('category create', $s === 200 && $nc['name'] === 'Frozen', $nc);

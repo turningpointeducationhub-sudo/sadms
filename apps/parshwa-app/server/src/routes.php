@@ -159,7 +159,7 @@ function routes(): array
         ['GET', '/admin/products', function () {
             require_admin();
             return [
-                'products' => array_map(fn($p) => product_out($p, true), all('SELECT * FROM products ORDER BY sort_order, name')),
+                'products' => array_map(fn($p) => product_out($p, true), all('SELECT p.*, (SELECT COUNT(*) FROM order_items oi WHERE oi.product_id = p.id) AS order_lines FROM products p ORDER BY p.sort_order, p.name')),
                 'categories' => admin_categories(),
             ];
         }],
@@ -170,6 +170,16 @@ function routes(): array
         ['PATCH', '/admin/products/{id}', function ($id) {
             require_admin();
             return product_out(product_save($id, body()), true);
+        }],
+        ['DELETE', '/admin/products/{id}', function ($id) {
+            require_admin();
+            $p = one('SELECT * FROM products WHERE id = ?', [$id]) ?? fail(404, 'not_found', 'Product not found.');
+            product_delete($p);
+            return ['ok' => true];
+        }],
+        ['POST', '/admin/products/bulk', function () {
+            require_admin();
+            return products_bulk(body());
         }],
         ['POST', '/admin/products/{id}/image', function ($id) {
             require_admin();
@@ -521,4 +531,47 @@ function products_import($rows): array
         }
     }
     return ['created' => $created, 'updated' => $updated, 'errors' => array_slice($errors, 0, 200), 'error_count' => count($errors)];
+}
+
+/** Deletes a product that has never been ordered (ordered products keep their history; hide those instead). */
+function product_delete(array $p): void
+{
+    if ((int) scalar('SELECT COUNT(*) FROM order_items WHERE product_id = ?', [$p['id']]) > 0) {
+        fail(409, 'has_orders', '"' . $p['name'] . '" has been ordered before, so it can\'t be deleted. Hide it from the shop instead.');
+    }
+    q('DELETE FROM products WHERE id = ?', [$p['id']]);
+    product_image_delete_file($p['image']);
+}
+
+/** Hide, show or delete several products at once. */
+function products_bulk(array $b): array
+{
+    $action = $b['action'] ?? '';
+    if (!in_array($action, ['hide', 'show', 'delete'], true)) {
+        fail(422, 'invalid', 'Choose hide, show or delete.');
+    }
+    $ids = $b['ids'] ?? null;
+    if (!is_array($ids) || !$ids || count($ids) > 1000) {
+        fail(422, 'invalid', 'Select at least one product.');
+    }
+    $done = 0;
+    $skipped = [];
+    foreach (array_unique(array_map('intval', $ids)) as $id) {
+        $p = one('SELECT * FROM products WHERE id = ?', [$id]);
+        if (!$p) {
+            continue;
+        }
+        if ($action === 'delete') {
+            try {
+                product_delete($p);
+                $done++;
+            } catch (ApiError $e) {
+                $skipped[] = $p['name'];
+            }
+        } else {
+            q('UPDATE products SET active = ?, updated_at = ? WHERE id = ?', [$action === 'show' ? 1 : 0, now(), $id]);
+            $done++;
+        }
+    }
+    return ['done' => $done, 'skipped' => $skipped];
 }

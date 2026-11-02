@@ -243,6 +243,9 @@ function product_out(array $p, bool $admin = false): array
         $out['active'] = (bool) $p['active'];
         $out['sort_order'] = (int) $p['sort_order'];
         $out['updated_at'] = $p['updated_at'];
+        if (array_key_exists('order_lines', $p)) {
+            $out['can_delete'] = (int) $p['order_lines'] === 0;
+        }
     }
     return $out;
 }

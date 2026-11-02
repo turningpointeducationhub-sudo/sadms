@@ -323,6 +323,7 @@
         <div class="actions">
           <button class="btn sm ghost" type="button" id="exportCsv">⬇ Export CSV</button>
           <button class="btn sm ghost" type="button" id="importCsv">⬆ Import CSV</button>
+          <button class="btn sm ghost" type="button" id="bulkPhotos">📷 Bulk photos</button>
           <button class="btn sm" type="button" data-new-product>+ Add product</button>
         </div></div>
       <form class="filters" id="prodFilters">
@@ -331,10 +332,17 @@
         <select name="show" aria-label="Show"><option value="">All products</option><option value="low" ${show === "low" ? "selected" : ""}>Low stock</option><option value="hidden" ${show === "hidden" ? "selected" : ""}>Hidden from shop</option></select>
         <button class="btn sm" type="submit">Filter</button>
       </form>
+      <div class="bulk-bar" id="bulkBar" hidden>
+        <b id="bulkCount"></b>
+        <button class="btn sm ghost" type="button" data-bulk="hide">Hide from shop</button>
+        <button class="btn sm ghost" type="button" data-bulk="show">Show in shop</button>
+        <button class="btn sm danger" type="button" data-bulk="delete">Delete</button>
+      </div>
       <div class="table-wrap"><table class="t">
-        <thead><tr><th></th><th>Product</th><th class="hide-sm">Category</th><th class="num">Price</th><th class="num hide-sm">MRP</th><th class="num">Stock</th><th>In shop</th></tr></thead>
+        <thead><tr><th class="chk"><input type="checkbox" id="selAll" aria-label="Select all"></th><th></th><th>Product</th><th class="hide-sm">Category</th><th class="num">Price</th><th class="num hide-sm">MRP</th><th class="num">Stock</th><th>In shop</th></tr></thead>
         <tbody>${list.length ? list.map((p) => `
           <tr>
+            <td class="chk"><input type="checkbox" data-sel="${p.id}" aria-label="Select ${esc(p.name)}"></td>
             <td>${thumb(p)}</td>
             <td><a href="#" data-edit-product="${p.id}"><b>${esc(p.name)}</b></a><div class="sub">${esc([p.size, p.brand, p.sku].filter(Boolean).join(" · "))}</div></td>
             <td class="hide-sm">${esc(catName.get(p.category_id) || "")}</td>
@@ -342,7 +350,7 @@
             <td class="num hide-sm">${rupee(p.mrp)}</td>
             <td class="num"><input class="stock-in ${p.stock <= 5 ? "low" : ""}" type="number" min="0" step="1" value="${p.stock}" data-stock="${p.id}" aria-label="Stock for ${esc(p.name)}"></td>
             <td><label class="switch"><input type="checkbox" data-active="${p.id}" ${p.active ? "checked" : ""}><i></i></label></td>
-          </tr>`).join("") : `<tr><td colspan="7" class="empty-row">No products match.</td></tr>`}</tbody>
+          </tr>`).join("") : `<tr><td colspan="8" class="empty-row">No products match.</td></tr>`}</tbody>
       </table></div>`;
   }
   pageProducts.after = () => {
@@ -365,6 +373,35 @@
     }));
     $("#exportCsv").addEventListener("click", exportCsv);
     $("#importCsv").addEventListener("click", importCsv);
+    $("#bulkPhotos").addEventListener("click", bulkPhotos);
+    // selection for bulk actions
+    const boxes = $$("[data-sel]");
+    const sync = () => {
+      const n = boxes.filter((b) => b.checked).length;
+      $("#bulkBar").hidden = n === 0;
+      $("#bulkCount").textContent = `${n} selected`;
+      $("#selAll").checked = n > 0 && n === boxes.length;
+      $("#selAll").indeterminate = n > 0 && n < boxes.length;
+    };
+    boxes.forEach((b) => b.addEventListener("change", sync));
+    $("#selAll").addEventListener("change", (e) => { boxes.forEach((b) => { b.checked = e.target.checked; }); sync(); });
+    $$("[data-bulk]").forEach((btn) => btn.addEventListener("click", async () => {
+      const ids = boxes.filter((b) => b.checked).map((b) => Number(b.dataset.sel));
+      const action = btn.dataset.bulk;
+      if (action === "delete" && !confirm(`Delete ${ids.length} product${ids.length > 1 ? "s" : ""}? This cannot be undone.\n\nProducts that have been ordered before are kept (hide them instead).`)) return;
+      btn.disabled = true;
+      try {
+        const r = await api("POST", "admin/products/bulk", { action, ids });
+        const verb = { hide: "hidden", show: "shown", delete: "deleted" }[action];
+        if (r.skipped.length) {
+          openModal(`<h2>${r.done} product${r.done === 1 ? "" : "s"} ${verb}</h2>
+            <p class="muted">These were kept because customers have ordered them. You can hide them from the shop instead:</p>
+            <div class="notice" style="max-height:220px;overflow:auto">${r.skipped.map(esc).join("<br>")}</div>
+            <button class="btn block" type="button" data-close-modal>OK</button>`);
+        } else toast(`${r.done} product${r.done === 1 ? "" : "s"} ${verb}`);
+        render();
+      } catch (e) { btn.disabled = false; toast(e.message); }
+    }));
   };
 
   function productForm(p) {
@@ -391,6 +428,9 @@
         <label class="switch" style="margin-bottom:14px"><input type="checkbox" name="active" ${p.active ? "checked" : ""}><i></i><span>Show in shop</span></label>
         <div id="prodErr"></div>
         <button class="btn block" type="submit">${isNew ? "Add product" : "Save changes"}</button>
+        ${isNew ? "" : p.can_delete
+          ? `<button class="btn ghost block danger-text" type="button" id="prodDel" style="margin-top:8px">Delete product</button>`
+          : `<p class="muted" style="font-size:12px;margin:10px 0 0">This product has been ordered, so it can't be deleted. Turn off "Show in shop" to hide it.</p>`}
       </form>`;
   }
   function bindProductForm(p) {
@@ -413,8 +453,16 @@
     const photo = $("#photoIn");
     if (photo) photo.addEventListener("change", async () => {
       if (!photo.files[0]) return;
-      const fd = new FormData(); fd.append("image", photo.files[0]);
-      try { await api("POST", `admin/products/${p.id}/image`, fd, true); toast("Photo saved"); await loadProducts(); editProduct(p.id); render(); }
+      const fd = new FormData();
+      try {
+        fd.append("image", await prepareImage(photo.files[0]));
+        await api("POST", `admin/products/${p.id}/image`, fd, true); toast("Photo saved"); await loadProducts(); editProduct(p.id); render(); }
+      catch (err) { formError($("#prodErr"), err.message); }
+    });
+    const prodDel = $("#prodDel");
+    if (prodDel) prodDel.addEventListener("click", async () => {
+      if (!confirm(`Delete "${p.name}"? This cannot be undone.`)) return;
+      try { await api("DELETE", "admin/products/" + p.id); closeModal(); toast("Product deleted"); render(); }
       catch (err) { formError($("#prodErr"), err.message); }
     });
     const del = $("#photoDel");
@@ -434,6 +482,97 @@
     if (!state.categories) await loadProducts();
     openModal(productForm(null));
     if ($("#prodForm")) bindProductForm(null);
+  }
+
+  // ---------- photos ----------
+  // Shrinks big photos (phone cameras give 3-10 MB) to max 1200 px JPEG before upload.
+  async function prepareImage(file) {
+    const ok = /^image\/(jpeg|png|webp)$/.test(file.type);
+    if (/\.(heic|heif)$/i.test(file.name) || /hei[cf]/i.test(file.type)) {
+      // Safari can read HEIC; other browsers can't, and the server only accepts JPG/PNG/WebP.
+      try { return await toJpeg(file, file.name); } catch (e) { throw new Error(`${file.name}: HEIC photos aren't supported. Save it as JPG first.`); }
+    }
+    if (!ok) throw new Error(`${file.name}: use a JPG, PNG or WebP photo.`);
+    if (file.size <= 1.5 * 1024 * 1024) {
+      try { const bmp = await createImageBitmap(file); const big = Math.max(bmp.width, bmp.height) > 1600; bmp.close && bmp.close(); if (!big) return file; } catch (e) { return file; }
+    }
+    try { return await toJpeg(file, file.name); } catch (e) { return file; }
+  }
+  async function toJpeg(file, name) {
+    const bmp = await createImageBitmap(file);
+    const scale = Math.min(1, 1200 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(bmp, 0, 0, c.width, c.height);
+    const blob = await new Promise((res, rej) => c.toBlob((b) => b ? res(b) : rej(new Error("convert")), "image/jpeg", 0.85));
+    return new File([blob], name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" });
+  }
+
+  function bulkPhotos() {
+    openModal(`<h2>Bulk photo upload</h2>
+      <p class="muted" style="margin-top:0">Name each photo with the product's code, for example <b>DAIR-0004.jpg</b>, then select them all at once. Each photo is matched to its product automatically. Photos replace any existing photo.</p>
+      <label class="drop" id="dropZone">
+        <input type="file" id="bulkIn" accept="image/jpeg,image/png,image/webp,.heic,.heif" multiple hidden>
+        <span>📷 <b>Choose photos</b> or drag them here</span>
+        <small class="muted">JPG, PNG or WebP. Large photos are made smaller automatically.</small>
+      </label>
+      <div id="bulkOut"></div>`);
+    const input = $("#bulkIn");
+    const zone = $("#dropZone");
+    input.addEventListener("change", () => matchPhotos(Array.from(input.files)));
+    ["dragenter", "dragover"].forEach((ev) => zone.addEventListener(ev, (e) => { e.preventDefault(); zone.classList.add("over"); }));
+    ["dragleave", "drop"].forEach((ev) => zone.addEventListener(ev, (e) => { e.preventDefault(); zone.classList.remove("over"); }));
+    zone.addEventListener("drop", (e) => matchPhotos(Array.from(e.dataTransfer.files).filter((f) => /^image\//.test(f.type) || /\.(heic|heif)$/i.test(f.name))));
+  }
+  async function matchPhotos(files) {
+    if (!files.length) return;
+    if (!state.products) await loadProducts();
+    const bySku = new Map(state.products.map((p) => [p.sku.toUpperCase(), p]));
+    const matched = new Map();
+    const unmatched = [];
+    for (const f of files) {
+      const stem = f.name.replace(/\.[^.]+$/, "").replace(/\s*\(\d+\)$/, "").trim().toUpperCase();
+      const p = bySku.get(stem);
+      if (p) matched.set(p.id, { p, f }); else unmatched.push(f.name);
+    }
+    const jobs = Array.from(matched.values());
+    const out = $("#bulkOut");
+    out.innerHTML = `
+      ${jobs.length ? `<div class="notice">✅ ${jobs.length} photo${jobs.length > 1 ? "s" : ""} matched to products.</div>` : ""}
+      ${unmatched.length ? `<div class="notice warn"><b>${unmatched.length} not matched</b> (no product with that code):<br>${unmatched.slice(0, 30).map(esc).join(", ")}${unmatched.length > 30 ? "…" : ""}</div>` : ""}
+      ${jobs.length ? `<div class="bulk-list">${jobs.map((j) => `<div class="kv"><span>${esc(j.f.name)} → <b>${esc(j.p.name)}</b>${j.p.image_url ? ' <span class="muted">(replaces photo)</span>' : ""}</span><span data-job="${j.p.id}" class="muted">waiting</span></div>`).join("")}</div>
+        <div class="progress" style="margin:12px 0"><i id="bulkProg" style="width:0%"></i></div>
+        <button class="btn block" type="button" id="bulkGo">Upload ${jobs.length} photo${jobs.length > 1 ? "s" : ""}</button>` : ""}`;
+    const go = $("#bulkGo");
+    if (!go) return;
+    go.addEventListener("click", async () => {
+      go.disabled = true;
+      let done = 0, failed = 0;
+      for (const j of jobs) {
+        const cell = $(`[data-job="${j.p.id}"]`);
+        cell.textContent = "uploading…";
+        try {
+          const fd = new FormData();
+          fd.append("image", await prepareImage(j.f));
+          await api("POST", `admin/products/${j.p.id}/image`, fd, true);
+          cell.textContent = "✅ done"; cell.className = "ok-text";
+          done++;
+        } catch (e) {
+          cell.textContent = "❌ " + e.message; cell.className = "danger-text";
+          failed++;
+        }
+        $("#bulkProg").style.width = Math.round(((done + failed) / jobs.length) * 100) + "%";
+      }
+      // Swap in a plain "close" button so a second click can't start the upload again.
+      const fin = document.createElement("button");
+      fin.type = "button"; fin.className = "btn block"; fin.setAttribute("data-close-modal", "");
+      fin.textContent = (failed ? `${done} uploaded, ${failed} failed` : `All ${done} photos uploaded`) + " · Close";
+      go.replaceWith(fin);
+      await loadProducts();
+      if (route().page === "products") render();
+    });
   }
 
   // CSV
