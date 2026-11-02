@@ -2,3 +2,4 @@
 # shop is a subdomain inside another site's public_html) from affecting the shop.
 DirectoryIndex index.html
 RewriteEngine On
+AddType application/manifest+json .webmanifest
