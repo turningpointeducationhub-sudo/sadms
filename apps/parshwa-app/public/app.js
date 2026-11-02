@@ -28,7 +28,8 @@
     payment: null,
     tip: 0,
     note: "",
-    placing: false
+    placing: false,
+    loc: store.get("loc", null)        // { lat, lng, text } from the location pop-up
   };
   let byId = new Map();
   let catById = new Map();
@@ -163,15 +164,54 @@
     if (route().name === "checkout" && !state.placing) renderRoute();
   }
 
+  // ---------- pack sizes and per-kg rate ----------
+  // "500 g", "1 kg", "25 kg bag", "1 L", "180 ml", "6 pcs" -> { kind: w|v|p, base: grams|ml|pieces }
+  function parseSize(text) {
+    const m = String(text || "").toLowerCase().replace(/,/g, "").match(/(\d+(?:\.\d+)?)\s*(kgs?|kilo(?:gram)?s?|g|gms?|grams?|l|ltrs?|litres?|liters?|ml|pcs?|pieces?)\b/);
+    if (!m) return null;
+    const n = parseFloat(m[1]);
+    const u = m[2];
+    if (/^k/.test(u)) return { kind: "w", base: n * 1000 };
+    if (/^g/.test(u)) return { kind: "w", base: n };
+    if (u === "ml") return { kind: "v", base: n };
+    if (/^l/.test(u)) return { kind: "v", base: n * 1000 };
+    return { kind: "p", base: n };
+  }
+  const num = (x) => String(Math.round(x * 100) / 100);
+  function sizeLabel(text) {
+    const s = parseSize(text);
+    if (!s || !s.base) return "";
+    if (s.kind === "w") return s.base >= 1000 ? `${num(s.base / 1000)} kg` : `${num(s.base)} g`;
+    if (s.kind === "v") return s.base >= 1000 ? `${num(s.base / 1000)} L` : `${num(s.base)} ml`;
+    return `${num(s.base)} pcs`;
+  }
+  function sizeOrder(label) {
+    const s = parseSize(label);
+    return s ? ({ w: 0, v: 1, p: 2 }[s.kind]) * 1e9 + s.base : 9e9;
+  }
+  // Price per kg / L / piece. On cards it's only shown when it differs from the pack price.
+  function unitRate(p, always) {
+    const s = parseSize(p.size);
+    if (!s || !s.base) return "";
+    if (s.kind === "w" && (always || s.base !== 1000)) return `${rupee(p.price / (s.base / 1000))}/kg`;
+    if (s.kind === "v" && (always || s.base !== 1000)) return `${rupee(p.price / (s.base / 1000))}/L`;
+    if (s.kind === "p" && s.base > 1) return `${rupee(p.price / s.base)}/pc`;
+    return "";
+  }
+  const starsText = (p) => p.rating_count ? `<span class="stars">★ ${p.rating}<small> (${p.rating_count})</small></span>` : "";
+  const lowLeft = (p) => p.in_stock && p.stock_left <= 5 ? `<span class="low-left">Only ${p.stock_left} left</span>` : "";
+
   // ---------- product card ----------
   function card(p) {
     const d = off(p);
+    const rate = unitRate(p);
     return `<article class="card${p.in_stock ? "" : " is-oos"}">
       ${d ? `<span class="badge">${d}% OFF</span>` : ""}
       <button class="thumb" type="button" data-open="${p.id}" aria-label="View ${esc(p.name)}">${pic(p)}</button>
       ${p.brand ? `<span class="eta-chip">${esc(p.brand)}</span>` : ""}
       <button class="name" type="button" data-open="${p.id}">${esc(p.name)}</button>
-      <div class="size">${esc(p.size)}</div>
+      <div class="size">${esc(p.size)}${rate ? ` · <span class="unit-rate">${esc(rate)}</span>` : ""}</div>
+      <div class="meta-row">${starsText(p)}${lowLeft(p)}</div>
       <div class="row">
         <div class="price"><b>${rupee(p.price)}</b>${d ? `<s>MRP ${rupee(p.mrp)}</s>` : ""}</div>
         <div data-ctl="${p.id}">${control(p)}</div>
@@ -186,12 +226,15 @@
     const params = new URLSearchParams(qs || "");
     const parts = path.split("/").filter(Boolean);
     if (parts[0] === "c" && parts[1]) return { name: "category", id: decodeURIComponent(parts[1]), params };
+    if (parts[0] === "categories") return { name: "categories", params };
     if (parts[0] === "search") return { name: "search", params };
     if (parts[0] === "checkout") return { name: "checkout", params };
     if (parts[0] === "order" && parts[1]) return { name: "order", id: decodeURIComponent(parts[1]), params };
     if (parts[0] === "orders") return { name: "orders", params };
+    if (parts[0] === "profile") return { name: "profile", params };
     return { name: "home", params };
   }
+  const TAB_OF = { home: "home", categories: "categories", category: "categories", orders: "orders", order: "orders", profile: "profile" };
 
   let ticker = null;
   let renderSeq = 0;
@@ -203,10 +246,12 @@
     const app = $("#app");
     if (r.name !== "search") $("#searchInput").value = "";
     $("#cartBar").hidden = bill().count === 0 || r.name === "checkout";
-    const sync = { home: viewHome, category: viewCategory, search: viewSearch, checkout: viewCheckout };
+    $$("[data-tab]").forEach((a) => a.classList.toggle("on", a.dataset.tab === TAB_OF[r.name]));
+    const sync = { home: viewHome, categories: viewCategories, category: viewCategory, search: viewSearch, checkout: viewCheckout, profile: viewProfile };
     if (sync[r.name]) {
       app.innerHTML = sync[r.name](r);
       if (r.name === "checkout") bindCheckout();
+      if (r.name === "profile") bindProfile();
       return;
     }
     // views that need the server
@@ -264,7 +309,7 @@
         <div>
           <h1>${esc(c.company_name)}</h1>
           <p>${esc(c.tagline)}. Pick a delivery time that suits you, every day from ${hourText(c.open_hour)} to ${hourText(c.close_hour)}. Free delivery on orders above ${rupee(c.free_delivery_at)}.</p>
-          ${state.categories.length ? `<a class="btn" href="#/c/${state.categories[0].id}">Shop now</a>` : ""}
+          <a class="btn" href="#/categories">Shop now</a>
         </div>
         <div class="hero-art" aria-hidden="true">🚚📦</div>
       </section>
@@ -274,7 +319,7 @@
         <div class="promo"><span class="big">🚚</span><div><b>Free delivery</b><br><span>On every order above ${rupee(c.free_delivery_at)}</span></div></div>
       </div>
       <section class="section">
-        <div class="section-head"><h2>Shop by category</h2></div>
+        <div class="section-head"><h2>Shop by category</h2><a href="#/categories">see all</a></div>
         <div class="cat-grid">
           ${state.categories.map((cat) => `<a class="cat-tile" href="#/c/${cat.id}"><div class="pic" style="background:${esc(cat.tint)}">${pic(cat)}</div><span>${esc(cat.name)}</span></a>`).join("")}
         </div>
@@ -287,38 +332,132 @@
   }
   const hourText = (h) => (h % 12 || 12) + (h < 12 || h === 24 ? " AM" : " PM");
 
-  function sortList(list, sort) {
-    const l = list.slice();
-    if (sort === "low") l.sort((a, b) => a.price - b.price);
-    else if (sort === "high") l.sort((a, b) => b.price - a.price);
-    else if (sort === "off") l.sort((a, b) => off(b) - off(a));
-    return l;
+  // All categories, Blinkit style.
+  function viewCategories() {
+    const count = (id) => state.products.filter((p) => p.category_id === id).length;
+    return `${storeNotice()}
+      <div class="cat-title"><h1>All categories</h1></div>
+      <div class="all-cats">
+        ${state.categories.map((cat) => { const n = count(cat.id); return `<a class="cat-tile" href="#/c/${cat.id}"><div class="pic" style="background:${esc(cat.tint)}">${pic(cat)}</div><span>${esc(cat.name)}</span><span class="count">${n} item${n === 1 ? "" : "s"}</span></a>`; }).join("")}
+      </div>`;
   }
-  function sortSelect(sort) {
-    const opts = [["", "Relevance"], ["low", "Price (low to high)"], ["high", "Price (high to low)"], ["off", "Discount"]];
-    return `<select class="select" id="sortSel" aria-label="Sort">${opts.map(([v, t]) => `<option value="${v}"${v === sort ? " selected" : ""}>${t}</option>`).join("")}</select>`;
+
+  // ---------- filters (category and search pages) ----------
+  const SORTS = [["", "Relevance"], ["low", "Price: low to high"], ["high", "Price: high to low"], ["off", "Biggest discount"]];
+  const PRICES = [
+    ["lt100", "Below ₹100", (p) => p.price < 100],
+    ["gt100", "Above ₹100", (p) => p.price > 100],
+    ["lt500", "Below ₹500", (p) => p.price < 500],
+    ["gt500", "Above ₹500", (p) => p.price > 500]
+  ];
+  const listParam = (params, k) => (params.get(k) || "").split(",").map((x) => x.trim()).filter(Boolean);
+  function applyFilters(list, params) {
+    const qty = listParam(params, "qty");
+    const brands = listParam(params, "brand");
+    const price = PRICES.find((x) => x[0] === params.get("price"));
+    let out = list.filter((p) =>
+      (!qty.length || qty.includes(sizeLabel(p.size))) &&
+      (!brands.length || brands.includes(p.brand)) &&
+      (!price || price[2](p)));
+    const sort = params.get("sort") || "";
+    out = out.slice();
+    if (sort === "low") out.sort((a, b) => a.price - b.price);
+    else if (sort === "high") out.sort((a, b) => b.price - a.price);
+    else if (sort === "off") out.sort((a, b) => off(b) - off(a));
+    return out;
+  }
+  function baseList(r) {
+    if (r.name === "category") return state.products.filter((p) => String(p.category_id) === String(r.id));
+    const q = (r.params.get("q") || "").trim().toLowerCase();
+    if (!q) return [];
+    const terms = q.split(/\s+/);
+    return state.products.filter((p) => {
+      const cat = catById.get(String(p.category_id));
+      return terms.every((t) => [p.name, p.brand, p.size, cat ? cat.name : ""].join(" ").toLowerCase().includes(t));
+    });
+  }
+  function hashWith(r, params) {
+    const qs = params.toString();
+    return (r.name === "category" ? `#/c/${r.id}` : "#/search") + (qs ? "?" + qs : "");
+  }
+  function filterBar(r) {
+    const p = r.params;
+    const sort = SORTS.find((x) => x[0] === (p.get("sort") || ""));
+    const price = PRICES.find((x) => x[0] === p.get("price"));
+    const nQty = listParam(p, "qty").length;
+    const nBrand = listParam(p, "brand").length;
+    const any = p.get("sort") || price || nQty || nBrand;
+    const chip = (kind, label, active, n) => `<button class="chip ${active ? "on" : ""}" type="button" data-filter="${kind}">${esc(label)}${n ? ` <span class="n">${n}</span>` : ""} ▾</button>`;
+    return `<div class="filter-bar" role="toolbar" aria-label="Filters">
+      ${chip("sort", p.get("sort") ? sort[1] : "Sort", !!p.get("sort"))}
+      ${chip("qty", "Quantity", nQty > 0, nQty)}
+      ${chip("price", price ? price[1] : "Price", !!price)}
+      ${chip("brand", "Brand", nBrand > 0, nBrand)}
+      ${any ? `<button class="chip clear" type="button" data-clear-filters>Clear all</button>` : ""}
+    </div>`;
+  }
+  function openFilter(kind) {
+    const r = route();
+    const base = baseList(r);
+    const p = new URLSearchParams(r.params);
+    const titles = { sort: "Sort by", qty: "Quantity", price: "Price", brand: "Brand" };
+    let opts;
+    let multi = false;
+    if (kind === "sort") opts = SORTS.map(([v, t]) => [v, t, null]);
+    else if (kind === "price") opts = [["", "Any price", null]].concat(PRICES.map(([v, t, f]) => [v, t, base.filter(f).length]));
+    else if (kind === "qty") {
+      multi = true;
+      const counts = {};
+      base.forEach((x) => { const l = sizeLabel(x.size); if (l) counts[l] = (counts[l] || 0) + 1; });
+      opts = Object.keys(counts).sort((a, b) => sizeOrder(a) - sizeOrder(b)).map((l) => [l, l, counts[l]]);
+    } else {
+      multi = true;
+      const counts = {};
+      base.forEach((x) => { if (x.brand) counts[x.brand] = (counts[x.brand] || 0) + 1; });
+      opts = Object.keys(counts).sort((a, b) => a.localeCompare(b)).map((b) => [b, b, counts[b]]);
+    }
+    const chosen = multi ? listParam(p, kind) : [p.get(kind) || ""];
+    $("#modal").classList.add("sheet");
+    openModal(`<h2>${titles[kind]}</h2>
+      ${opts.length ? `<form id="filterForm"><div class="sheet-opts">
+        ${opts.map(([v, t, n]) => `<label class="${chosen.includes(v) ? "on" : ""}"><input type="${multi ? "checkbox" : "radio"}" name="f" value="${esc(v)}" ${chosen.includes(v) ? "checked" : ""}>${esc(t)}${n != null ? `<span class="cnt">${n}</span>` : ""}</label>`).join("")}
+      </div>
+      <div class="sheet-actions"><button class="btn ghost" type="button" id="filterClear">Clear</button><button class="btn" type="submit">Apply</button></div></form>`
+      : `<p class="muted">Nothing to filter here.</p>`}`);
+    const form = $("#filterForm");
+    if (!form) return;
+    form.addEventListener("change", (e) => {
+      if (!multi) $$(".sheet-opts label", form).forEach((l) => l.classList.toggle("on", l.contains(e.target) && e.target.checked));
+      else e.target.closest("label").classList.toggle("on", e.target.checked);
+    });
+    const go = (values) => {
+      const v = values.filter(Boolean);
+      if (v.length) p.set(kind, v.join(",")); else p.delete(kind);
+      closeModal();
+      history.replaceState(null, "", hashWith(r, p));
+      renderRoute();
+    };
+    form.addEventListener("submit", (e) => { e.preventDefault(); go($$("input:checked", form).map((i) => i.value)); });
+    $("#filterClear").addEventListener("click", () => go([]));
+  }
+
+  function resultsGrid(list) {
+    return list.length ? `<div class="grid">${list.map(card).join("")}</div>`
+      : `<div class="empty"><div class="big">🔎</div><h2>No products match</h2><p>Try removing a filter.</p><button class="btn ghost" type="button" data-clear-filters>Clear filters</button></div>`;
   }
 
   function viewCategory(r) {
     const c = catById.get(String(r.id));
-    if (!c) return `<div class="empty"><div class="big">🤷</div><h2>Category not found</h2><a class="btn" href="#/">Go home</a></div>`;
-    const inCat = state.products.filter((p) => p.category_id === c.id);
-    const brands = [...new Set(inCat.map((p) => p.brand).filter(Boolean))];
-    const brand = r.params.get("brand") || "";
-    const sort = r.params.get("sort") || "";
-    const list = sortList(brand ? inCat.filter((p) => p.brand === brand) : inCat, sort);
-    const navBtn = (value, label, icon) => {
-      const q = new URLSearchParams(); if (value) q.set("brand", value); if (sort) q.set("sort", sort);
-      return `<button type="button" class="${value === brand ? "on" : ""}" data-go="#/c/${c.id}${q.toString() ? "?" + q : ""}"><span class="mini">${icon}</span>${esc(label)}</button>`;
-    };
+    if (!c) return `<div class="empty"><div class="big">🤷</div><h2>Category not found</h2><a class="btn" href="#/categories">All categories</a></div>`;
+    const base = baseList(r);
+    const list = applyFilters(base, r.params);
     return `${storeNotice()}<div class="cat-layout">
-      <nav class="subnav" aria-label="Brands">
-        ${navBtn("", "All", pic(c))}
-        ${brands.map((b) => navBtn(b, b, pic(inCat.find((p) => p.brand === b)))).join("")}
+      <nav class="subnav" aria-label="Categories">
+        ${state.categories.map((cat) => `<button type="button" class="${cat.id === c.id ? "on" : ""}" data-go="#/c/${cat.id}"><span class="mini" style="background:${esc(cat.tint)}">${pic(cat)}</span>${esc(cat.name)}</button>`).join("")}
       </nav>
       <div>
-        <div class="cat-title"><h1>${esc(c.name)}${brand ? " · " + esc(brand) : ""} <span class="muted">(${list.length})</span></h1>${sortSelect(sort)}</div>
-        ${list.length ? `<div class="grid">${list.map(card).join("")}</div>` : `<div class="empty"><p>No products here yet.</p></div>`}
+        <div class="cat-title"><h1>${esc(c.name)} <span class="muted">(${list.length})</span></h1></div>
+        ${base.length ? filterBar(r) + resultsGrid(list) : `<div class="empty"><p>No products here yet.</p></div>`}
       </div>
     </div>`;
   }
@@ -332,15 +471,67 @@
       return `<section><div class="section-head"><h2>Popular searches</h2></div>
         <div class="tips">${popular.map((t) => `<button class="chip" type="button" data-go="#/search?q=${encodeURIComponent(t)}">🔍 ${esc(t)}</button>`).join("")}</div></section>`;
     }
-    const terms = q.toLowerCase().split(/\s+/);
-    const hits = state.products.filter((p) => {
-      const cat = catById.get(String(p.category_id));
-      const hay = [p.name, p.brand, p.size, cat ? cat.name : ""].join(" ").toLowerCase();
-      return terms.every((t) => hay.includes(t));
+    const base = baseList(r);
+    if (!base.length) return `<div class="empty"><div class="big">🔍</div><h2>No results for "${esc(q)}"</h2><p>Try another product or brand name.</p></div>`;
+    const list = applyFilters(base, r.params);
+    return `${storeNotice()}<div class="cat-title"><h1>Results for "${esc(q)}" <span class="muted">(${list.length})</span></h1></div>
+      ${filterBar(r)}${resultsGrid(list)}`;
+  }
+
+  // ---------- profile ----------
+  const THEMES = [["light", "☀️ Light"], ["dark", "🌙 Dark"], ["system", "📱 Same as phone"]];
+  function currentTheme() { return store.get("theme", "light"); }
+  function setTheme(t) {
+    store.set("theme", t);
+    document.documentElement.setAttribute("data-theme", t);
+  }
+  function themeCard() {
+    const t = currentTheme();
+    return `<div class="panel"><h3>Theme</h3>
+      <div class="theme-pick">${THEMES.map(([v, label]) => `<button type="button" class="${v === t ? "on" : ""}" data-theme-set="${v}">${label}</button>`).join("")}</div></div>`;
+  }
+  function locationCard() {
+    const loc = state.loc;
+    return `<div class="panel"><h3>Your location</h3>
+      ${loc ? `<p style="margin:0 0 10px"><span class="loc-badge">📍 Location on</span><br><span class="muted">${esc(loc.text || "Detected")}</span></p>` : `<p class="muted" style="margin:0 0 10px">Turn on location so we can fill in your delivery address.</p>`}
+      <button class="btn ghost sm-btn" type="button" data-locate>${loc ? "Update my location" : "Enable location"}</button></div>`;
+  }
+  function viewProfile() {
+    if (!state.user) {
+      return `<div class="panel" style="text-align:center;padding:24px"><div class="big" style="font-size:48px">👤</div><h2 style="margin:6px 0">Your profile</h2>
+          <p class="muted">Log in to see your orders, addresses and details.</p><button class="btn" type="button" data-login>Log in</button></div>
+        <div class="stack" style="margin-top:14px">${themeCard()}${locationCard()}</div>`;
+    }
+    const u = state.user;
+    const c = state.config;
+    return `<div class="stack">
+      <div class="panel profile-head"><div class="avatar">${esc(initials(u.name || "?"))}</div>
+        <div><b style="font-size:18px">${esc(u.name || "Add your name")}</b><div class="muted">+91 ${esc(u.phone)}</div></div></div>
+      <form class="panel" id="nameForm"><h3>Your details</h3>
+        <div class="field"><label for="pfName">Name</label><input id="pfName" maxlength="100" required value="${esc(u.name || "")}" placeholder="Your full name"></div>
+        <div class="field"><label>Mobile number</label><input value="+91 ${esc(u.phone)}" disabled></div>
+        <div id="pfErr"></div><button class="btn" type="submit">Save</button></form>
+      <div class="panel"><h3>Saved addresses</h3>
+        ${(state.addresses || []).length ? state.addresses.map((a) => `<div class="addr-row"><div class="grow"><div><b>${esc(a.label)}</b>${a.lat != null ? ' <span class="loc-badge">📍 pinned</span>' : ""}</div><div>${esc(a.line)}</div></div><button class="icon-btn" type="button" data-del-addr="${a.id}" aria-label="Delete address">🗑</button></div>`).join("") : `<p class="muted" style="margin:0">No saved addresses yet.</p>`}
+        <button class="btn ghost block" type="button" data-address style="margin-top:10px">+ Add address</button></div>
+      ${themeCard()}
+      ${locationCard()}
+      <div class="panel menu-list">
+        <a href="#/orders"><span>🧾 My orders</span><span>›</span></a>
+        ${c.support_phone ? `<a href="tel:${esc(c.support_phone)}"><span>📞 Help · ${esc(c.support_phone)}</span><span>›</span></a>` : ""}
+        <button type="button" data-logout><span>🚪 Log out</span><span>›</span></button>
+      </div></div>`;
+  }
+  function bindProfile() {
+    const f = $("#nameForm");
+    if (!f) return;
+    f.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        state.user = await api("PATCH", "me", { name: $("#pfName").value.trim() });
+        toast("Saved"); renderRoute();
+      } catch (err) { $("#pfErr").innerHTML = `<div class="notice warn">${esc(err.message)}</div>`; }
     });
-    if (!hits.length) return `<div class="empty"><div class="big">🔍</div><h2>No results for "${esc(q)}"</h2><p>Try another product or brand name.</p></div>`;
-    return `${storeNotice()}<div class="cat-title"><h1>Results for "${esc(q)}" <span class="muted">(${hits.length})</span></h1></div>
-      <div class="grid">${hits.map(card).join("")}</div>`;
   }
 
   function billPanel(b) {
@@ -530,6 +721,9 @@
         ${billPanel(Object.assign({}, o.bill))}
         <div class="panel muted">Payment: ${esc(o.payment_label)} · ${o.payment_status === "paid" ? "Paid" : "To pay on delivery"}</div>
         ${o.can_cancel ? `<button class="btn ghost block" type="button" data-cancel="${o.id}">Cancel order</button>` : ""}
+        ${o.status === "delivered" ? `<div class="panel"><h3>Rate your items</h3>
+          ${o.items.map((i) => `<div class="rate-row"><div class="grow">${esc(i.name)}</div><div class="star-pick" role="radiogroup" aria-label="Rate ${esc(i.name)}">${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="${i.my_rating >= n ? "on" : ""}" data-rate="${o.id}:${i.product_id}:${n}" aria-label="${n} star${n > 1 ? "s" : ""}">★</button>`).join("")}</div></div>`).join("")}
+        </div>` : ""}
         <button class="btn ghost block" type="button" data-reorder='${esc(JSON.stringify(o.items.map((i) => [i.product_id, i.qty])))}'>Order again</button>
       </div>
     </div>`;
@@ -592,7 +786,7 @@
     $("#modalCard").innerHTML = `<button class="icon-btn" type="button" data-close-modal aria-label="Close">✕</button>` + html;
     $("#modal").hidden = false;
   }
-  function closeModal() { $("#modal").hidden = true; $("#modalCard").innerHTML = ""; }
+  function closeModal() { $("#modal").hidden = true; $("#modal").classList.remove("sheet"); $("#modalCard").innerHTML = ""; }
 
   function openProduct(id) {
     const p = byId.get(String(id));
@@ -604,7 +798,14 @@
     openModal(`
       <div class="pd-pic">${pic(p)}</div>
       <h2>${esc(p.name)}</h2>
-      <div class="pd-meta">${[p.size, p.brand, cat && cat.name].filter(Boolean).map(esc).join(" · ")}</div>
+      <div class="pd-meta">${[p.brand, cat && cat.name].filter(Boolean).map(esc).join(" · ")}</div>
+      <div class="pd-facts">
+        <div class="pd-fact"><small>Pack / bag size</small><b>${esc(p.size || "—")}</b></div>
+        <div class="pd-fact"><small>Rate</small><b>${esc(unitRate(p, true) || rupee(p.price) + " per pack")}</b></div>
+        <div class="pd-fact"><small>Rating</small><b>${p.rating_count ? `<span class="stars" style="font-size:15px">★ ${p.rating}</span> <span class="muted" style="font-size:12px">(${p.rating_count} rating${p.rating_count === 1 ? "" : "s"})</span>` : '<span class="muted" style="font-size:13px">No ratings yet</span>'}</b></div>
+        <div class="pd-fact"><small>In stock</small><b>${p.in_stock ? `${p.stock_left} left` : '<span style="color:var(--accent)">Out of stock</span>'}</b></div>
+      </div>
+      ${p.note ? `<div class="pd-note">${esc(p.note)}</div>` : ""}
       <div class="pd-row">
         <div class="pd-price"><b>${rupee(p.price)}</b>${d ? `<s>MRP ${rupee(p.mrp)}</s><em>${d}% OFF</em>` : ""}<div class="muted" style="font-size:12px">Inclusive of all taxes</div></div>
         <div data-ctl="${p.id}">${control(p)}</div>
@@ -621,24 +822,44 @@
       ${list}
       ${list ? `<h3 style="margin:18px 0 10px;font-size:15px">Add a new address</h3>` : ""}
       <form id="addrForm">
+        <button class="btn ghost block geo-btn" type="button" id="geoFill">📍 Use my current location</button>
         <div class="field"><label for="aLabel">Save as</label><input id="aLabel" required maxlength="30" placeholder="e.g. Home, Work, Mom's place"></div>
         <div class="field"><label for="aLine">Full address</label><textarea id="aLine" required maxlength="200" rows="2" placeholder="Flat / house no., building, street, area, city, PIN"></textarea></div>
         <div id="addrErr"></div>
         <button class="btn block" type="submit">Save address</button>
       </form>`);
+    // Pre-fill from the detected location if we already have it.
+    const fill = (loc) => {
+      const f = $("#addrForm");
+      if (!f || !loc) return;
+      f.dataset.lat = loc.lat; f.dataset.lng = loc.lng;
+      if (loc.text && !$("#aLine").value.trim()) $("#aLine").value = loc.text;
+      $("#geoFill").textContent = "📍 Location added. Add flat / house no. above if needed";
+    };
+    if (state.loc) fill(state.loc);
+    $("#geoFill").addEventListener("click", async () => {
+      const btn = $("#geoFill");
+      btn.disabled = true; btn.textContent = "Finding your location…";
+      try { $("#aLine").value = ""; fill(await detectLocation()); }
+      catch (err) { btn.textContent = "📍 Use my current location"; $("#addrErr").innerHTML = `<div class="notice warn">${esc(err.message)}</div>`; }
+      finally { btn.disabled = false; }
+    });
     $$('input[name="addr"]').forEach((el) => el.addEventListener("change", () => {
       state.addressId = Number(el.value); store.set("addressId", state.addressId); updateHeader(); closeModal(); toast("Delivery address updated");
-      if (route().name === "checkout") renderRoute();
+      if (["checkout", "profile"].includes(route().name)) renderRoute();
     }));
     $("#addrForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const btn = e.target.querySelector("button[type=submit]");
       btn.disabled = true;
       try {
-        const a = await api("POST", "addresses", { label: $("#aLabel").value.trim(), line: $("#aLine").value.trim() });
+        const form = $("#addrForm");
+        const body = { label: $("#aLabel").value.trim(), line: $("#aLine").value.trim() };
+        if (form.dataset.lat) { body.lat = Number(form.dataset.lat); body.lng = Number(form.dataset.lng); }
+        const a = await api("POST", "addresses", body);
         state.addresses.push(a); state.addressId = a.id; store.set("addressId", a.id);
         updateHeader(); closeModal(); toast("Address saved");
-        if (route().name === "checkout") renderRoute();
+        if (["checkout", "profile"].includes(route().name)) renderRoute();
       } catch (err) {
         btn.disabled = false;
         $("#addrErr").innerHTML = `<div class="notice warn">${esc(err.message)}</div>`;
@@ -701,10 +922,10 @@
         setToken(r.token);
         state.user = r.customer;
         await loadAccount();
-        closeModal(); toast("Logged in");
         updateHeader();
         if ($("#cartDrawer").classList.contains("open")) renderCart();
-        if (then) then(); else renderRoute();
+        const done = () => { closeModal(); toast("Logged in"); if (then) then(); else renderRoute(); };
+        if (!state.user.name) askName(done); else done();
       } catch (err) {
         busy = false;
         boxes.forEach((x) => { x.value = ""; });
@@ -714,16 +935,74 @@
     });
   }
 
+  // Profile set-up right after the first login.
+  function askName(done) {
+    openModal(`<h2>Welcome! What's your name?</h2>
+      <p class="muted" style="margin-top:0">So our delivery partner knows who to ask for.</p>
+      <form id="setupForm"><div class="field"><label for="suName">Your name</label><input id="suName" maxlength="100" required autocomplete="name" placeholder="Full name"></div>
+      <div id="suErr"></div><button class="btn block" type="submit">Continue</button></form>
+      <button class="btn ghost block" type="button" id="suSkip" style="margin-top:8px">Skip for now</button>`);
+    $("#suName").focus();
+    $("#suSkip").addEventListener("click", done);
+    $("#setupForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try { state.user = await api("PATCH", "me", { name: $("#suName").value.trim() }); done(); }
+      catch (err) { $("#suErr").innerHTML = `<div class="notice warn">${esc(err.message)}</div>`; }
+    });
+  }
+
+  // ---------- location ----------
+  function detectLocation() {
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) { reject(new Error("This browser can't share location.")); return; }
+      navigator.geolocation.getCurrentPosition(async (pos) => {
+        const loc = { lat: Math.round(pos.coords.latitude * 1e7) / 1e7, lng: Math.round(pos.coords.longitude * 1e7) / 1e7, text: "" };
+        loc.text = await placeName(loc.lat, loc.lng);
+        state.loc = loc; store.set("loc", loc);
+        updateHeader();
+        resolve(loc);
+      }, (err) => {
+        reject(new Error(err.code === 1 ? "Location is blocked. Allow it for this site in your browser or phone settings, or type your address." : "Couldn't find your location. Please type your address."));
+      }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+    });
+  }
+  // Turns coordinates into a readable address (OpenStreetMap). Falls back to plain coordinates.
+  async function placeName(lat, lng) {
+    try {
+      const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&addressdetails=1&lat=${lat}&lon=${lng}`, { headers: { "Accept-Language": "en" } });
+      const j = await res.json();
+      const a = j.address || {};
+      const parts = [[a.house_number, a.road].filter(Boolean).join(" "), a.neighbourhood || a.suburb, a.city || a.town || a.village || a.county, a.postcode].filter(Boolean);
+      return parts.length ? parts.join(", ") : (j.display_name || "");
+    } catch (e) { return `Near ${lat.toFixed(4)}, ${lng.toFixed(4)}`; }
+  }
+  function askLocation() {
+    store.set("locAsked", Date.now());
+    $("#modal").classList.add("sheet");
+    openModal(`<div style="text-align:center"><div style="font-size:44px">📍</div>
+      <h2 style="padding:0;margin:6px 0">Enable location</h2>
+      <p class="muted">Allow location so we can find your address and show delivery times for your area.</p></div>
+      <div id="locErr"></div>
+      <button class="btn block" type="button" id="locYes">Enable location</button>
+      <button class="btn ghost block" type="button" id="locNo" style="margin-top:8px">Enter address manually</button>`);
+    $("#locYes").addEventListener("click", async () => {
+      const b = $("#locYes"); b.disabled = true; b.textContent = "Finding your location…";
+      try { const loc = await detectLocation(); closeModal(); toast("📍 " + (loc.text || "Location on")); if (route().name === "profile") renderRoute(); }
+      catch (err) { b.disabled = false; b.textContent = "Try again"; $("#locErr").innerHTML = `<div class="notice warn">${esc(err.message)}</div>`; }
+    });
+    $("#locNo").addEventListener("click", () => { closeModal(); openAddress(); });
+  }
+
   function updateHeader() {
     const a = (state.addresses || []).find((x) => x.id === state.addressId);
-    $("#addrLabel").textContent = a ? a.label : (state.user ? "Add address" : "Log in");
-    $("#addrLine").textContent = a ? a.line : "to set your delivery address";
+    $("#addrLabel").textContent = a ? a.label : state.loc ? "📍 Current location" : (state.user ? "Add address" : "Log in");
+    $("#addrLine").textContent = a ? a.line : state.loc ? (state.loc.text || "Location on") : "to set your delivery address";
     $("#etaTitle").textContent = state.config ? nextDeliveryText() : "";
   }
 
   // ---------- events ----------
   document.addEventListener("click", async (e) => {
-    const t = e.target.closest("[data-add],[data-inc],[data-dec],[data-open],[data-go],[data-slot],[data-tip],[data-checkout],[data-close-cart],[data-close-modal],[data-address],[data-reorder],[data-login],[data-logout],[data-cancel],[data-del-addr],[data-retry]");
+    const t = e.target.closest("[data-add],[data-inc],[data-dec],[data-open],[data-go],[data-slot],[data-tip],[data-checkout],[data-close-cart],[data-close-modal],[data-address],[data-reorder],[data-login],[data-logout],[data-cancel],[data-del-addr],[data-retry],[data-filter],[data-clear-filters],[data-theme-set],[data-locate],[data-rate]");
     if (!t) return;
     const d = t.dataset;
     if (d.add) { setQty(d.add, 1); }
@@ -732,9 +1011,9 @@
     else if (d.open) { openProduct(d.open); }
     else if (d.go) { closeModal(); location.hash = d.go; }
     else if (d.slot) { state.slotId = d.slot; updateHeader(); renderRoute(); }
-    else if (d.tip != null) { state.tip = Number(d.tip); if ($("#cartDrawer").classList.contains("open")) renderCart(); if (route().name === "checkout") renderRoute(); }
+    else if (d.tip != null) { state.tip = Number(d.tip); if ($("#cartDrawer").classList.contains("open")) renderCart(); if (["checkout", "profile"].includes(route().name)) renderRoute(); }
     else if ("checkout" in d) {
-      const go = () => { closeCart(); location.hash = "#/checkout"; if (route().name === "checkout") renderRoute(); };
+      const go = () => { closeCart(); location.hash = "#/checkout"; if (["checkout", "profile"].includes(route().name)) renderRoute(); };
       if (state.user) go(); else openLogin(go);
     }
     else if ("closeCart" in d) { closeCart(); }
@@ -766,11 +1045,32 @@
         await api("DELETE", "addresses/" + d.delAddr);
         state.addresses = state.addresses.filter((a) => a.id !== Number(d.delAddr));
         if (state.addressId === Number(d.delAddr)) state.addressId = state.addresses.length ? state.addresses[0].id : null;
-        updateHeader(); openAddress();
-        if (route().name === "checkout") renderRoute();
+        updateHeader();
+        if (route().name === "profile") { renderRoute(); } else { openAddress(); if (["checkout", "profile"].includes(route().name)) renderRoute(); }
       } catch (err) { toast(err.message); }
     }
     else if ("retry" in d) { start(); }
+    else if (d.filter) { openFilter(d.filter); }
+    else if ("clearFilters" in d) {
+      const r = route(); const p = new URLSearchParams(r.params);
+      ["sort", "qty", "price", "brand"].forEach((k) => p.delete(k));
+      history.replaceState(null, "", hashWith(r, p)); renderRoute();
+    }
+    else if (d.themeSet) { setTheme(d.themeSet); renderRoute(); }
+    else if ("locate" in d) {
+      t.disabled = true; t.textContent = "Finding your location…";
+      try { const loc = await detectLocation(); toast("📍 " + (loc.text || "Location on")); }
+      catch (err) { toast(err.message); }
+      renderRoute();
+    }
+    else if (d.rate) {
+      const [oid, pid, stars] = d.rate.split(":").map(Number);
+      try {
+        const o = await api("POST", `orders/${oid}/ratings`, { product_id: pid, stars });
+        $("#app").innerHTML = viewOrder(o); toast("Thanks for rating!");
+        loadCatalog().catch(() => {});
+      } catch (err) { toast(err.message); }
+    }
   });
 
   document.addEventListener("change", (e) => {
@@ -832,6 +1132,11 @@
     refreshCartUI();
     renderRoute();
     start._loadedAt = Date.now();
+    // First visit: ask to enable location (again after a week if they said no).
+    const asked = store.get("locAsked", 0);
+    if (!state.loc && (!asked || Date.now() - asked > 7 * 86400000)) {
+      setTimeout(() => { if ($("#modal").hidden) askLocation(); }, 1200);
+    }
   }
   // When the customer comes back to the app, refresh stock, prices and delivery times.
   document.addEventListener("visibilitychange", () => {

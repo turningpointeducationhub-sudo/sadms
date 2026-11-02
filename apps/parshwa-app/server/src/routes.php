@@ -40,10 +40,14 @@ function routes(): array
             if ((int) scalar('SELECT COUNT(*) FROM addresses WHERE customer_id = ? AND deleted = 0', [$c['id']]) >= 20) {
                 fail(422, 'invalid', 'You can save up to 20 addresses.');
             }
+            $lat = input_num(body(), 'lat', -90, 90, false, 'latitude');
+            $lng = input_num(body(), 'lng', -180, 180, false, 'longitude');
             $id = insert('addresses', [
                 'customer_id' => $c['id'],
                 'label' => input_str(body(), 'label', 30, true, 'address name'),
                 'line' => input_str(body(), 'line', 200, true, 'address'),
+                'lat' => $lat !== null && $lng !== null ? round((float) $lat, 7) : null,
+                'lng' => $lat !== null && $lng !== null ? round((float) $lng, 7) : null,
                 'created_at' => now(),
             ]);
             return address_out(one('SELECT * FROM addresses WHERE id = ?', [$id]));
@@ -61,6 +65,31 @@ function routes(): array
             return ['orders' => array_map('order_out', all('SELECT * FROM orders WHERE customer_id = ? ORDER BY id DESC LIMIT 50', [$c['id']]))];
         }],
         ['GET', '/orders/{id}', fn($id) => order_out(customer_order($id))],
+        ['POST', '/orders/{id}/ratings', function ($id) {
+            $o = customer_order($id);
+            if ($o['status'] !== 'delivered') {
+                fail(409, 'not_delivered', 'You can rate items after your order is delivered.');
+            }
+            $pid = input_int(body(), 'product_id', 1, PHP_INT_MAX, true, 'product');
+            $stars = input_int(body(), 'stars', 1, 5, true, 'rating');
+            if (!scalar('SELECT COUNT(*) FROM order_items WHERE order_id = ? AND product_id = ?', [$o['id'], $pid])) {
+                fail(422, 'invalid', 'That item is not in this order.');
+            }
+            if (!one('SELECT id FROM products WHERE id = ?', [$pid])) {
+                fail(409, 'gone', 'This product is no longer sold.');
+            }
+            tx(function () use ($o, $pid, $stars) {
+                $existing = one('SELECT id FROM product_ratings WHERE product_id = ? AND customer_id = ?', [$pid, $o['customer_id']]);
+                if ($existing) {
+                    q('UPDATE product_ratings SET stars = ?, order_id = ?, updated_at = ? WHERE id = ?', [$stars, $o['id'], now(), $existing['id']]);
+                } else {
+                    insert('product_ratings', ['product_id' => $pid, 'customer_id' => $o['customer_id'], 'order_id' => $o['id'], 'stars' => $stars, 'created_at' => now(), 'updated_at' => now()]);
+                }
+                q('UPDATE products SET rating_sum = (SELECT COALESCE(SUM(stars), 0) FROM product_ratings WHERE product_id = ?),
+                                       rating_count = (SELECT COUNT(*) FROM product_ratings WHERE product_id = ?) WHERE id = ?', [$pid, $pid, $pid]);
+            });
+            return order_out(order_load((int) $o['id']));
+        }],
         ['POST', '/orders/{id}/cancel', function ($id) {
             $o = customer_order($id);
             if (!in_array($o['status'], CUSTOMER_CAN_CANCEL, true)) {
@@ -270,7 +299,10 @@ function routes(): array
 
 function address_out(array $a): array
 {
-    return ['id' => (int) $a['id'], 'label' => $a['label'], 'line' => $a['line']];
+    return [
+        'id' => (int) $a['id'], 'label' => $a['label'], 'line' => $a['line'],
+        'lat' => isset($a['lat']) ? (float) $a['lat'] : null, 'lng' => isset($a['lng']) ? (float) $a['lng'] : null,
+    ];
 }
 
 function customer_order(int $id): array
@@ -414,7 +446,7 @@ function product_save(?int $id, array $b): array
         }
         $data['category_id'] = $cid;
     }
-    foreach (['brand' => 80, 'size' => 40] as $k => $max) {
+    foreach (['brand' => 80, 'size' => 40, 'note' => 150] as $k => $max) {
         if (array_key_exists($k, $b)) {
             $data[$k] = (string) input_str($b, $k, $max, false);
         }
@@ -537,7 +569,7 @@ function products_import($rows): array
                 $sku = strtoupper(trim((string) ($r['sku'] ?? '')));
                 $existing = $sku !== '' ? one('SELECT id FROM products WHERE sku = ?', [$sku]) : null;
                 $data = ['sku' => $sku, 'name' => $r['name'] ?? '', 'category_id' => $catId, 'price' => $r['price'] ?? ''];
-                foreach (['brand', 'size', 'mrp', 'stock', 'emoji'] as $k) {
+                foreach (['brand', 'size', 'mrp', 'stock', 'note'] as $k) {
                     if (isset($r[$k]) && trim((string) $r[$k]) !== '') {
                         $data[$k] = is_string($r[$k]) ? trim($r[$k]) : $r[$k];
                     }

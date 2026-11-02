@@ -136,6 +136,8 @@ function order_create(array $customer, array $in): array
             'contact_phone' => $customer['phone'],
             'address_label' => $addr['label'],
             'address_line' => $addr['line'],
+            'address_lat' => $addr['lat'] ?? null,
+            'address_lng' => $addr['lng'] ?? null,
             'slot_date' => $slot['date'],
             'slot_start' => $slot['start'],
             'slot_end' => $slot['end'],
@@ -181,7 +183,10 @@ function order_load(int $id): array
 
 function order_out(array $o, bool $admin = false): array
 {
-    $items = all('SELECT oi.*, p.image AS product_image FROM order_items oi LEFT JOIN products p ON p.id = oi.product_id WHERE oi.order_id = ? ORDER BY oi.id', [$o['id']]);
+    $items = all('SELECT oi.*, p.image AS product_image, r.stars AS my_stars FROM order_items oi
+                  LEFT JOIN products p ON p.id = oi.product_id
+                  LEFT JOIN product_ratings r ON r.product_id = oi.product_id AND r.customer_id = ?
+                  WHERE oi.order_id = ? ORDER BY oi.id', [$o['customer_id'], $o['id']]);
     $events = all('SELECT status, note, actor, created_at FROM order_events WHERE order_id = ? ORDER BY id', [$o['id']]);
     $out = [
         'id' => (int) $o['id'],
@@ -192,7 +197,11 @@ function order_out(array $o, bool $admin = false): array
         'payment_method' => $o['payment_method'],
         'payment_label' => payment_label($o['payment_method']),
         'payment_status' => $o['payment_status'],
-        'address' => ['label' => $o['address_label'], 'line' => $o['address_line']],
+        'address' => [
+            'label' => $o['address_label'], 'line' => $o['address_line'],
+            'lat' => isset($o['address_lat']) ? (float) $o['address_lat'] : null,
+            'lng' => isset($o['address_lng']) ? (float) $o['address_lng'] : null,
+        ],
         'slot' => [
             'date' => $o['slot_date'], 'start' => (int) $o['slot_start'], 'end' => (int) $o['slot_end'],
             'label' => slot_label($o['slot_date'], (int) $o['slot_start'], (int) $o['slot_end']),
@@ -216,6 +225,7 @@ function order_out(array $o, bool $admin = false): array
             'size' => $i['size'],
             'emoji' => $i['emoji'],
             'image_url' => image_url($i['product_image'] ?? null),
+            'my_rating' => isset($i['my_stars']) ? (int) $i['my_stars'] : null,
             'price' => rupees((int) $i['price_paise']),
             'mrp' => rupees((int) $i['mrp_paise']),
             'qty' => (int) $i['qty'],

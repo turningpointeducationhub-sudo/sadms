@@ -97,6 +97,7 @@ foreach ($cat['products'] as $p) {
 $tea = $byName['Tata Tea Gold'];
 $munch = $byName['Nestle Munch'];
 check('product price', $tea['price'] === 175 && $tea['mrp'] === 190 && $tea['in_stock'] === true && !isset($tea['stock']), $tea);
+check('product extras', $tea['stock_left'] === 50 && $tea['note'] === '' && $tea['rating'] === null && $tea['rating_count'] === 0, $tea);
 [$s, $d] = api('GET', '/slots');
 check('slots', $s === 200 && count($d['slots']) > 0 && $d['slots'][0]['available'] === true, $s);
 $slot = $d['slots'][0]['id'];
@@ -134,8 +135,10 @@ check('otp rate limit', $s === 429, $s);
 // ---------------- addresses
 [$s, , $e] = api('POST', '/addresses', ['label' => 'Home'], $tok);
 check('address needs line', $s === 422, $e);
-[$s, $addr] = api('POST', '/addresses', ['label' => 'Home', 'line' => '12 MG Road, Pune 411001'], $tok);
-check('address add', $s === 200 && $addr['id'] > 0, $addr);
+[$s, $addr] = api('POST', '/addresses', ['label' => 'Home', 'line' => '12 MG Road, Pune 411001', 'lat' => 18.5204303, 'lng' => 73.8567437], $tok);
+check('address add with map pin', $s === 200 && $addr['id'] > 0 && abs($addr['lat'] - 18.5204303) < 1e-6 && abs($addr['lng'] - 73.8567437) < 1e-6, $addr);
+[$s, , $e] = api('POST', '/addresses', ['label' => 'X', 'line' => 'Y', 'lat' => 123, 'lng' => 1], $tok);
+check('bad latitude rejected', $s === 422, $e);
 
 // ---------------- orders
 $order = fn(array $extra = []) => array_merge([
@@ -144,6 +147,7 @@ $order = fn(array $extra = []) => array_merge([
 ], $extra);
 [$s, $o] = api('POST', '/orders', $order(), $tok);
 check('order placed', $s === 200 && $o['status'] === 'placed' && preg_match('/^PTC\d+$/', $o['number']), $o);
+check('order keeps map pin', abs($o['address']['lat'] - 18.5204303) < 1e-6, $o['address']);
 check('server pricing', $o['bill']['items'] === 350 && $o['bill']['delivery'] === 0 && $o['bill']['handling'] === 4 && $o['bill']['tip'] === 20 && $o['bill']['total'] === 374, $o['bill']);
 [, $cat2] = api('GET', '/catalog');
 $tea2 = array_values(array_filter($cat2['products'], fn($p) => $p['id'] === $tea['id']))[0];
@@ -208,6 +212,21 @@ check('customer cannot cancel when out', $s === 409, $e);
 check('assign partner', $s === 200 && $od['delivery_partner'] === 'Ravi 98200 00000', $od);
 [$s, $od] = api('POST', "/admin/orders/{$o['id']}/status", ['status' => 'delivered'], $at);
 check('delivered marks paid', $s === 200 && $od['status'] === 'delivered' && $od['payment_status'] === 'paid' && count($od['events']) === 5, $od);
+[$s, , $e] = api('POST', "/orders/{$o2['id']}/ratings", ['product_id' => $munch['id'], 'stars' => 5], $tok);
+check('cannot rate undelivered order', $s === 409, $e);
+[$s, $rated] = api('POST', "/orders/{$o['id']}/ratings", ['product_id' => $tea['id'], 'stars' => 4], $tok);
+check('rate delivered item', $s === 200 && $rated['items'][0]['my_rating'] === 4, $rated['items'] ?? $rated);
+api('POST', "/orders/{$o['id']}/ratings", ['product_id' => $tea['id'], 'stars' => 5], $tok);
+[, $catR] = api('GET', '/catalog');
+$teaR = array_values(array_filter($catR['products'], fn($p) => $p['id'] === $tea['id']))[0];
+check('rating updated not duplicated', $teaR['rating'] === 5 || $teaR['rating'] === 5.0, $teaR);
+check('rating count', $teaR['rating_count'] === 1, $teaR);
+[$s, , $e] = api('POST', "/orders/{$o['id']}/ratings", ['product_id' => $munch['id'], 'stars' => 3], $tok);
+check('cannot rate item not in order', $s === 422, $e);
+[$s, , $e] = api('POST', "/orders/{$o['id']}/ratings", ['product_id' => $tea['id'], 'stars' => 9], $tok);
+check('stars range', $s === 422, $e);
+[$s] = api('POST', "/orders/{$o['id']}/ratings", ['product_id' => $tea['id'], 'stars' => 3], $tok2);
+check('other customer cannot rate', $s === 404 || $s === 401, $s);
 [$s, $mine] = api('GET', "/orders/{$o['id']}", null, $tok);
 check('customer sees status', $s === 200 && $mine['status'] === 'delivered' && $mine['delivery_partner'] === 'Ravi 98200 00000' && !isset($mine['admin_note']), $mine);
 
@@ -215,8 +234,8 @@ check('customer sees status', $s === 200 && $mine['status'] === 'delivered' && $
 [$s, $pl] = api('GET', '/admin/products', null, $at);
 check('admin products', $s === 200 && count($pl['products']) === 22 && isset($pl['products'][0]['stock']), $s);
 $catId = $pl['categories'][0]['id'];
-[$s, $np] = api('POST', '/admin/products', ['sku' => 'new-1', 'name' => 'Test Product', 'category_id' => $catId, 'price' => 49.5, 'mrp' => 60, 'stock' => 10], $at);
-check('product create', $s === 200 && $np['sku'] === 'NEW-1' && $np['price'] === 49.5 && $np['stock'] === 10, $np);
+[$s, $np] = api('POST', '/admin/products', ['sku' => 'new-1', 'name' => 'Test Product', 'category_id' => $catId, 'price' => 49.5, 'mrp' => 60, 'stock' => 10, 'note' => 'Fresh stock every week'], $at);
+check('product create', $s === 200 && $np['sku'] === 'NEW-1' && $np['price'] === 49.5 && $np['stock'] === 10 && $np['note'] === 'Fresh stock every week', $np);
 [$s, , $e] = api('POST', '/admin/products', ['sku' => 'NEW-1', 'name' => 'Dupe', 'category_id' => $catId, 'price' => 5], $at);
 check('duplicate sku', $s === 422, $e);
 [$s, , $e] = api('PATCH', "/admin/products/{$np['id']}", ['price' => 70], $at);
@@ -227,13 +246,15 @@ check('product update', $s === 200 && $up['stock'] === 0 && $up['active'] === fa
 check('inactive hidden', !in_array($np['id'], array_column($cat5['products'], 'id'), true));
 [$s, $imp] = api('POST', '/admin/products/import', ['rows' => [
     ['sku' => 'BEV-0001', 'name' => 'Tata Tea Gold', 'category' => 'Beverages', 'price' => '₹170', 'mrp' => '190'],
-    ['sku' => 'IMP-1', 'name' => 'Imported', 'category' => 'Fresh Category', 'price' => '25', 'stock' => '7'],
+    ['sku' => 'IMP-1', 'name' => 'Imported', 'category' => 'Fresh Category', 'price' => '25', 'stock' => '7', 'note' => 'Imported note'],
     ['sku' => 'IMP-2', 'name' => 'Bad price', 'category' => 'Beverages', 'price' => 'abc'],
 ]], $at);
 check('import', $s === 200 && $imp['created'] === 1 && $imp['updated'] === 1 && $imp['error_count'] === 1, $imp);
 [, $pl2] = api('GET', '/admin/products', null, $at);
 $teaAfter = array_values(array_filter($pl2['products'], fn($p) => $p['sku'] === 'BEV-0001'))[0];
 check('import updated price', $teaAfter['price'] === 170, $teaAfter);
+$impAfter = array_values(array_filter($pl2['products'], fn($p) => $p['sku'] === 'IMP-1'))[0];
+check('import note', $impAfter['note'] === 'Imported note', $impAfter);
 check('import made category', in_array('Fresh Category', array_column($pl2['categories'], 'name'), true));
 
 // delete

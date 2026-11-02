@@ -237,6 +237,10 @@ function product_out(array $p, bool $admin = false): array
         'image_url' => image_url($p['image']),
         'in_stock' => (int) $p['stock'] > 0,
         'max_qty' => max(0, min(99, (int) $p['stock'])),
+        'stock_left' => max(0, (int) $p['stock']),
+        'note' => (string) ($p['note'] ?? ''),
+        'rating' => (int) ($p['rating_count'] ?? 0) > 0 ? round((int) $p['rating_sum'] / (int) $p['rating_count'], 1) : null,
+        'rating_count' => (int) ($p['rating_count'] ?? 0),
     ];
     if ($admin) {
         $out['stock'] = (int) $p['stock'];

@@ -165,6 +165,20 @@ function schema_install(): array
             )$END",
             'CREATE INDEX order_items_order ON order_items (order_id)',
         ],
+        'product_ratings' => [
+            "CREATE TABLE product_ratings (
+                id $ID,
+                product_id $REF NOT NULL,
+                customer_id $REF NOT NULL,
+                order_id $REF NOT NULL,
+                stars INT NOT NULL,
+                created_at DATETIME NOT NULL,
+                updated_at DATETIME NOT NULL,
+                UNIQUE (product_id, customer_id),
+                FOREIGN KEY (product_id) REFERENCES products(id),
+                FOREIGN KEY (customer_id) REFERENCES customers(id)
+            )$END",
+        ],
         'order_events' => [
             "CREATE TABLE order_events (
                 id $ID,
@@ -196,9 +210,21 @@ function schema_install(): array
 function schema_upgrade(): array
 {
     $done = [];
-    if (!column_exists('categories', 'image')) {
-        db()->exec('ALTER TABLE categories ADD COLUMN image VARCHAR(200) NULL');
-        $done[] = 'categories.image';
+    $columns = [
+        ['categories', 'image', 'VARCHAR(200) NULL'],
+        ['products', 'note', "VARCHAR(150) NOT NULL DEFAULT ''"],
+        ['products', 'rating_sum', 'INT NOT NULL DEFAULT 0'],
+        ['products', 'rating_count', 'INT NOT NULL DEFAULT 0'],
+        ['addresses', 'lat', 'DECIMAL(10,7) NULL'],
+        ['addresses', 'lng', 'DECIMAL(10,7) NULL'],
+        ['orders', 'address_lat', 'DECIMAL(10,7) NULL'],
+        ['orders', 'address_lng', 'DECIMAL(10,7) NULL'],
+    ];
+    foreach ($columns as [$table, $column, $type]) {
+        if (!column_exists($table, $column)) {
+            db()->exec("ALTER TABLE $table ADD COLUMN $column $type");
+            $done[] = "$table.$column";
+        }
     }
     return $done;
 }

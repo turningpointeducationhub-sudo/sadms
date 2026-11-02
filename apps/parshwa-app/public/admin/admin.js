@@ -238,7 +238,7 @@
   function renderOrder(o) {
     const next = o.next_statuses.filter((s) => s !== "cancelled");
     const canCancel = o.next_statuses.includes("cancelled");
-    const map = "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(o.address.line);
+    const map = "https://www.google.com/maps/search/?api=1&query=" + (o.address.lat != null ? `${o.address.lat},${o.address.lng}` : encodeURIComponent(o.address.line));
     $("#drawerInner").innerHTML = `
       <div class="drawer-head"><h2>${esc(o.number)} ${pill(o.status)}</h2><button class="icon-btn" type="button" data-close-drawer aria-label="Close">✕</button></div>
       <div class="drawer-body">
@@ -250,7 +250,7 @@
         <div class="panel">
           <h3>Delivery</h3>
           <div class="kv"><span>Customer</span><span><b>${esc(o.customer.name || "—")}</b> · <a href="tel:+91${esc(o.customer.phone)}">${esc(o.customer.phone)}</a></span></div>
-          <div class="kv"><span>Address</span><span style="text-align:right"><b>${esc(o.address.label)}</b>, ${esc(o.address.line)}<br><a class="no-print" href="${map}" target="_blank" rel="noopener">Open in Maps ↗</a></span></div>
+          <div class="kv"><span>Address</span><span style="text-align:right"><b>${esc(o.address.label)}</b>, ${esc(o.address.line)}<br><a class="no-print" href="${map}" target="_blank" rel="noopener">${o.address.lat != null ? "📍 Open exact location in Maps ↗" : "Open in Maps ↗"}</a></span></div>
           <div class="kv"><span>Delivery time</span><b>${esc(o.slot.label)}</b></div>
           ${o.note ? `<div class="kv"><span>Customer note</span><b>${esc(o.note)}</b></div>` : ""}
           <div class="kv"><span>Payment</span><span>${esc(o.payment_label)} ${pill(o.payment_status, o.payment_status === "paid" ? "Paid" : "To collect " + rupee(o.bill.total))}</span></div>
@@ -347,7 +347,7 @@
           <tr>
             <td class="chk"><input type="checkbox" data-sel="${p.id}" aria-label="Select ${esc(p.name)}"></td>
             <td>${thumb(p)}</td>
-            <td><a href="#" data-edit-product="${p.id}"><b>${esc(p.name)}</b></a><div class="sub">${esc([p.size, p.brand, p.sku].filter(Boolean).join(" · "))}</div></td>
+            <td><a href="#" data-edit-product="${p.id}"><b>${esc(p.name)}</b></a><div class="sub">${esc([p.size, p.brand, p.sku].filter(Boolean).join(" · "))}${p.rating_count ? ` · ★ ${p.rating} (${p.rating_count})` : ""}</div></td>
             <td class="hide-sm">${esc(catName.get(p.category_id) || "")}</td>
             <td class="num">${rupee(p.price)}</td>
             <td class="num hide-sm">${rupee(p.mrp)}</td>
@@ -465,6 +465,7 @@
           <div class="field"><label for="pPrice">Selling price (₹)</label><input id="pPrice" name="price" type="number" step="0.01" min="0.01" required value="${esc(p.price)}"></div>
           <div class="field"><label for="pMrp">MRP (₹)</label><input id="pMrp" name="mrp" type="number" step="0.01" min="0.01" value="${esc(p.mrp)}" placeholder="Same as price if empty"></div>
           <div class="field"><label for="pStock">Stock</label><input id="pStock" name="stock" type="number" step="1" min="0" required value="${esc(p.stock)}"></div>
+          <div class="field full"><label for="pNote">Short note (one line, shown on the product)</label><input id="pNote" name="note" maxlength="150" value="${esc(p.note || "")}" placeholder="e.g. Freshly milled, no preservatives"></div>
         </div>
         <label class="switch" style="margin-bottom:14px"><input type="checkbox" name="active" ${p.active ? "checked" : ""}><i></i><span>Show in shop</span></label>
         <div id="prodErr"></div>
@@ -487,7 +488,7 @@
       const f = new FormData(e.target);
       const body = {
         name: f.get("name"), sku: f.get("sku"), category_id: Number(f.get("category_id")), brand: f.get("brand"), size: f.get("size"),
-        price: f.get("price"), mrp: f.get("mrp") || null, stock: f.get("stock"), active: !!f.get("active")
+        price: f.get("price"), mrp: f.get("mrp") || null, stock: f.get("stock"), note: f.get("note"), active: !!f.get("active")
       };
       const btn = e.target.querySelector("button[type=submit]");
       btn.disabled = true;
@@ -615,8 +616,8 @@
   function csvCell(v) { v = String(v == null ? "" : v); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
   function exportCsv() {
     const catName = new Map(state.categories.map((c) => [c.id, c.name]));
-    const rows = [["sku", "name", "category", "brand", "size", "price", "mrp", "stock", "active"]]
-      .concat(state.products.map((p) => [p.sku, p.name, catName.get(p.category_id) || "", p.brand, p.size, p.price, p.mrp, p.stock, p.active ? "yes" : "no"]));
+    const rows = [["sku", "name", "category", "brand", "size", "price", "mrp", "stock", "note", "active"]]
+      .concat(state.products.map((p) => [p.sku, p.name, catName.get(p.category_id) || "", p.brand, p.size, p.price, p.mrp, p.stock, p.note || "", p.active ? "yes" : "no"]));
     const blob = new Blob(["﻿" + rows.map((r) => r.map(csvCell).join(",")).join("\r\n")], { type: "text/csv" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -645,7 +646,7 @@
   }
   function importCsv() {
     openModal(`<h2>Import products from CSV</h2>
-      <p class="muted" style="margin-top:0">Columns: <b>sku, name, category, price</b>, and optionally <b>brand, size, mrp, stock, active</b>. Add photos afterwards with <b>📷 Bulk photos</b>. Products with an existing code are updated; new codes are added. New category names are created automatically.</p>
+      <p class="muted" style="margin-top:0">Columns: <b>sku, name, category, price</b>, and optionally <b>brand, size, mrp, stock, note, active</b>. Add photos afterwards with <b>📷 Bulk photos</b>. Products with an existing code are updated; new codes are added. New category names are created automatically.</p>
       <p class="muted">Tip: click <b>Export CSV</b> first to get a file in the right format, edit it in Excel or Google Sheets, then import it here.</p>
       <div class="field"><label for="csvIn">CSV file</label><input id="csvIn" type="file" accept=".csv,text/csv"></div>
       <div id="csvOut"></div>`);
