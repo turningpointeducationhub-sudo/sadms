@@ -58,8 +58,10 @@
     const headers = { "Content-Type": "application/json" };
     if (state.token) { headers.Authorization = "Bearer " + state.token; headers["X-Auth-Token"] = state.token; }
     let res;
+    // Never let a cache answer: order status must be current.
+    const url = `${API}/${path}` + (method === "GET" ? (path.includes("?") ? "&" : "?") + "_=" + Date.now() : "");
     try {
-      res = await fetch(`${API}/${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
+      res = await fetch(url, { method, headers, cache: "no-store", body: body ? JSON.stringify(body) : undefined });
     } catch (e) {
       const err = new Error("No internet connection. Please check and try again."); err.code = "network"; throw err;
     }
@@ -299,17 +301,33 @@
       if (r.name === "orders") {
         const data = await api("GET", "orders");
         if (seq === renderSeq) app.innerHTML = viewOrders(data.orders);
+        let last = JSON.stringify(data.orders.map((o) => [o.id, o.status, o.payment_status]));
+        ticker = setInterval(async () => {
+          try {
+            const fresh = await api("GET", "orders");
+            const sig = JSON.stringify(fresh.orders.map((o) => [o.id, o.status, o.payment_status]));
+            if (seq === renderSeq && sig !== last) { last = sig; app.innerHTML = viewOrders(fresh.orders); }
+          } catch (e) { /* try again next tick */ }
+        }, 8000);
       } else if (r.name === "order") {
         const o = await api("GET", "orders/" + encodeURIComponent(r.id));
         if (seq !== renderSeq) return;
         app.innerHTML = viewOrder(o);
         if (!["delivered", "cancelled"].includes(o.status)) {
+          const sig = (x) => [x.status, x.payment_status, x.payment_ref, x.delivery_partner].join("|");
+          let last = sig(o);
           ticker = setInterval(async () => {
             try {
               const fresh = await api("GET", "orders/" + encodeURIComponent(r.id));
-              if (seq === renderSeq && (fresh.status !== o.status || fresh.payment_status !== o.payment_status)) { o.status = fresh.status; o.payment_status = fresh.payment_status; app.innerHTML = viewOrder(fresh); if (["delivered", "cancelled"].includes(fresh.status)) clearInterval(ticker); }
+              if (seq === renderSeq && sig(fresh) !== last) {
+                last = sig(fresh);
+                const keep = document.activeElement && document.activeElement.id === "utrIn" ? document.activeElement.value : null;
+                app.innerHTML = viewOrder(fresh);
+                if (keep !== null && $("#utrIn")) $("#utrIn").value = keep;
+                if (["delivered", "cancelled"].includes(fresh.status)) clearInterval(ticker);
+              }
             } catch (e) { /* try again next tick */ }
-          }, 15000);
+          }, 5000);
         }
       }
     } catch (e) {
@@ -800,7 +818,7 @@
           <div class="rider" style="left:${truck}%">🛵</div>
         </div>`}
         ${o.status === "out_for_delivery" && o.delivery_partner ? `<div class="panel rider-card"><div class="av">🧑</div><div class="grow"><b>${esc(o.delivery_partner)}</b><div class="muted">Your delivery partner</div></div></div>` : ""}
-        ${cancelled ? "" : `<div class="panel"><h3>Order status</h3><ol class="steps">${STEPS.map((st, i) => `<li class="${i < idx || done ? "done" : i === idx ? "now" : ""}"><span class="dot">${i < idx || done ? "✓" : i + 1}</span><div><b>${STEP_TEXT[st][0]}</b><span>${eventAt(st) || STEP_TEXT[st][1]}</span></div></li>`).join("")}</ol>
+        ${cancelled ? "" : `<div class="panel"><h3>Order status</h3><ol class="steps">${STEPS.map((st, i) => `<li class="${i <= idx || done ? "done" : i === idx + 1 ? "now" : ""}"><span class="dot">${i <= idx || done ? "✓" : i + 1}</span><div><b>${STEP_TEXT[st][0]}</b><span>${eventAt(st) || STEP_TEXT[st][1]}</span></div></li>`).join("")}</ol>
           <p class="muted" style="margin:0">This page updates by itself.</p></div>`}
         ${c.support_phone ? `<div class="panel muted">Need help? Call <a href="tel:${esc(c.support_phone)}"><b>${esc(c.support_phone)}</b></a></div>` : ""}
       </div>
@@ -1274,6 +1292,11 @@
       setTimeout(() => { if ($("#modal").hidden) askLocation(); }, 1200);
     }
   }
+  // Coming back to the app on an order page: show the latest status at once.
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && state.config && ["order", "orders"].includes(route().name)) renderRoute();
+  });
+  window.addEventListener("focus", () => { if (state.config && route().name === "order") renderRoute(); });
   // When the customer comes back to the app, refresh stock, prices and delivery times.
   document.addEventListener("visibilitychange", () => {
     if (document.hidden || !state.config || Date.now() - (start._loadedAt || 0) < 60000) return;

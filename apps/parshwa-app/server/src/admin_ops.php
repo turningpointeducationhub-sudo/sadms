@@ -384,7 +384,12 @@ function admin_ops_routes(): array
         ['GET', '/admin/my-deliveries', function () {
             $me = require_admin(['delivery']);
             $rows = all("SELECT * FROM orders WHERE partner_id = ? AND (status IN ('packed','out_for_delivery') OR (status = 'delivered' AND collected_at >= ?)) ORDER BY status = 'delivered', slot_date, slot_start, id", [$me['id'], date('Y-m-d') . ' 00:00:00']);
-            return ['orders' => array_map(fn($o) => order_out($o, true) + ['collected_method' => (string) $o['collected_method'], 'collected' => rupees((int) $o['collected_paise'])], $rows)];
+            $s = settings();
+            return [
+                'orders' => array_map(fn($o) => order_out($o, true) + ['collected_method' => (string) $o['collected_method'], 'collected' => rupees((int) $o['collected_paise'])], $rows),
+                // Company UPI for the "Show UPI QR" button at the door (works even when online UPI payment is off).
+                'upi' => $s['upi_id'] !== '' ? ['id' => $s['upi_id'], 'name' => $s['upi_name'] ?: $s['company_name']] : null,
+            ];
         }],
         ['POST', '/admin/my-deliveries/{id}/start', function ($id) {
             $me = require_admin(['delivery']);

@@ -28,7 +28,7 @@ function settings_spec(): array
         'notice_hours' => ['default' => 1, 'type' => 'int', 'min' => 0, 'max' => 48, 'label' => 'Notice needed (hours)'],
         'days_ahead' => ['default' => 3, 'type' => 'int', 'min' => 1, 'max' => 14, 'label' => 'Days customers can book ahead'],
         'slot_capacity' => ['default' => 20, 'type' => 'int', 'min' => 1, 'max' => 10000, 'label' => 'Orders per slot'],
-        'cod_enabled' => ['default' => true, 'type' => 'bool', 'label' => 'Cash on delivery'],
+        'cod_enabled' => ['default' => true, 'type' => 'bool', 'label' => 'Pay on delivery (cash or UPI QR at the door)'],
         'areas_enabled' => ['default' => false, 'type' => 'bool', 'label' => 'Deliver only to my delivery areas'],
         'upi_on_delivery_enabled' => ['default' => true, 'type' => 'bool', 'label' => 'UPI on delivery'],
         'upi_online_enabled' => ['default' => false, 'type' => 'bool', 'label' => 'Pay online with UPI (QR)'],
@@ -129,11 +129,9 @@ function public_settings(): array
     if ($s['upi_online_enabled'] && $s['upi_id'] !== '') {
         $methods[] = ['id' => 'upi_online', 'title' => 'Pay now with UPI', 'note' => 'Scan the QR code or open any UPI app after placing the order'];
     }
-    if ($s['upi_on_delivery_enabled']) {
-        $methods[] = ['id' => 'upi_on_delivery', 'title' => 'UPI on delivery', 'note' => 'Scan and pay when your order arrives'];
-    }
-    if ($s['cod_enabled']) {
-        $methods[] = ['id' => 'cod', 'title' => 'Cash on delivery', 'note' => 'Pay in cash when your order arrives'];
+    // One clear pay-at-the-door option: the delivery partner takes cash or shows a UPI QR.
+    if ($s['cod_enabled'] || $s['upi_on_delivery_enabled']) {
+        $methods[] = ['id' => 'cod', 'title' => 'Pay on delivery', 'note' => 'Cash or UPI (scan QR) when your order arrives'];
     }
     return [
         'company_name' => $s['company_name'],
@@ -159,7 +157,7 @@ function public_settings(): array
 
 function payment_label(string $id): string
 {
-    return ['cod' => 'Cash on delivery', 'upi_on_delivery' => 'UPI on delivery', 'upi_online' => 'UPI (paid online)'][$id] ?? $id;
+    return ['cod' => 'Pay on delivery', 'upi_on_delivery' => 'UPI on delivery', 'upi_online' => 'UPI (paid online)'][$id] ?? $id;
 }
 
 // ---------------------------------------------------------------- charges

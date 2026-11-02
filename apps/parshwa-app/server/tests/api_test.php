@@ -88,7 +88,7 @@ function login(string $phone): string
 [$s, $d] = api('GET', '/health');
 check('health', $s === 200 && $d['ok'] === true, $s);
 [$s, $d] = api('GET', '/config');
-check('config charges', $s === 200 && $d['free_delivery_at'] === 199 && $d['delivery_fee'] === 30 && count($d['payment_methods']) === 2, $d);
+check('config charges', $s === 200 && $d['free_delivery_at'] === 199 && $d['delivery_fee'] === 30 && count($d['payment_methods']) === 1 && $d['payment_methods'][0]['id'] === 'cod' && $d['payment_methods'][0]['title'] === 'Pay on delivery', $d);
 [$s, $cat] = api('GET', '/catalog');
 check('catalog', $s === 200 && count($cat['products']) === 22 && count($cat['categories']) === 8, $s);
 $byName = [];
@@ -379,6 +379,7 @@ check('assign partner', $s === 200 && $as['partner_id'] === $dl['id'] && str_con
 [$s, $bk] = api('POST', '/admin/orders/bulk', ['ids' => [$c2['id']], 'status' => 'out_for_delivery', 'partner_id' => $dl['id']], $at);
 check('bulk send out with partner', $s === 200 && $bk['done'] === 1, $bk);
 [$s, $md] = api('GET', '/admin/my-deliveries', null, $dt);
+check('partner gets company UPI for the QR', ($md['upi']['id'] ?? '') === 'parshwatrading@okicici', $md['upi'] ?? null);
 check('partner sees own orders', $s === 200 && count($md['orders']) === 2, $md);
 [$s] = api('POST', "/admin/my-deliveries/{$ou['id']}/start", [], $dt);
 check('partner cannot touch others', $s === 404, $s);

@@ -42,7 +42,8 @@
     if (state.token) { headers.Authorization = "Bearer " + state.token; headers["X-Auth-Token"] = state.token; }
     let res;
     try {
-      res = await fetch(`${API}/${path}`, { method, headers, body: isForm ? body : body ? JSON.stringify(body) : undefined });
+      const url = `${API}/${path}` + (method === "GET" ? (path.includes("?") ? "&" : "?") + "_=" + Date.now() : "");
+      res = await fetch(url, { method, headers, cache: "no-store", body: isForm ? body : body ? JSON.stringify(body) : undefined });
     } catch (e) { throw new Error("No internet connection. Please try again."); }
     let json = null;
     try { json = await res.json(); } catch (e) { /* not JSON */ }
@@ -881,7 +882,7 @@
             <p class="muted" style="margin:0">Hours use the 24-hour clock: 8 = 8 AM, 22 = 10 PM. With the current values customers see slots from ${s.open_hour}:00 to ${s.close_hour}:00 in ${s.slot_hours}-hour steps.</p>
           </div>
           <div class="panel"><h3>Payment</h3>
-            ${field("cod_enabled")}${field("upi_on_delivery_enabled")}
+            ${field("cod_enabled")}
             <hr style="border:0;border-top:1px solid var(--line);margin:6px 0 14px">
             ${field("upi_online_enabled")}
             ${field("upi_id", 'placeholder="e.g. parshwatrading@okicici" autocomplete="off"')}
@@ -1055,25 +1056,34 @@
   // ---------- delivery partner app ----------
   async function pageDeliveries() {
     const d = await api("GET", "admin/my-deliveries");
+    state.myUpi = d.upi;
+    state.myOrders = d.orders;
     const open = d.orders.filter((o) => o.status !== "delivered");
     const done = d.orders.filter((o) => o.status === "delivered");
     const cash = done.filter((o) => o.collected_method === "cash").reduce((s, o) => s + Number(o.collected), 0);
     const upi = done.filter((o) => o.collected_method === "upi").reduce((s, o) => s + Number(o.collected), 0);
     const card = (o) => {
       const map = "https://www.google.com/maps/search/?api=1&query=" + (o.address.lat != null ? `${o.address.lat},${o.address.lng}` : encodeURIComponent(o.address.line));
-      const toCollect = o.payment_status === "paid" ? `<span class="pill paid">Paid online</span>` : `<b class="collect">Collect ${rupee(o.bill.total)}</b>`;
+      const unpaid = o.payment_status !== "paid";
+      const toCollect = unpaid ? `<b class="collect">Collect ${rupee(o.bill.total)}</b>` : `<span class="pill paid">Paid online</span>`;
       return `<div class="panel dcard">
         <div class="kv" style="border:0;padding-top:0"><span><b>${esc(o.number)}</b> · ${esc(o.slot.label.replace(/^[^,]*, /, ""))}</span>${pill(o.status)}</div>
         <div style="font-weight:700;font-size:16px">${esc(o.customer.name || "Customer")}</div>
         <div class="muted" style="margin:2px 0 8px">${esc(o.address.label)}, ${esc(o.address.line)}</div>
+        ${o.status !== "delivered" ? (unpaid
+          ? `<div class="pay-banner due">💰 <b>Payment pending</b> · collect <b>${rupee(o.bill.total)}</b><small>Customer pays on delivery: cash or UPI</small></div>`
+          : `<div class="pay-banner ok">✅ <b>Already paid online</b><small>Nothing to collect</small></div>`) : ""}
         ${o.note ? `<div class="notice" style="margin:0 0 8px">📝 ${esc(o.note)}</div>` : ""}
         <div class="ditems">${o.items.map((i) => `<div class="ditem"><div class="pic">${pic(i)}</div><div class="nm">${esc(i.name)}<small>${esc(i.size)}</small></div><div class="q">× ${i.qty}</div></div>`).join("")}</div>
         <div class="kv"><span>${o.item_count} item(s)</span>${o.status === "delivered" ? `<span>${o.collected_method === "online" ? "Paid online" : esc(o.collected_method.toUpperCase()) + " " + rupee(o.collected)}</span>` : toCollect}</div>
         ${o.status !== "delivered" ? `<div class="dacts">
           <a class="btn ghost" href="tel:+91${esc(o.customer.phone)}">📞 Call</a>
           <a class="btn ghost" href="${map}" target="_blank" rel="noopener">🗺 Map</a>
-          ${o.status === "packed" ? `<button class="btn" type="button" data-dstart="${o.id}">Start delivery</button>` : `<button class="btn ok" type="button" data-ddone="${o.id}" data-paid="${o.payment_status === "paid" ? 1 : 0}" data-total="${o.bill.total}">Delivered</button>`}
-        </div>` : ""}
+          ${o.status === "packed" ? `<button class="btn" type="button" data-dstart="${o.id}">Start delivery</button>`
+            : unpaid ? `<button class="btn" type="button" data-dqr="${o.id}">📱 Show UPI QR</button>`
+            : `<button class="btn ok" type="button" data-ddone="${o.id}" data-paid="1" data-total="${o.bill.total}">Delivered</button>`}
+        </div>
+        ${o.status === "out_for_delivery" && unpaid ? `<button class="btn ok block" type="button" data-dcash="${o.id}" style="margin-top:8px">💵 Cash received ${rupee(o.bill.total)} · Delivered</button>` : ""}` : ""}
       </div>`;
     };
     return `<div class="page-head"><h1>My deliveries</h1><button class="btn sm ghost" type="button" onclick="location.reload()">↻</button></div>
@@ -1084,6 +1094,32 @@
       </div>
       ${open.length ? open.map(card).join("") : `<div class="empty"><div class="big">🛵</div><h2>No deliveries right now</h2><p>New deliveries appear here when the shop assigns them to you.</p></div>`}
       ${done.length ? `<h3 style="margin:18px 0 10px">Delivered today</h3>${done.map(card).join("")}` : ""}`;
+  }
+
+  // UPI QR at the door: the company UPI with the exact amount.
+  function showDoorQr(o) {
+    const u = state.myUpi;
+    if (!u) {
+      openModal(`<h2>No UPI ID set</h2><p class="muted">Ask the shop owner to add the company UPI ID in Settings → Payment. Until then, collect cash.</p><button class="btn block" type="button" data-close-modal>OK</button>`);
+      return;
+    }
+    const enc = (v) => encodeURIComponent(v).replace(/%40/g, "@");
+    const link = `upi://pay?pa=${enc(u.id)}&pn=${enc(u.name)}&am=${Number(o.bill.total).toFixed(2)}&cu=INR&tn=${enc("Order " + o.number)}`;
+    let svg = "";
+    try { const q = qrcode(0, "M"); q.addData(link); q.make(); svg = q.createSvgTag({ cellSize: 6, margin: 3, scalable: true }); } catch (e) { svg = ""; }
+    openModal(`<div class="door-qr">
+      <h2 style="padding:0">Scan to pay ${rupee(o.bill.total)}</h2>
+      <div class="muted">Order ${esc(o.number)} · ${esc(o.customer.name || "")}</div>
+      <div class="qr-box">${svg}</div>
+      <div><b>${esc(u.name)}</b><div class="muted" style="font-family:ui-monospace,monospace">${esc(u.id)}</div></div>
+      <p class="muted" style="font-size:13px">Ask the customer to scan with any UPI app. Wait until they show you the "Payment successful" screen.</p>
+      <button class="btn ok block" type="button" data-dpaid="${o.id}">✅ Payment received by UPI · Delivered</button>
+      <button class="btn ghost block" type="button" data-close-modal style="margin-top:8px">Back</button></div>`);
+  }
+  function finishDelivery(id, collected) {
+    return api("POST", `admin/my-deliveries/${id}/delivered`, collected ? { collected } : {})
+      .then(() => { closeModal(); toast("Marked delivered ✓"); render(); })
+      .catch((err) => toast(err.message));
   }
 
   // ---------- my profile (every staff login) ----------
@@ -1362,6 +1398,16 @@
     }
     const ds = e.target.closest("[data-dstart]");
     if (ds) { ds.disabled = true; api("POST", `admin/my-deliveries/${ds.dataset.dstart}/start`).then(() => { toast("Delivery started"); render(); }).catch((err) => { ds.disabled = false; toast(err.message); }); return; }
+    const dq = e.target.closest("[data-dqr]");
+    if (dq) { const o = (state.myOrders || []).find((x) => x.id === Number(dq.dataset.dqr)); if (o) showDoorQr(o); return; }
+    const dp = e.target.closest("[data-dpaid]");
+    if (dp) { dp.disabled = true; finishDelivery(dp.dataset.dpaid, "upi"); return; }
+    const dc = e.target.closest("[data-dcash]");
+    if (dc) {
+      const o = (state.myOrders || []).find((x) => x.id === Number(dc.dataset.dcash));
+      if (confirm(`Received ${rupee(o ? o.bill.total : 0)} in cash from the customer?`)) { dc.disabled = true; finishDelivery(dc.dataset.dcash, "cash"); }
+      return;
+    }
     const dd = e.target.closest("[data-ddone]");
     if (dd) {
       const finish = (collected) => api("POST", `admin/my-deliveries/${dd.dataset.ddone}/delivered`, collected ? { collected } : {}).then(() => { toast("Marked delivered ✓"); render(); }).catch((err) => toast(err.message));
