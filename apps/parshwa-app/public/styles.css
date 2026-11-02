@@ -616,3 +616,87 @@ div.banner { cursor: default; }
 .ret-line .nm small { display: block; color: var(--ink-3); font-weight: 500; font-size: 12px; }
 .ret-line .stepper { flex-shrink: 0; }
 .ret-card .ret-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 2px; }
+
+/* ---------- Motion (fx.js). All of it stops for "reduce motion". ---------- */
+/* 3D tilt + light shine on product photos */
+.card .thumb, .pd-pic { position: relative; overflow: hidden; transform: perspective(700px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); transition: transform .45s cubic-bezier(.2,.8,.2,1), box-shadow .3s; will-change: transform; }
+.card .thumb::after, .pd-pic::after { content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  background: radial-gradient(circle at var(--sx, 50%) var(--sy, 30%), rgba(255,255,255,.45), rgba(255,255,255,0) 55%); opacity: 0; transition: opacity .3s; }
+.fx-tilting { transition: transform .08s linear !important; box-shadow: 0 14px 30px rgba(28,27,34,.16); }
+.fx-tilting::after { opacity: 1; }
+.card .thumb img { transition: transform .5s cubic-bezier(.2,.8,.2,1); }
+@media (hover: hover) { .card:hover .thumb img { transform: scale(1.06); } }
+.card { transition: box-shadow .25s, transform .25s; }
+@media (hover: hover) { .card:hover { box-shadow: var(--shadow); transform: translateY(-2px); } }
+/* product window: the photo floats gently */
+.pd-pic img, .pd-pic .ini { animation: fx-float 4.5s ease-in-out infinite; }
+@keyframes fx-float { 0%, 100% { transform: translateY(0) rotate(-.6deg); } 50% { transform: translateY(-8px) rotate(.6deg); } }
+
+/* cards, tiles and banners rise in */
+.fx-pre { opacity: 0; transform: translateY(18px) scale(.98); }
+.fx-pre.fx-in { opacity: 1; transform: none; transition: opacity .5s ease var(--fx-delay, 0ms), transform .55s cubic-bezier(.2,.8,.2,1) var(--fx-delay, 0ms); }
+.card.fx-pre.fx-in { transition: opacity .5s ease var(--fx-delay, 0ms), transform .55s cubic-bezier(.2,.8,.2,1) var(--fx-delay, 0ms), box-shadow .25s; }
+
+/* discount badge shine */
+.card .badge { z-index: 2; overflow: hidden; }
+.card .badge::after { content: ""; position: absolute; top: 0; bottom: 0; left: -60%; width: 40%; background: linear-gradient(100deg, transparent, rgba(255,255,255,.65), transparent); animation: fx-shine 3.2s ease-in-out infinite; }
+@keyframes fx-shine { 0%, 55% { left: -60%; } 85%, 100% { left: 130%; } }
+
+/* buttons feel pressed */
+.btn, .add-btn, .stepper button, .chip, .cat-tile { transition: transform .12s ease; }
+.btn:active, .add-btn:active, .stepper button:active, .chip:active, .cat-tile:active { transform: scale(.95); }
+.stepper span.fx-pop { display: inline-block; animation: fx-pop .25s ease; }
+@keyframes fx-pop { 50% { transform: scale(1.35); } }
+
+/* flying product + cart bounce */
+.fx-fly { position: fixed; z-index: 200; pointer-events: none; border-radius: 12px; background: var(--card); box-shadow: 0 8px 22px rgba(0,0,0,.18); overflow: hidden; display: grid; place-items: center; margin: 0; }
+.fx-fly img { width: 100%; height: 100%; object-fit: contain; }
+.fx-bump { animation: fx-bump .45s cubic-bezier(.3,1.6,.5,1); }
+@keyframes fx-bump { 30% { transform: scale(1.08); } 60% { transform: scale(.97); } }
+.cart-bar.fx-bump { animation: fx-bump-bar .45s cubic-bezier(.3,1.6,.5,1); }
+@keyframes fx-bump-bar { 30% { transform: translateY(-4px) scale(1.02); } }
+
+/* banners: slow zoom */
+.banner img { animation: fx-kenburns 9s ease-in-out infinite alternate; }
+@keyframes fx-kenburns { from { transform: scale(1); } to { transform: scale(1.07); } }
+/* hero colours drift */
+.hero { background-size: 160% 160%; animation: fx-hero 12s ease-in-out infinite alternate; }
+@keyframes fx-hero { from { background-position: 0% 40%; } to { background-position: 100% 60%; } }
+
+/* coupon saved / free delivery */
+.coupon-on.fx-won { animation: fx-won .7s cubic-bezier(.3,1.6,.5,1); }
+@keyframes fx-won { 0% { transform: scale(.9); } 60% { transform: scale(1.03); } 100% { transform: none; } }
+.coupon-on.fx-won .tag { animation: fx-spin .7s ease; }
+@keyframes fx-spin { from { transform: rotate(-200deg) scale(.4); } to { transform: none; } }
+.bill-row.save span:last-child { display: inline-block; }
+.saving.fx-won, #cartBarHint.fx-won { animation: fx-won .7s cubic-bezier(.3,1.6,.5,1); }
+
+/* order placed */
+.fx-canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 300; }
+.fx-success { position: fixed; inset: 0; z-index: 250; display: grid; place-items: center; background: rgba(18,17,24,.0); backdrop-filter: blur(0); transition: background .35s, backdrop-filter .35s; }
+.fx-success.on { background: rgba(18,17,24,.55); backdrop-filter: blur(3px); }
+.fx-success.off { background: rgba(18,17,24,0); }
+.fx-success-card { background: var(--card); color: var(--ink); border-radius: 22px; padding: 26px 30px 22px; text-align: center; min-width: 240px; max-width: calc(100vw - 48px); box-shadow: 0 24px 60px rgba(0,0,0,.3); transform: scale(.7); opacity: 0; transition: transform .45s cubic-bezier(.3,1.5,.5,1), opacity .25s; }
+.fx-success.on .fx-success-card { transform: none; opacity: 1; }
+.fx-success.off .fx-success-card { transform: scale(.9) translateY(10px); opacity: 0; }
+.fx-success svg { width: 96px; height: 96px; display: block; margin: 0 auto 8px; }
+.fx-success .c { fill: var(--ok-soft); stroke: var(--ok); stroke-width: 5; stroke-dasharray: 330; stroke-dashoffset: 330; animation: fx-draw .6s ease-out .1s forwards; }
+.fx-success .t { fill: none; stroke: var(--ok); stroke-width: 8; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 80; stroke-dashoffset: 80; animation: fx-draw .4s ease-out .55s forwards; }
+@keyframes fx-draw { to { stroke-dashoffset: 0; } }
+.fx-success h2 { margin: 4px 0 2px; font-size: 22px; }
+.fx-success p { margin: 0; color: var(--ink-2); font-size: 14px; }
+
+/* delivery scooter rides along */
+.map.moving .rider { animation: fx-ride .5s ease-in-out infinite alternate; }
+@keyframes fx-ride { from { transform: translate(-50%, -60%) rotate(-3deg); } to { transform: translate(-50%, -68%) rotate(2deg); } }
+.map.moving .route i { background-image: repeating-linear-gradient(90deg, var(--ok) 0 12px, #4fd18a 12px 24px); background-size: 48px 100%; animation: fx-road .8s linear infinite; }
+@keyframes fx-road { to { background-position: 48px 0; } }
+.map.moving .pin:last-of-type { animation: fx-ping 1.6s ease-out infinite; }
+@keyframes fx-ping { 0%, 70%, 100% { transform: translate(-50%, -100%) scale(1); } 80% { transform: translate(-50%, -112%) scale(1.12); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .card .thumb, .pd-pic, .card, .card .thumb img { transition: none !important; transform: none !important; }
+  .pd-pic img, .pd-pic .ini, .card .badge::after, .banner img, .hero, .stepper span.fx-pop, .map.moving .rider, .map.moving .route i, .map.moving .pin:last-of-type,
+  .coupon-on.fx-won, .coupon-on.fx-won .tag, .saving.fx-won, #cartBarHint.fx-won, .fx-bump, .cart-bar.fx-bump { animation: none !important; }
+  .fx-pre { opacity: 1; transform: none; }
+}

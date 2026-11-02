@@ -39,6 +39,7 @@
     couponChecked: ""
   };
   let bannerTimer = null;
+  const FX = window.PTCFX || { confetti() {}, flyToCart() {}, bump() {}, countUp(el, v, f) { if (el) el.textContent = f(v); }, tilt() {}, reveal() {}, success: () => Promise.resolve(), calm: () => true };
   let byId = new Map();
   let catById = new Map();
 
@@ -156,6 +157,7 @@
     if (n > before) { try { navigator.vibrate && navigator.vibrate(12); } catch (e) { /* no vibration */ } }
     saveCart();
     refreshCartUI(n > before);
+    $$(`[data-ctl="${id}"] .stepper span`).forEach((sp) => sp.classList.add("fx-pop"));
   }
   function cartLines() {
     return Object.entries(state.cart).map(([id, q]) => ({ p: byId.get(id), q })).filter((l) => l.p);
@@ -217,7 +219,7 @@
     try {
       const r = await api("POST", "coupons/check", { code, items: lines.map((l) => ({ product_id: l.p.id, qty: l.q })), address_id: state.addressId });
       setCoupon(r);
-      if (!quiet) toast(`${r.code} applied · you save ${rupee(r.discount)}`);
+      if (!quiet) { toast(`${r.code} applied · you save ${rupee(r.discount)}`); state.couponWon = r.discount; }
     } catch (err) {
       if (quiet) setCoupon(null, err.message);
       else state.couponMsg = err.message;
@@ -225,6 +227,19 @@
     }
     refreshCartUI();
     renderRoute();
+    if (state.couponWon) {
+      const won = state.couponWon; state.couponWon = 0;
+      const box = $(".coupon-on");
+      if (box) {
+        box.classList.add("fx-won");
+        const r = box.getBoundingClientRect();
+        FX.confetti({ count: 110, x: r.left + r.width / 2, y: r.top + 10, spread: 2.2, power: 10 });
+        const amt = box.querySelector(".grow b:nth-of-type(2)");
+        FX.countUp(amt, won, (v) => rupee(Math.round(v * 100) / 100));
+        const row = $(".bill-row.save span:last-child");
+        FX.countUp(row, won, (v) => "−" + rupee(Math.round(v * 100) / 100));
+      }
+    }
   }
   function offerCard(o, applied) {
     const till = o.ends_on ? `Valid till ${new Date(o.ends_on + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" })}` : "";
@@ -319,6 +334,13 @@
     $("#cartBarItems").textContent = `${b.count} item${b.count > 1 ? "s" : ""} · ${rupee(b.items)}`;
     if (state.config) {
       const need = state.config.free_delivery_at - b.items;
+      const was = refreshCartUI.lastItems;
+      refreshCartUI.lastItems = b.items;
+      if (added && was != null && was < state.config.free_delivery_at && b.items >= state.config.free_delivery_at) {
+        FX.confetti({ count: 70, power: 8, y: innerHeight - 90, spread: 1.6 });
+        const h = $("#cartBarHint"); if (h) { h.classList.remove("fx-won"); void h.offsetWidth; h.classList.add("fx-won"); }
+        toast("🎉 FREE delivery unlocked");
+      }
       $("#cartBarHint").textContent = need > 0 ? `Add ${rupee(need)} more for FREE delivery` : "🎉 FREE delivery unlocked";
     }
     $("#cartBarPics").innerHTML = cartLines().slice(-3).reverse().map((l) => `<span class="mini-pic">${pic(l.p)}</span>`).join("");
@@ -441,7 +463,7 @@
         if (seq !== renderSeq) return;
         app.innerHTML = viewOrder(o);
         if (!["delivered", "cancelled"].includes(o.status)) {
-          const sig = (x) => [x.status, x.payment_status, x.payment_ref, x.delivery_partner].join("|");
+          const sig = (x) => [x.status, x.payment_status, x.payment_ref, x.delivery_partner, x.stops_before].join("|");
           let last = sig(o);
           ticker = setInterval(async () => {
             try {
@@ -452,6 +474,7 @@
                 app.innerHTML = viewOrder(fresh);
                 if (keep !== null && $("#utrIn")) $("#utrIn").value = keep;
                 if (["delivered", "cancelled"].includes(fresh.status)) clearInterval(ticker);
+                if (fresh.status === "delivered") FX.confetti({ count: 150 });
               }
             } catch (e) { /* try again next tick */ }
           }, 5000);
@@ -873,6 +896,8 @@
         contact_name: (state.user.name || "").trim(),
         coupon: bill().discount > 0 ? state.coupon.code : ""
       });
+      const saved = Math.round((Number(o.bill.mrp) - Number(o.bill.items) + Number(o.bill.discount || 0)) * 100) / 100;
+      await FX.success("Order placed!", saved > 0 ? `You saved ${rupee(saved)} on this order` : esc(o.slot.label));
       state.cart = {}; saveCart();
       setCoupon(null);
       state.note = ""; state.tip = 0;
@@ -882,7 +907,6 @@
       refreshCartUI();
       location.hash = "#/order/" + o.id;
       loadBuyAgain().catch(() => {});
-      toast("Order placed!");
     } catch (e) {
       state.placing = false;
       if (e.code === "coupon") setCoupon(null, e.message + " The coupon was removed.");
@@ -999,7 +1023,7 @@
       <div class="stack">
         ${hero}
         ${upiPanel(o)}
-        ${cancelled ? "" : `<div class="map" aria-hidden="true">
+        ${cancelled ? "" : `<div class="map ${o.status === "out_for_delivery" ? "moving" : ""}" aria-hidden="true">
           <div class="route"><i style="width:${((truck - 12) / 76) * 100}%"></i></div>
           <div class="pin" style="left:12%">🏪</div><div class="pin" style="left:88%">🏠</div>
           <div class="rider" style="left:${truck}%">🛵</div>
@@ -1339,7 +1363,12 @@
     if (!t) return;
     const d = t.dataset;
     if ((d.add || d.open) && route().name === "search") rememberSearch(route().params.get("q"));
-    if (d.add) { setQty(d.add, 1); }
+    if (d.add) {
+      const from = t.closest(".card, .modal-card");
+      const pic = from && (from.querySelector(".thumb img, .thumb .ini, .pd-pic img, .pd-pic .ini") || from.querySelector(".thumb, .pd-pic"));
+      setQty(d.add, 1);
+      if (qty(d.add) > 0) FX.flyToCart(pic);
+    }
     else if (d.inc) { setQty(d.inc, qty(d.inc) + 1); }
     else if (d.dec) { setQty(d.dec, qty(d.dec) - 1); }
     else if (d.open) { openProduct(d.open); }
@@ -1434,6 +1463,14 @@
       location.hash = `#/c/${r.id}${q.toString() ? "?" + q : ""}`;
     }
   });
+
+  // Motion: animate new cards and tilt photos whenever a page or the product window is drawn.
+  let fxRaf = 0;
+  const fxScan = () => { cancelAnimationFrame(fxRaf); fxRaf = requestAnimationFrame(() => { FX.reveal($("#app")); FX.tilt($("#app")); FX.tilt($("#modalCard")); FX.reveal($("#modalCard")); }); };
+  if ("MutationObserver" in window) {
+    new MutationObserver(fxScan).observe($("#app"), { childList: true });
+    new MutationObserver(fxScan).observe($("#modalCard"), { childList: true });
+  }
 
   $("#cartBtn").addEventListener("click", openCart);
   $("#cartBar").addEventListener("click", openCart);

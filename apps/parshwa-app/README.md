@@ -133,6 +133,10 @@ Limits: 5 codes per number per hour and 5 wrong tries per code. Codes expire aft
 - The discount shows on the bill, the order, the admin order and the **GST invoice**. A goods discount lowers each line's taxable value in proportion, so GST is right; a free-delivery coupon only removes the delivery charge. **Reports** list coupon discounts and a **Coupons used** table.
 - **Home banners** (Owner, Manager): wide photos (about 1200 × 500) with an optional title, sliding across the top of the shop's home page. Each can open a category, a product, a search or the offers page, and can have show-from/until dates and an order.
 
+## Animations (shop)
+
+Built in, no libraries (`public/fx.js` + `styles.css`): product cards and category tiles rise in as you scroll; product photos tilt in 3D with a light shine under the finger or mouse, and float in the product window; discount badges shine; the product photo flies into the cart and the cart bounces; confetti and a counting "you save ₹X" when a coupon is applied; a small celebration when free delivery is unlocked; a full-screen "Order placed!" tick with confetti; the delivery scooter rides along the route while the order is out, and confetti when it is delivered. Phones set to "reduce motion" get none of it.
+
 ## Delivery routes and returns (admin + partner app)
 
 - **Which stop first:** set the **shop location** in Settings (or tap "Use my current location" while standing in the shop). Each partner's stops are put in order: earlier time slots first, then within a slot the shortest way from the shop (nearest stop next, then improved). The partner's **My deliveries** shows numbered stops with the distance from the last one, and **Open whole route in Google Maps** starts turn-by-turn navigation from where the van is (10 stops per link). Stops without a map pin go last. No paid Maps API is used; distances are straight-line, so roads may be a little longer.
