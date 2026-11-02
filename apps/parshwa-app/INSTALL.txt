@@ -18,6 +18,27 @@ Make sure the domain is connected and SSL (https) is active:
   Security > SSL > install/activate the free SSL certificate.
 
 
+USING A SUBDOMAIN OF AN EXISTING SITE (e.g. shop.sadms.shop)
+-------------------------------------------------------------
+This works and does not affect the existing site:
+  - hPanel > Domains > Subdomains: create "shop" for sadms.shop.
+    Hostinger makes the folder  domains/sadms.shop/public_html/shop/
+  - The shop's files go into that  public_html/shop/  folder.
+  - parshwa-server goes into  domains/sadms.shop/parshwa-server/
+    (next to public_html, NOT inside it). The shop finds it there automatically.
+  - Use a NEW database for the shop (step 3). Never use the SADMS database.
+  - The shop's .htaccess stops the existing site's rewrite rules from affecting it.
+With SSH, steps 4 to 6 are:
+    cd ~/domains/sadms.shop
+    unzip parshwa-upload-*.zip
+    cp -a parshwa-upload/public_html/. public_html/shop/
+    mv parshwa-upload/parshwa-server .
+    rm -rf parshwa-upload parshwa-upload-*.zip public_html/shop/default.php
+    cp parshwa-server/config.example.php parshwa-server/config.php
+    nano parshwa-server/config.php            (fill in step 5, save with Ctrl+O, Enter, Ctrl+X)
+    php parshwa-server/bin/setup.php --admin=owner --name="Your Name"
+
+
 STEP 2 - Set the PHP version
 -----------------------------
 hPanel > Advanced > PHP Configuration > choose PHP 8.2 or newer > Save.
