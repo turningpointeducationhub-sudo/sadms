@@ -123,9 +123,9 @@
     const r = route();
     $$("[data-nav]").forEach((a) => a.classList.toggle("on", a.dataset.nav === r.page));
     const pages = { dashboard: pageDashboard, orders: pageOrders, products: pageProducts, categories: pageCategories, customers: pageCustomers, settings: pageSettings,
-      staff: pageStaff, activity: pageActivity, picking: pagePicking, collections: pageCollections, deliveries: pageDeliveries, invoice: pageInvoice };
+      staff: pageStaff, activity: pageActivity, picking: pagePicking, collections: pageCollections, deliveries: pageDeliveries, invoice: pageInvoice, me: pageMe };
     const role = state.admin ? state.admin.role : "owner";
-    const allowed = { delivery: ["deliveries"], packer: ["dashboard", "orders", "picking", "invoice"] }[role];
+    const allowed = { delivery: ["deliveries", "me"], packer: ["dashboard", "orders", "picking", "invoice", "me"] }[role];
     if (allowed && !allowed.includes(r.page)) { location.hash = "#/" + allowed[0]; return; }
     const fn = pages[r.page] || pageDashboard;
     const seq = ++pageSeq;
@@ -1059,6 +1059,7 @@
         <div style="font-weight:700;font-size:16px">${esc(o.customer.name || "Customer")}</div>
         <div class="muted" style="margin:2px 0 8px">${esc(o.address.label)}, ${esc(o.address.line)}</div>
         ${o.note ? `<div class="notice" style="margin:0 0 8px">📝 ${esc(o.note)}</div>` : ""}
+        <div class="ditems">${o.items.map((i) => `<div class="ditem"><div class="pic">${pic(i)}</div><div class="nm">${esc(i.name)}<small>${esc(i.size)}</small></div><div class="q">× ${i.qty}</div></div>`).join("")}</div>
         <div class="kv"><span>${o.item_count} item(s)</span>${o.status === "delivered" ? `<span>${o.collected_method === "online" ? "Paid online" : esc(o.collected_method.toUpperCase()) + " " + rupee(o.collected)}</span>` : toCollect}</div>
         ${o.status !== "delivered" ? `<div class="dacts">
           <a class="btn ghost" href="tel:+91${esc(o.customer.phone)}">📞 Call</a>
@@ -1076,6 +1077,46 @@
       ${open.length ? open.map(card).join("") : `<div class="empty"><div class="big">🛵</div><h2>No deliveries right now</h2><p>New deliveries appear here when the shop assigns them to you.</p></div>`}
       ${done.length ? `<h3 style="margin:18px 0 10px">Delivered today</h3>${done.map(card).join("")}` : ""}`;
   }
+
+  // ---------- my profile (every staff login) ----------
+  const ADMIN_THEMES = [["light", "☀️ Light"], ["dark", "🌙 Dark"], ["system", "📱 Same as phone"]];
+  function adminTheme() { try { return JSON.parse(localStorage.getItem("ptc.adminTheme")) || "system"; } catch (e) { return "system"; } }
+  function setAdminTheme(t) {
+    try { localStorage.setItem("ptc.adminTheme", JSON.stringify(t)); } catch (e) { /* storage unavailable */ }
+    document.documentElement.setAttribute("data-theme", t);
+  }
+  async function pageMe() {
+    const a = state.admin;
+    const t = adminTheme();
+    return `<div class="page-head"><h1>My profile</h1></div>
+      <div class="stack" style="max-width:560px">
+        <div class="panel profile-card">
+          <div class="profile-head" style="margin-bottom:10px"><div class="avatar">${esc((a.name || "?").split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase())}</div>
+            <div><b style="font-size:18px">${esc(a.name)}</b><div class="muted">${esc(a.role_label || a.role)}</div></div></div>
+          <div class="kv"><span>Username</span><b>${esc(a.username)}</b></div>
+          ${a.phone ? `<div class="kv"><span>Phone</span><b>${esc(a.phone)}</b></div>` : ""}
+          ${a.vehicle ? `<div class="kv"><span>Vehicle</span><b>${esc(a.vehicle)}</b></div>` : ""}
+          <p class="muted" style="margin:10px 0 0;font-size:13px">To change your name, phone or vehicle, ask the shop owner.</p>
+        </div>
+        <div class="panel"><h3>Theme</h3>
+          <div class="theme-pick">${ADMIN_THEMES.map(([v, l]) => `<button type="button" class="${v === t ? "on" : ""}" data-admin-theme="${v}">${l}</button>`).join("")}</div>
+        </div>
+        <form class="panel" id="mePw"><h3>Change password</h3>
+          <div class="field"><label for="meCur">Current password</label><input id="meCur" type="password" required autocomplete="current-password"></div>
+          <div class="field"><label for="meNew">New password (at least 8 characters)</label><input id="meNew" type="password" required minlength="8" autocomplete="new-password"></div>
+          <div id="meErr"></div><button class="btn" type="submit">Change password</button>
+        </form>
+        <button class="btn ghost block" type="button" id="meLogout">Log out</button>
+      </div>`;
+  }
+  pageMe.after = () => {
+    $("#mePw").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try { await api("POST", "admin/password", { current: $("#meCur").value, new: $("#meNew").value }); e.target.reset(); formError($("#meErr"), ""); toast("Password changed"); }
+      catch (err) { formError($("#meErr"), err.message); }
+    });
+    $("#meLogout").addEventListener("click", () => $("#logoutBtn").click());
+  };
 
   // ---------- GST invoice (printable) ----------
   async function pageInvoice(r) {
@@ -1107,6 +1148,8 @@
   // ---------- global clicks ----------
   document.addEventListener("click", (e) => {
     if (e.target.closest("[data-stop]")) return;
+    const th = e.target.closest("[data-admin-theme]");
+    if (th) { setAdminTheme(th.dataset.adminTheme); render(); return; }
     const ns = e.target.closest("[data-new-staff],[data-edit-staff]");
     if (ns) { editStaff(ns.dataset.editStaff ? state.staff.find((x) => x.id === Number(ns.dataset.editStaff)) : null); return; }
     const st = e.target.closest("[data-settle]");
