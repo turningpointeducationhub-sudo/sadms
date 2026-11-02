@@ -1,0 +1,200 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Creates any missing tables. Safe to run again: existing tables and data are left alone.
+ * Works on MySQL/MariaDB (live) and SQLite (local testing).
+ */
+function schema_install(): array
+{
+    $sqlite = is_sqlite();
+    $ID = $sqlite ? 'INTEGER PRIMARY KEY AUTOINCREMENT' : 'INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY';
+    $REF = $sqlite ? 'INTEGER' : 'INT UNSIGNED';
+    $END = $sqlite ? '' : ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci';
+
+    $tables = [
+        'settings' => [
+            "CREATE TABLE settings (
+                skey VARCHAR(64) NOT NULL PRIMARY KEY,
+                svalue TEXT NOT NULL
+            )$END",
+        ],
+        'admins' => [
+            "CREATE TABLE admins (
+                id $ID,
+                username VARCHAR(60) NOT NULL,
+                name VARCHAR(100) NOT NULL,
+                password_hash VARCHAR(255) NOT NULL,
+                failed_attempts INT NOT NULL DEFAULT 0,
+                locked_until DATETIME NULL,
+                created_at DATETIME NOT NULL,
+                UNIQUE (username)
+            )$END",
+        ],
+        'customers' => [
+            "CREATE TABLE customers (
+                id $ID,
+                phone VARCHAR(15) NOT NULL,
+                name VARCHAR(100) NULL,
+                blocked TINYINT NOT NULL DEFAULT 0,
+                created_at DATETIME NOT NULL,
+                last_login_at DATETIME NULL,
+                UNIQUE (phone)
+            )$END",
+        ],
+        'otp_codes' => [
+            "CREATE TABLE otp_codes (
+                id $ID,
+                phone VARCHAR(15) NOT NULL,
+                code_hash VARCHAR(64) NOT NULL,
+                attempts INT NOT NULL DEFAULT 0,
+                used TINYINT NOT NULL DEFAULT 0,
+                ip VARCHAR(45) NOT NULL DEFAULT '',
+                expires_at DATETIME NOT NULL,
+                created_at DATETIME NOT NULL
+            )$END",
+            'CREATE INDEX otp_phone ON otp_codes (phone, created_at)',
+        ],
+        'tokens' => [
+            "CREATE TABLE tokens (
+                id $ID,
+                token_hash VARCHAR(64) NOT NULL,
+                kind VARCHAR(10) NOT NULL,
+                subject_id $REF NOT NULL,
+                expires_at DATETIME NOT NULL,
+                created_at DATETIME NOT NULL,
+                UNIQUE (token_hash)
+            )$END",
+        ],
+        'addresses' => [
+            "CREATE TABLE addresses (
+                id $ID,
+                customer_id $REF NOT NULL,
+                label VARCHAR(30) NOT NULL,
+                line VARCHAR(200) NOT NULL,
+                deleted TINYINT NOT NULL DEFAULT 0,
+                created_at DATETIME NOT NULL,
+                FOREIGN KEY (customer_id) REFERENCES customers(id)
+            )$END",
+            'CREATE INDEX addresses_customer ON addresses (customer_id)',
+        ],
+        'categories' => [
+            "CREATE TABLE categories (
+                id $ID,
+                name VARCHAR(80) NOT NULL,
+                emoji VARCHAR(16) NOT NULL DEFAULT '📦',
+                tint VARCHAR(16) NOT NULL DEFAULT '#eef3fc',
+                sort_order INT NOT NULL DEFAULT 0,
+                active TINYINT NOT NULL DEFAULT 1,
+                UNIQUE (name)
+            )$END",
+        ],
+        'products' => [
+            "CREATE TABLE products (
+                id $ID,
+                sku VARCHAR(40) NOT NULL,
+                category_id $REF NOT NULL,
+                name VARCHAR(150) NOT NULL,
+                brand VARCHAR(80) NOT NULL DEFAULT '',
+                size VARCHAR(40) NOT NULL DEFAULT '',
+                price_paise INT NOT NULL,
+                mrp_paise INT NOT NULL,
+                stock INT NOT NULL DEFAULT 0,
+                active TINYINT NOT NULL DEFAULT 1,
+                emoji VARCHAR(16) NOT NULL DEFAULT '📦',
+                image VARCHAR(200) NULL,
+                sort_order INT NOT NULL DEFAULT 0,
+                created_at DATETIME NOT NULL,
+                updated_at DATETIME NOT NULL,
+                UNIQUE (sku),
+                FOREIGN KEY (category_id) REFERENCES categories(id)
+            )$END",
+            'CREATE INDEX products_category ON products (category_id)',
+        ],
+        'orders' => [
+            "CREATE TABLE orders (
+                id $ID,
+                number VARCHAR(20) NULL,
+                customer_id $REF NOT NULL,
+                status VARCHAR(20) NOT NULL,
+                payment_method VARCHAR(20) NOT NULL,
+                payment_status VARCHAR(10) NOT NULL DEFAULT 'pending',
+                contact_name VARCHAR(100) NOT NULL DEFAULT '',
+                contact_phone VARCHAR(15) NOT NULL,
+                address_label VARCHAR(30) NOT NULL,
+                address_line VARCHAR(200) NOT NULL,
+                slot_date VARCHAR(10) NOT NULL,
+                slot_start INT NOT NULL,
+                slot_end INT NOT NULL,
+                note VARCHAR(200) NOT NULL DEFAULT '',
+                items_paise INT NOT NULL,
+                mrp_paise INT NOT NULL,
+                delivery_paise INT NOT NULL,
+                handling_paise INT NOT NULL,
+                small_cart_paise INT NOT NULL,
+                tip_paise INT NOT NULL,
+                total_paise INT NOT NULL,
+                delivery_partner VARCHAR(100) NOT NULL DEFAULT '',
+                admin_note VARCHAR(500) NOT NULL DEFAULT '',
+                cancel_reason VARCHAR(200) NOT NULL DEFAULT '',
+                created_at DATETIME NOT NULL,
+                updated_at DATETIME NOT NULL,
+                UNIQUE (number),
+                FOREIGN KEY (customer_id) REFERENCES customers(id)
+            )$END",
+            'CREATE INDEX orders_customer ON orders (customer_id)',
+            'CREATE INDEX orders_status ON orders (status)',
+            'CREATE INDEX orders_slot ON orders (slot_date, slot_start)',
+            'CREATE INDEX orders_created ON orders (created_at)',
+        ],
+        'order_items' => [
+            "CREATE TABLE order_items (
+                id $ID,
+                order_id $REF NOT NULL,
+                product_id $REF NOT NULL,
+                sku VARCHAR(40) NOT NULL,
+                name VARCHAR(150) NOT NULL,
+                size VARCHAR(40) NOT NULL DEFAULT '',
+                emoji VARCHAR(16) NOT NULL DEFAULT '📦',
+                price_paise INT NOT NULL,
+                mrp_paise INT NOT NULL,
+                qty INT NOT NULL,
+                FOREIGN KEY (order_id) REFERENCES orders(id),
+                FOREIGN KEY (product_id) REFERENCES products(id)
+            )$END",
+            'CREATE INDEX order_items_order ON order_items (order_id)',
+        ],
+        'order_events' => [
+            "CREATE TABLE order_events (
+                id $ID,
+                order_id $REF NOT NULL,
+                status VARCHAR(20) NOT NULL,
+                note VARCHAR(200) NOT NULL DEFAULT '',
+                actor VARCHAR(60) NOT NULL DEFAULT '',
+                created_at DATETIME NOT NULL,
+                FOREIGN KEY (order_id) REFERENCES orders(id)
+            )$END",
+            'CREATE INDEX order_events_order ON order_events (order_id)',
+        ],
+    ];
+
+    $created = [];
+    foreach ($tables as $name => $statements) {
+        if (table_exists($name)) {
+            continue;
+        }
+        foreach ($statements as $sql) {
+            db()->exec($sql);
+        }
+        $created[] = $name;
+    }
+    return $created;
+}
+
+function table_exists(string $name): bool
+{
+    if (is_sqlite()) {
+        return (bool) scalar("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", [$name]);
+    }
+    return (bool) scalar('SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?', [$name]);
+}

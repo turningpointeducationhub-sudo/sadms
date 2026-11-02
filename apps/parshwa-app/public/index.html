@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Parshwa Trading Company</title>
-  <meta name="description" content="Parshwa Trading Company: order products online and get them delivered (prototype).">
+  <meta name="description" content="Order daily essentials online from Parshwa Trading Company and get them delivered to your home.">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -12,12 +12,12 @@
     <div class="topbar-inner">
       <a href="#/" class="logo" aria-label="Parshwa Trading Company home"><span class="logo-mark">P</span><span class="logo-text">Parshwa<small>Trading Company</small></span></a>
       <button class="eta" id="addressBtn" type="button">
-        <span class="eta-time" id="etaTitle">Delivery tomorrow</span>
-        <span class="eta-addr"><span id="addrLabel">Home</span> · <span id="addrLine"></span> ▾</span>
+        <span class="eta-time" id="etaTitle">&nbsp;</span>
+        <span class="eta-addr"><span id="addrLabel">Log in</span> · <span id="addrLine"></span> ▾</span>
       </button>
       <form class="search" id="searchForm" role="search">
         <span class="search-icon" aria-hidden="true">⌕</span>
-        <input id="searchInput" type="search" placeholder="Search &quot;Amul butter&quot;" autocomplete="off" aria-label="Search products">
+        <input id="searchInput" type="search" placeholder="Search products" autocomplete="off" aria-label="Search products">
       </form>
       <a href="#/orders" class="nav-link" id="ordersLink">Orders</a>
       <button class="cart-btn" id="cartBtn" type="button" aria-label="Open cart">
@@ -53,7 +53,6 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="data.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

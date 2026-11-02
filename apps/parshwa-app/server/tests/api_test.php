@@ -1,0 +1,288 @@
+<?php
+/**
+ * End-to-end API tests. Starts a throwaway PHP server on a fresh SQLite database.
+ *   php server/tests/api_test.php
+ */
+declare(strict_types=1);
+
+$root = dirname(__DIR__, 2);
+$tmp = sys_get_temp_dir() . '/ptc-test-' . getmypid();
+mkdir($tmp . '/uploads', 0775, true);
+$configFile = "$tmp/config.php";
+file_put_contents($configFile, '<?php return ' . var_export([
+    'db' => ['driver' => 'sqlite', 'path' => "$tmp/test.sqlite"],
+    'secret' => 'test-secret-0123456789abcdef',
+    'timezone' => 'Asia/Kolkata',
+    'otp' => ['mode' => 'dev'],
+    'uploads_dir' => "$tmp/uploads/products",
+    'uploads_url' => '/uploads/products',
+], true) . ';');
+
+$env = 'PTC_CONFIG=' . escapeshellarg($configFile);
+passthru("$env php $root/server/bin/setup.php --admin=owner --password=owner12345 > /dev/null", $rc);
+if ($rc !== 0) {
+    exit("setup failed\n");
+}
+$port = 18000 + getmypid() % 1000;
+$proc = proc_open("$env exec php -S 127.0.0.1:$port -t $root/public $root/server/dev-router.php", [1 => ['file', '/dev/null', 'w'], 2 => ['file', "$tmp/server.log", 'w']], $pipes);
+register_shutdown_function(function () use ($proc, $tmp) {
+    proc_terminate($proc);
+    exec('rm -rf ' . escapeshellarg($tmp));
+});
+for ($i = 0; $i < 50 && !@fsockopen('127.0.0.1', $port); $i++) {
+    usleep(100000);
+}
+
+$base = "http://127.0.0.1:$port/api";
+function api(string $method, string $path, $body = null, ?string $token = null, array $extraHeaders = []): array
+{
+    global $base;
+    $headers = ['Content-Type: application/json'];
+    if ($token) {
+        $headers[] = "Authorization: Bearer $token";
+    }
+    $ctx = stream_context_create(['http' => [
+        'method' => $method, 'header' => implode("\r\n", array_merge($headers, $extraHeaders)),
+        'content' => $body === null ? '' : json_encode($body), 'ignore_errors' => true, 'timeout' => 10,
+    ]]);
+    $raw = file_get_contents($base . $path, false, $ctx);
+    preg_match('#HTTP/\S+ (\d+)#', $http_response_header[0], $m);
+    $json = json_decode((string) $raw, true);
+    return [(int) $m[1], $json['data'] ?? null, $json['error'] ?? null, $raw];
+}
+
+$pass = 0;
+$failures = [];
+function check(string $name, bool $ok, $info = null): void
+{
+    global $pass, $failures;
+    if ($ok) {
+        $pass++;
+    } else {
+        $failures[] = $name . ($info !== null ? ' :: ' . (is_string($info) ? $info : json_encode($info, JSON_UNESCAPED_UNICODE)) : '');
+    }
+}
+function login(string $phone): string
+{
+    [, $d] = api('POST', '/auth/otp', ['phone' => $phone]);
+    [, $v] = api('POST', '/auth/verify', ['phone' => $phone, 'code' => $d['dev_code']]);
+    return $v['token'];
+}
+
+// ---------------- public
+[$s, $d] = api('GET', '/health');
+check('health', $s === 200 && $d['ok'] === true, $s);
+[$s, $d] = api('GET', '/config');
+check('config charges', $s === 200 && $d['free_delivery_at'] === 199 && $d['delivery_fee'] === 30 && count($d['payment_methods']) === 2, $d);
+[$s, $cat] = api('GET', '/catalog');
+check('catalog', $s === 200 && count($cat['products']) === 22 && count($cat['categories']) === 8, $s);
+$byName = [];
+foreach ($cat['products'] as $p) {
+    $byName[$p['name']] = $p;
+}
+$tea = $byName['Tata Tea Gold'];
+$munch = $byName['Nestle Munch'];
+check('product price', $tea['price'] === 175 && $tea['mrp'] === 190 && $tea['in_stock'] === true && !isset($tea['stock']), $tea);
+[$s, $d] = api('GET', '/slots');
+check('slots', $s === 200 && count($d['slots']) > 0 && $d['slots'][0]['available'] === true, $s);
+$slot = $d['slots'][0]['id'];
+[$s] = api('GET', '/nope');
+check('404', $s === 404);
+[$s] = api('DELETE', '/catalog');
+check('405', $s === 405);
+
+// ---------------- login
+[$s, , $e] = api('POST', '/auth/otp', ['phone' => '12345']);
+check('bad phone rejected', $s === 422, $e);
+[$s, $d] = api('POST', '/auth/otp', ['phone' => '+91 98765 43210']);
+check('otp sent', $s === 200 && strlen($d['dev_code']) === 6, $d);
+[$s, , $e] = api('POST', '/auth/verify', ['phone' => '9876543210', 'code' => $d['dev_code'] === '000000' ? '111111' : '000000']);
+check('wrong otp', $s === 422 && $e['code'] === 'otp_wrong', $e);
+[$s, $v] = api('POST', '/auth/verify', ['phone' => '9876543210', 'code' => $d['dev_code']]);
+check('otp verify', $s === 200 && strlen($v['token']) === 64 && $v['customer']['phone'] === '9876543210', $v);
+$tok = $v['token'];
+[$s, , $e] = api('POST', '/auth/verify', ['phone' => '9876543210', 'code' => $d['dev_code']]);
+check('otp single use', $s === 422, $e);
+[$s] = api('GET', '/me');
+check('me needs login', $s === 401);
+[$s, $d] = api('GET', '/me', null, $tok);
+check('me', $s === 200 && $d['phone'] === '9876543210');
+[$s, $d] = api('GET', '/me', null, null, ["X-Auth-Token: $tok"]);
+check('fallback auth header', $s === 200, $s);
+// otp rate limit: 1 used above + 4 more allowed, the 6th is refused
+for ($i = 0; $i < 4; $i++) {
+    api('POST', '/auth/otp', ['phone' => '9000000001']);
+}
+api('POST', '/auth/otp', ['phone' => '9000000001']);
+[$s] = api('POST', '/auth/otp', ['phone' => '9000000001']);
+check('otp rate limit', $s === 429, $s);
+
+// ---------------- addresses
+[$s, , $e] = api('POST', '/addresses', ['label' => 'Home'], $tok);
+check('address needs line', $s === 422, $e);
+[$s, $addr] = api('POST', '/addresses', ['label' => 'Home', 'line' => '12 MG Road, Pune 411001'], $tok);
+check('address add', $s === 200 && $addr['id'] > 0, $addr);
+
+// ---------------- orders
+$order = fn(array $extra = []) => array_merge([
+    'items' => [['product_id' => $tea['id'], 'qty' => 2, 'price' => 1]], // price from the app is ignored
+    'address_id' => $addr['id'], 'slot' => $slot, 'payment_method' => 'cod', 'tip' => 20, 'note' => 'Ring twice',
+], $extra);
+[$s, $o] = api('POST', '/orders', $order(), $tok);
+check('order placed', $s === 200 && $o['status'] === 'placed' && preg_match('/^PTC\d+$/', $o['number']), $o);
+check('server pricing', $o['bill']['items'] === 350 && $o['bill']['delivery'] === 0 && $o['bill']['handling'] === 4 && $o['bill']['tip'] === 20 && $o['bill']['total'] === 374, $o['bill']);
+[, $cat2] = api('GET', '/catalog');
+$tea2 = array_values(array_filter($cat2['products'], fn($p) => $p['id'] === $tea['id']))[0];
+check('stock reduced', $tea2['max_qty'] === 48, $tea2);
+
+[$s, $o2] = api('POST', '/orders', $order(['items' => [['product_id' => $munch['id'], 'qty' => 1]], 'tip' => 0]), $tok);
+check('small cart charges', $s === 200 && $o2['bill']['total'] === 64 && $o2['bill']['small_cart'] === 20 && $o2['bill']['delivery'] === 30, $o2['bill'] ?? $o2);
+
+[$s, , $e] = api('POST', '/orders', $order(['items' => [['product_id' => $tea['id'], 'qty' => 99]]]), $tok);
+check('out of stock', $s === 409 && $e['code'] === 'out_of_stock', $e);
+[, $cat3] = api('GET', '/catalog');
+$tea3 = array_values(array_filter($cat3['products'], fn($p) => $p['id'] === $tea['id']))[0];
+check('failed order leaves stock', $tea3['max_qty'] === 48, $tea3);
+[$s, , $e] = api('POST', '/orders', $order(['slot' => '2000-01-01@8']), $tok);
+check('bad slot', $s === 422 && $e['code'] === 'slot_gone', $e);
+[$s, , $e] = api('POST', '/orders', $order(['tip' => 37]), $tok);
+check('bad tip', $s === 422, $e);
+[$s, , $e] = api('POST', '/orders', $order(['payment_method' => 'card']), $tok);
+check('bad payment', $s === 422, $e);
+[$s, , $e] = api('POST', '/orders', $order(['items' => []]), $tok);
+check('empty cart', $s === 422, $e);
+[$s, , $e] = api('POST', '/orders', $order(['items' => [['product_id' => 99999, 'qty' => 1]]]), $tok);
+check('unknown product', $s === 409 && $e['code'] === 'unavailable', $e);
+
+// another customer cannot see or use this customer's things
+$tok2 = login('9123456780');
+[$s] = api('GET', '/orders/' . $o['id'], null, $tok2);
+check('order privacy', $s === 404, $s);
+[$s, , $e] = api('POST', '/orders', $order(), $tok2);
+check('address privacy', $s === 422, $e);
+[$s, $list] = api('GET', '/orders', null, $tok2);
+check('own order list', $s === 200 && count($list['orders']) === 0);
+
+// customer cancel restores stock
+[$s, $c] = api('POST', '/orders/' . $o2['id'] . '/cancel', ['reason' => 'Changed my mind'], $tok);
+check('customer cancel', $s === 200 && $c['status'] === 'cancelled', $c);
+[, $cat4] = api('GET', '/catalog');
+$m4 = array_values(array_filter($cat4['products'], fn($p) => $p['id'] === $munch['id']))[0];
+check('cancel restores stock', $m4['max_qty'] === 50, $m4);
+
+// ---------------- admin
+[$s] = api('GET', '/admin/dashboard', null, $tok);
+check('customer token is not admin', $s === 401, $s);
+[$s, , $e] = api('POST', '/admin/login', ['username' => 'owner', 'password' => 'wrong-pass']);
+check('admin wrong password', $s === 401, $e);
+[$s, $a] = api('POST', '/admin/login', ['username' => 'owner', 'password' => 'owner12345']);
+check('admin login', $s === 200 && strlen($a['token']) === 64, $a);
+$at = $a['token'];
+[$s, $dash] = api('GET', '/admin/dashboard', null, $at);
+check('dashboard', $s === 200 && $dash['open_total'] === 1 && $dash['orders_today'] === 1, $dash);
+[$s, $ol] = api('GET', '/admin/orders?status=open', null, $at);
+check('admin order list', $s === 200 && count($ol['orders']) === 1 && $ol['orders'][0]['customer']['phone'] === '9876543210', $ol);
+[$s, , $e] = api('POST', "/admin/orders/{$o['id']}/status", ['status' => 'delivered'], $at);
+check('cannot skip steps', $s === 409 && $e['code'] === 'bad_transition', $e);
+foreach (['confirmed', 'packed', 'out_for_delivery'] as $st) {
+    [$s, $od] = api('POST', "/admin/orders/{$o['id']}/status", ['status' => $st], $at);
+    check("status $st", $s === 200 && $od['status'] === $st, $od);
+}
+[$s, , $e] = api('POST', "/orders/{$o['id']}/cancel", [], $tok);
+check('customer cannot cancel when out', $s === 409, $e);
+[$s, $od] = api('PATCH', "/admin/orders/{$o['id']}", ['delivery_partner' => 'Ravi 98200 00000', 'admin_note' => 'Fragile'], $at);
+check('assign partner', $s === 200 && $od['delivery_partner'] === 'Ravi 98200 00000', $od);
+[$s, $od] = api('POST', "/admin/orders/{$o['id']}/status", ['status' => 'delivered'], $at);
+check('delivered marks paid', $s === 200 && $od['status'] === 'delivered' && $od['payment_status'] === 'paid' && count($od['events']) === 5, $od);
+[$s, $mine] = api('GET', "/orders/{$o['id']}", null, $tok);
+check('customer sees status', $s === 200 && $mine['status'] === 'delivered' && $mine['delivery_partner'] === 'Ravi 98200 00000' && !isset($mine['admin_note']), $mine);
+
+// products
+[$s, $pl] = api('GET', '/admin/products', null, $at);
+check('admin products', $s === 200 && count($pl['products']) === 22 && isset($pl['products'][0]['stock']), $s);
+$catId = $pl['categories'][0]['id'];
+[$s, $np] = api('POST', '/admin/products', ['sku' => 'new-1', 'name' => 'Test Product', 'category_id' => $catId, 'price' => 49.5, 'mrp' => 60, 'stock' => 10], $at);
+check('product create', $s === 200 && $np['sku'] === 'NEW-1' && $np['price'] === 49.5 && $np['stock'] === 10, $np);
+[$s, , $e] = api('POST', '/admin/products', ['sku' => 'NEW-1', 'name' => 'Dupe', 'category_id' => $catId, 'price' => 5], $at);
+check('duplicate sku', $s === 422, $e);
+[$s, , $e] = api('PATCH', "/admin/products/{$np['id']}", ['price' => 70], $at);
+check('mrp below price rejected', $s === 422, $e);
+[$s, $up] = api('PATCH', "/admin/products/{$np['id']}", ['stock' => 0, 'active' => false], $at);
+check('product update', $s === 200 && $up['stock'] === 0 && $up['active'] === false, $up);
+[, $cat5] = api('GET', '/catalog');
+check('inactive hidden', !in_array($np['id'], array_column($cat5['products'], 'id'), true));
+[$s, $imp] = api('POST', '/admin/products/import', ['rows' => [
+    ['sku' => 'BEV-0001', 'name' => 'Tata Tea Gold', 'category' => 'Beverages', 'price' => '₹170', 'mrp' => '190'],
+    ['sku' => 'IMP-1', 'name' => 'Imported', 'category' => 'Fresh Category', 'price' => '25', 'stock' => '7'],
+    ['sku' => 'IMP-2', 'name' => 'Bad price', 'category' => 'Beverages', 'price' => 'abc'],
+]], $at);
+check('import', $s === 200 && $imp['created'] === 1 && $imp['updated'] === 1 && $imp['error_count'] === 1, $imp);
+[, $pl2] = api('GET', '/admin/products', null, $at);
+$teaAfter = array_values(array_filter($pl2['products'], fn($p) => $p['sku'] === 'BEV-0001'))[0];
+check('import updated price', $teaAfter['price'] === 170, $teaAfter);
+check('import made category', in_array('Fresh Category', array_column($pl2['categories'], 'name'), true));
+
+// categories
+[$s, $nc] = api('POST', '/admin/categories', ['name' => 'Frozen', 'emoji' => '🧊'], $at);
+check('category create', $s === 200 && $nc['name'] === 'Frozen', $nc);
+[$s, , $e] = api('DELETE', "/admin/categories/$catId", null, $at);
+check('category in use', $s === 409, $e);
+[$s] = api('DELETE', "/admin/categories/{$nc['id']}", null, $at);
+check('category delete', $s === 200);
+
+// settings
+[$s, , $e] = api('PUT', '/admin/settings', ['open_hour' => 21, 'close_hour' => 22, 'slot_hours' => 2], $at);
+check('settings validation', $s === 422, $e);
+[$s, $st] = api('PUT', '/admin/settings', ['delivery_fee' => 25, 'tips' => [10, 20], 'accepting_orders' => false, 'store_message' => 'Closed for Diwali'], $at);
+check('settings save', $s === 200 && $st['settings']['delivery_fee'] === 25 && $st['settings']['tips'] === [10, 20], $st);
+[$s, , $e] = api('POST', '/orders', $order(['tip' => 0]), $tok);
+check('closed store refuses orders', $s === 409 && $e['message'] === 'Closed for Diwali', $e);
+api('PUT', '/admin/settings', ['accepting_orders' => true], $at);
+
+// customers
+[$s, $cl] = api('GET', '/admin/customers', null, $at);
+check('customers', $s === 200 && count($cl['customers']) === 2, $cl);
+$cust = array_values(array_filter($cl['customers'], fn($c) => $c['phone'] === '9123456780'))[0];
+[$s] = api('PATCH', "/admin/customers/{$cust['id']}", ['blocked' => true], $at);
+[$s] = api('GET', '/me', null, $tok2);
+check('blocked customer logged out', $s === 401, $s);
+
+// password change
+[$s, , $e] = api('POST', '/admin/password', ['current' => 'nope', 'new' => 'newpass12345'], $at);
+check('password needs current', $s === 422, $e);
+[$s] = api('POST', '/admin/password', ['current' => 'owner12345', 'new' => 'newpass12345'], $at);
+check('password change', $s === 200);
+[$s] = api('POST', '/admin/login', ['username' => 'owner', 'password' => 'newpass12345']);
+check('login with new password', $s === 200);
+
+// lockout after 5 failures
+for ($i = 0; $i < 5; $i++) {
+    api('POST', '/admin/login', ['username' => 'owner', 'password' => 'bad']);
+}
+[$s, , $e] = api('POST', '/admin/login', ['username' => 'owner', 'password' => 'newpass12345']);
+check('admin lockout', $s === 429, $e);
+
+// image upload
+$png = "$tmp/p.png";
+$im = imagecreatetruecolor(4, 4);
+if ($im) {
+    imagepng($im, $png);
+    $boundary = 'x' . bin2hex(random_bytes(4));
+    $bodyRaw = "--$boundary\r\nContent-Disposition: form-data; name=\"image\"; filename=\"p.png\"\r\nContent-Type: image/png\r\n\r\n" . file_get_contents($png) . "\r\n--$boundary--\r\n";
+    $ctx = stream_context_create(['http' => ['method' => 'POST', 'ignore_errors' => true,
+        'header' => "Content-Type: multipart/form-data; boundary=$boundary\r\nAuthorization: Bearer $at", 'content' => $bodyRaw]]);
+    $r = json_decode(file_get_contents("$base/admin/products/{$tea['id']}/image", false, $ctx), true);
+    check('image upload', isset($r['data']['image_url']) && str_starts_with($r['data']['image_url'], '/uploads/products/'), $r);
+} else {
+    check('image upload (gd missing, skipped)', true);
+}
+
+$log = trim((string) @file_get_contents("$tmp/server.log"));
+$phpErrors = array_filter(explode("\n", $log), fn($l) => preg_match('/PHP (Fatal|Warning|Notice|Deprecated)|parshwa-api/', $l));
+check('no PHP errors in server log', !$phpErrors, implode("\n", $phpErrors));
+
+echo "$pass passed, " . count($failures) . " failed\n";
+foreach ($failures as $f) {
+    echo "  FAIL $f\n";
+}
+exit($failures ? 1 : 0);

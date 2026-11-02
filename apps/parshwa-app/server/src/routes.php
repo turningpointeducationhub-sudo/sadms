@@ -1,0 +1,514 @@
+<?php
+declare(strict_types=1);
+
+/** [method, path pattern, handler]. {id} matches a number. */
+function routes(): array
+{
+    return [
+        // ------------------------------------------------ public
+        ['GET', '/health', fn() => ['ok' => true, 'time' => now()]],
+        ['GET', '/config', fn() => public_settings()],
+        ['GET', '/catalog', fn() => catalog()],
+        ['GET', '/slots', fn() => ['slots' => delivery_slots()]],
+
+        // ------------------------------------------------ customer login
+        ['POST', '/auth/otp', fn() => otp_request(normalise_phone(body()['phone'] ?? ''))],
+        ['POST', '/auth/verify', function () {
+            $b = body();
+            $code = preg_replace('/\D/', '', (string) ($b['code'] ?? ''));
+            if (strlen($code) !== 6) {
+                fail(422, 'invalid', 'Enter the 6-digit code.', ['field' => 'code']);
+            }
+            return otp_verify(normalise_phone($b['phone'] ?? ''), $code);
+        }],
+        ['POST', '/auth/logout', function () { logout_current(); return ['ok' => true]; }],
+
+        // ------------------------------------------------ customer account
+        ['GET', '/me', fn() => customer_out(require_customer())],
+        ['PATCH', '/me', function () {
+            $c = require_customer();
+            $name = (string) input_str(body(), 'name', 100, false);
+            q('UPDATE customers SET name = ? WHERE id = ?', [$name, $c['id']]);
+            return customer_out(one('SELECT * FROM customers WHERE id = ?', [$c['id']]));
+        }],
+        ['GET', '/addresses', function () {
+            $c = require_customer();
+            return ['addresses' => array_map('address_out', all('SELECT * FROM addresses WHERE customer_id = ? AND deleted = 0 ORDER BY id', [$c['id']]))];
+        }],
+        ['POST', '/addresses', function () {
+            $c = require_customer();
+            if ((int) scalar('SELECT COUNT(*) FROM addresses WHERE customer_id = ? AND deleted = 0', [$c['id']]) >= 20) {
+                fail(422, 'invalid', 'You can save up to 20 addresses.');
+            }
+            $id = insert('addresses', [
+                'customer_id' => $c['id'],
+                'label' => input_str(body(), 'label', 30, true, 'address name'),
+                'line' => input_str(body(), 'line', 200, true, 'address'),
+                'created_at' => now(),
+            ]);
+            return address_out(one('SELECT * FROM addresses WHERE id = ?', [$id]));
+        }],
+        ['DELETE', '/addresses/{id}', function ($id) {
+            $c = require_customer();
+            q('UPDATE addresses SET deleted = 1 WHERE id = ? AND customer_id = ?', [$id, $c['id']]);
+            return ['ok' => true];
+        }],
+
+        // ------------------------------------------------ customer orders
+        ['POST', '/orders', fn() => order_out(order_create(require_customer(), body()))],
+        ['GET', '/orders', function () {
+            $c = require_customer();
+            return ['orders' => array_map('order_out', all('SELECT * FROM orders WHERE customer_id = ? ORDER BY id DESC LIMIT 50', [$c['id']]))];
+        }],
+        ['GET', '/orders/{id}', fn($id) => order_out(customer_order($id))],
+        ['POST', '/orders/{id}/cancel', function ($id) {
+            $o = customer_order($id);
+            if (!in_array($o['status'], CUSTOMER_CAN_CANCEL, true)) {
+                fail(409, 'too_late', 'This order is already packed and can no longer be cancelled.');
+            }
+            $reason = (string) input_str(body(), 'reason', 200, false);
+            return order_out(order_set_status($o, 'cancelled', 'customer', $reason ?: 'Cancelled by customer'));
+        }],
+
+        // ------------------------------------------------ admin
+        ['POST', '/admin/login', fn() => admin_login(
+            (string) input_str(body(), 'username', 60, true),
+            (string) input_str(body(), 'password', 200, true)
+        )],
+        ['POST', '/admin/logout', function () { require_admin(); logout_current(); return ['ok' => true]; }],
+        ['GET', '/admin/me', function () {
+            $a = require_admin();
+            return ['id' => (int) $a['id'], 'username' => $a['username'], 'name' => $a['name']];
+        }],
+        ['POST', '/admin/password', function () {
+            $a = require_admin();
+            $cur = (string) input_str(body(), 'current', 200, true, 'current password');
+            $new = (string) input_str(body(), 'new', 200, true, 'new password');
+            if (!password_verify($cur, $a['password_hash'])) {
+                fail(422, 'invalid', 'Current password is wrong.', ['field' => 'current']);
+            }
+            if (strlen($new) < 8) {
+                fail(422, 'invalid', 'New password must be at least 8 characters.', ['field' => 'new']);
+            }
+            q('UPDATE admins SET password_hash = ? WHERE id = ?', [password_hash($new, PASSWORD_DEFAULT), $a['id']]);
+            // Sign out every other session for this admin.
+            q("DELETE FROM tokens WHERE kind = 'admin' AND subject_id = ? AND token_hash <> ?", [$a['id'], token_hash((string) bearer_token())]);
+            return ['ok' => true];
+        }],
+        ['GET', '/admin/dashboard', fn() => admin_dashboard(require_admin())],
+
+        ['GET', '/admin/orders', function () {
+            require_admin();
+            $where = [];
+            $p = [];
+            $status = $_GET['status'] ?? '';
+            if ($status === 'open') {
+                $where[] = "status IN ('placed','confirmed','packed','out_for_delivery')";
+            } elseif (in_array($status, ORDER_STATUSES, true)) {
+                $where[] = 'status = ?';
+                $p[] = $status;
+            }
+            if (!empty($_GET['date']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $_GET['date'])) {
+                $where[] = 'slot_date = ?';
+                $p[] = $_GET['date'];
+            }
+            $search = trim((string) ($_GET['q'] ?? ''));
+            if ($search !== '') {
+                $where[] = '(number LIKE ? OR contact_phone LIKE ? OR contact_name LIKE ?)';
+                array_push($p, "%$search%", "%$search%", "%$search%");
+            }
+            $sql = 'SELECT * FROM orders' . ($where ? ' WHERE ' . implode(' AND ', $where) : '');
+            $sql .= $status === 'open' ? ' ORDER BY slot_date, slot_start, id' : ' ORDER BY id DESC';
+            $limit = min(200, max(1, (int) ($_GET['limit'] ?? 100)));
+            return ['orders' => array_map(fn($o) => admin_order_row($o), all("$sql LIMIT $limit", $p))];
+        }],
+        ['GET', '/admin/orders/{id}', function ($id) {
+            require_admin();
+            return order_out(order_load($id), true);
+        }],
+        ['POST', '/admin/orders/{id}/status', function ($id) {
+            $a = require_admin();
+            $to = (string) input_str(body(), 'status', 30, true);
+            $note = (string) input_str(body(), 'note', 200, false);
+            return order_out(order_set_status(order_load($id), $to, 'admin:' . $a['username'], $note), true);
+        }],
+        ['PATCH', '/admin/orders/{id}', function ($id) {
+            require_admin();
+            $o = order_load($id);
+            $b = body();
+            $data = [];
+            if (array_key_exists('delivery_partner', $b)) {
+                $data['delivery_partner'] = (string) input_str($b, 'delivery_partner', 100, false);
+            }
+            if (array_key_exists('admin_note', $b)) {
+                $data['admin_note'] = (string) input_str($b, 'admin_note', 500, false);
+            }
+            if (array_key_exists('payment_status', $b)) {
+                if (!in_array($b['payment_status'], ['pending', 'paid'], true)) {
+                    fail(422, 'invalid', 'Payment status must be pending or paid.');
+                }
+                $data['payment_status'] = $b['payment_status'];
+            }
+            if ($data) {
+                $data['updated_at'] = now();
+                update('orders', (int) $o['id'], $data);
+            }
+            return order_out(order_load($id), true);
+        }],
+
+        ['GET', '/admin/products', function () {
+            require_admin();
+            return [
+                'products' => array_map(fn($p) => product_out($p, true), all('SELECT * FROM products ORDER BY sort_order, name')),
+                'categories' => admin_categories(),
+            ];
+        }],
+        ['POST', '/admin/products', function () {
+            require_admin();
+            return product_out(product_save(null, body()), true);
+        }],
+        ['PATCH', '/admin/products/{id}', function ($id) {
+            require_admin();
+            return product_out(product_save($id, body()), true);
+        }],
+        ['POST', '/admin/products/{id}/image', function ($id) {
+            require_admin();
+            return product_out(product_image_upload($id), true);
+        }],
+        ['DELETE', '/admin/products/{id}/image', function ($id) {
+            require_admin();
+            $p = one('SELECT * FROM products WHERE id = ?', [$id]) ?? fail(404, 'not_found', 'Product not found.');
+            product_image_delete_file($p['image']);
+            q('UPDATE products SET image = NULL, updated_at = ? WHERE id = ?', [now(), $id]);
+            return product_out(one('SELECT * FROM products WHERE id = ?', [$id]), true);
+        }],
+        ['POST', '/admin/products/import', function () {
+            require_admin();
+            return products_import(body()['rows'] ?? null);
+        }],
+
+        ['GET', '/admin/categories', function () { require_admin(); return ['categories' => admin_categories()]; }],
+        ['POST', '/admin/categories', function () { require_admin(); return category_save(null, body()); }],
+        ['PATCH', '/admin/categories/{id}', function ($id) { require_admin(); return category_save($id, body()); }],
+        ['DELETE', '/admin/categories/{id}', function ($id) {
+            require_admin();
+            if ((int) scalar('SELECT COUNT(*) FROM products WHERE category_id = ?', [$id])) {
+                fail(409, 'in_use', 'Move or delete the products in this category first.');
+            }
+            q('DELETE FROM categories WHERE id = ?', [$id]);
+            return ['ok' => true];
+        }],
+
+        ['GET', '/admin/customers', function () {
+            require_admin();
+            $search = trim((string) ($_GET['q'] ?? ''));
+            $p = [];
+            $where = '';
+            if ($search !== '') {
+                $where = 'WHERE c.phone LIKE ? OR c.name LIKE ?';
+                $p = ["%$search%", "%$search%"];
+            }
+            $rows = all("SELECT c.*,
+                    (SELECT COUNT(*) FROM orders o WHERE o.customer_id = c.id AND o.status <> 'cancelled') AS order_count,
+                    (SELECT COALESCE(SUM(total_paise), 0) FROM orders o WHERE o.customer_id = c.id AND o.status = 'delivered') AS spent_paise,
+                    (SELECT MAX(created_at) FROM orders o WHERE o.customer_id = c.id) AS last_order_at
+                FROM customers c $where ORDER BY c.id DESC LIMIT 500", $p);
+            return ['customers' => array_map(fn($c) => [
+                'id' => (int) $c['id'],
+                'phone' => $c['phone'],
+                'name' => $c['name'] ?? '',
+                'blocked' => (bool) $c['blocked'],
+                'order_count' => (int) $c['order_count'],
+                'spent' => rupees((int) $c['spent_paise']),
+                'last_order_at' => $c['last_order_at'],
+                'joined_at' => $c['created_at'],
+            ], $rows)];
+        }],
+        ['PATCH', '/admin/customers/{id}', function ($id) {
+            require_admin();
+            $blocked = input_bool(body(), 'blocked');
+            if ($blocked !== null) {
+                q('UPDATE customers SET blocked = ? WHERE id = ?', [$blocked ? 1 : 0, $id]);
+                if ($blocked) {
+                    q("DELETE FROM tokens WHERE kind = 'customer' AND subject_id = ?", [$id]);
+                }
+            }
+            return ['ok' => true];
+        }],
+
+        ['GET', '/admin/settings', function () { require_admin(); return ['settings' => settings(), 'spec' => settings_spec()]; }],
+        ['PUT', '/admin/settings', function () { require_admin(); return ['settings' => settings_save(body())]; }],
+    ];
+}
+
+function address_out(array $a): array
+{
+    return ['id' => (int) $a['id'], 'label' => $a['label'], 'line' => $a['line']];
+}
+
+function customer_order(int $id): array
+{
+    $c = require_customer();
+    $o = one('SELECT * FROM orders WHERE id = ? AND customer_id = ?', [$id, $c['id']]);
+    if (!$o) {
+        fail(404, 'not_found', 'Order not found.');
+    }
+    return $o;
+}
+
+function admin_order_row(array $o): array
+{
+    return [
+        'id' => (int) $o['id'],
+        'number' => $o['number'],
+        'status' => $o['status'],
+        'status_label' => status_label($o['status']),
+        'customer' => ['name' => $o['contact_name'], 'phone' => $o['contact_phone']],
+        'address' => $o['address_label'] . ', ' . $o['address_line'],
+        'slot' => slot_label($o['slot_date'], (int) $o['slot_start'], (int) $o['slot_end']),
+        'slot_date' => $o['slot_date'],
+        'total' => rupees((int) $o['total_paise']),
+        'payment_label' => payment_label($o['payment_method']),
+        'payment_status' => $o['payment_status'],
+        'delivery_partner' => $o['delivery_partner'],
+        'created_at' => $o['created_at'],
+    ];
+}
+
+function admin_dashboard(array $admin): array
+{
+    $today = date('Y-m-d');
+    $start = "$today 00:00:00";
+    $byStatus = [];
+    foreach (all("SELECT status, COUNT(*) AS n FROM orders WHERE status IN ('placed','confirmed','packed','out_for_delivery') GROUP BY status") as $r) {
+        $byStatus[$r['status']] = (int) $r['n'];
+    }
+    $slotsToday = all("SELECT slot_start, slot_end, COUNT(*) AS n FROM orders WHERE slot_date = ? AND status <> 'cancelled' GROUP BY slot_start, slot_end ORDER BY slot_start", [$today]);
+    return [
+        'admin' => $admin['name'],
+        'orders_today' => (int) scalar("SELECT COUNT(*) FROM orders WHERE created_at >= ? AND status <> 'cancelled'", [$start]),
+        'sales_today' => rupees((int) scalar("SELECT COALESCE(SUM(total_paise), 0) FROM orders WHERE created_at >= ? AND status <> 'cancelled'", [$start])),
+        'delivered_today' => (int) scalar("SELECT COUNT(*) FROM orders WHERE slot_date = ? AND status = 'delivered'", [$today]),
+        'customers_total' => (int) scalar('SELECT COUNT(*) FROM customers'),
+        'open_by_status' => $byStatus,
+        'open_total' => array_sum($byStatus),
+        'latest_order_id' => (int) scalar('SELECT COALESCE(MAX(id), 0) FROM orders'),
+        'deliveries_today' => array_map(fn($r) => [
+            'time' => hour_label((int) $r['slot_start']) . ' – ' . hour_label((int) $r['slot_end']),
+            'orders' => (int) $r['n'],
+        ], $slotsToday),
+        'low_stock' => array_map(fn($p) => ['id' => (int) $p['id'], 'name' => $p['name'], 'size' => $p['size'], 'stock' => (int) $p['stock']],
+            all('SELECT id, name, size, stock FROM products WHERE active = 1 AND stock <= 5 ORDER BY stock, name LIMIT 20')),
+        'accepting_orders' => settings()['accepting_orders'],
+    ];
+}
+
+// ---------------------------------------------------------------- admin: categories & products
+
+function admin_categories(): array
+{
+    $rows = all('SELECT c.*, (SELECT COUNT(*) FROM products p WHERE p.category_id = c.id) AS product_count FROM categories c ORDER BY sort_order, name');
+    return array_map(fn($c) => category_out($c, true), $rows);
+}
+
+function category_save(?int $id, array $b): array
+{
+    $data = [];
+    if ($id === null || array_key_exists('name', $b)) {
+        $data['name'] = input_str($b, 'name', 80, true, 'category name');
+        $dupe = one('SELECT id FROM categories WHERE name = ?' . ($id ? ' AND id <> ?' : ''), $id ? [$data['name'], $id] : [$data['name']]);
+        if ($dupe) {
+            fail(422, 'invalid', 'A category with this name already exists.', ['field' => 'name']);
+        }
+    }
+    if (array_key_exists('emoji', $b)) {
+        $data['emoji'] = input_str($b, 'emoji', 16, false) ?? '📦';
+    }
+    if (array_key_exists('tint', $b)) {
+        $tint = (string) input_str($b, 'tint', 16, false);
+        if ($tint !== '' && !preg_match('/^#[0-9a-fA-F]{6}$/', $tint)) {
+            fail(422, 'invalid', 'Colour must look like #eef3fc.', ['field' => 'tint']);
+        }
+        $data['tint'] = $tint ?: '#eef3fc';
+    }
+    if (array_key_exists('sort_order', $b)) {
+        $data['sort_order'] = input_int($b, 'sort_order', -100000, 100000, true, 'order');
+    }
+    if (array_key_exists('active', $b)) {
+        $data['active'] = input_bool($b, 'active') ? 1 : 0;
+    }
+    if ($id === null) {
+        $id = insert('categories', $data);
+    } else {
+        if (!one('SELECT id FROM categories WHERE id = ?', [$id])) {
+            fail(404, 'not_found', 'Category not found.');
+        }
+        update('categories', $id, $data);
+    }
+    foreach (admin_categories() as $c) {
+        if ($c['id'] === $id) {
+            return $c;
+        }
+    }
+    return [];
+}
+
+function product_save(?int $id, array $b): array
+{
+    $existing = null;
+    if ($id !== null) {
+        $existing = one('SELECT * FROM products WHERE id = ?', [$id]);
+        if (!$existing) {
+            fail(404, 'not_found', 'Product not found.');
+        }
+    }
+    $isNew = $existing === null;
+    $data = [];
+    $has = fn($k) => $isNew || array_key_exists($k, $b);
+
+    if ($has('sku')) {
+        $sku = strtoupper((string) input_str($b, 'sku', 40, true, 'product code'));
+        if (!preg_match('/^[A-Z0-9][A-Z0-9_.\/-]*$/', $sku)) {
+            fail(422, 'invalid', 'Product code can use letters, numbers, dash, dot, slash and underscore.', ['field' => 'sku']);
+        }
+        $dupe = one('SELECT id FROM products WHERE sku = ?' . ($id ? ' AND id <> ?' : ''), $id ? [$sku, $id] : [$sku]);
+        if ($dupe) {
+            fail(422, 'invalid', 'Another product already uses this code.', ['field' => 'sku']);
+        }
+        $data['sku'] = $sku;
+    }
+    if ($has('name')) {
+        $data['name'] = input_str($b, 'name', 150, true, 'product name');
+    }
+    if ($has('category_id')) {
+        $cid = input_int($b, 'category_id', 1, PHP_INT_MAX, true, 'category');
+        if (!one('SELECT id FROM categories WHERE id = ?', [$cid])) {
+            fail(422, 'invalid', 'Choose a category.', ['field' => 'category_id']);
+        }
+        $data['category_id'] = $cid;
+    }
+    foreach (['brand' => 80, 'size' => 40] as $k => $max) {
+        if (array_key_exists($k, $b)) {
+            $data[$k] = (string) input_str($b, $k, $max, false);
+        }
+    }
+    if (array_key_exists('emoji', $b)) {
+        $data['emoji'] = input_str($b, 'emoji', 16, false) ?? '📦';
+    }
+    if ($has('price')) {
+        $data['price_paise'] = paise(input_num($b, 'price', 0.01, 1000000, true, 'price'));
+    }
+    if ($has('mrp') || isset($data['price_paise'])) {
+        $mrp = array_key_exists('mrp', $b) && $b['mrp'] !== '' && $b['mrp'] !== null
+            ? paise(input_num($b, 'mrp', 0.01, 1000000, true, 'MRP'))
+            : (int) ($existing['mrp_paise'] ?? $data['price_paise']);
+        $price = $data['price_paise'] ?? (int) $existing['price_paise'];
+        if ($mrp < $price) {
+            fail(422, 'invalid', 'MRP cannot be lower than the selling price.', ['field' => 'mrp']);
+        }
+        $data['mrp_paise'] = $mrp;
+    }
+    if ($has('stock')) {
+        $data['stock'] = input_int($b, 'stock', 0, 1000000, !$isNew, 'stock') ?? 0;
+    }
+    if (array_key_exists('active', $b)) {
+        $data['active'] = input_bool($b, 'active') ? 1 : 0;
+    }
+    if (array_key_exists('sort_order', $b)) {
+        $data['sort_order'] = input_int($b, 'sort_order', -100000, 100000, true, 'order');
+    }
+    $data['updated_at'] = now();
+    if ($isNew) {
+        $data['created_at'] = now();
+        $id = insert('products', $data);
+    } else {
+        update('products', $id, $data);
+    }
+    return one('SELECT * FROM products WHERE id = ?', [$id]);
+}
+
+function product_image_upload(int $id): array
+{
+    $p = one('SELECT * FROM products WHERE id = ?', [$id]);
+    if (!$p) {
+        fail(404, 'not_found', 'Product not found.');
+    }
+    $f = $_FILES['image'] ?? null;
+    if (!$f || !is_array($f) || ($f['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+        $err = $f['error'] ?? UPLOAD_ERR_NO_FILE;
+        fail(422, 'invalid', in_array($err, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true) ? 'The photo is too large.' : 'Choose a photo to upload.');
+    }
+    if ($f['size'] > 3 * 1024 * 1024) {
+        fail(422, 'invalid', 'The photo must be 3 MB or smaller.');
+    }
+    $info = @getimagesize($f['tmp_name']);
+    $types = [IMAGETYPE_JPEG => 'jpg', IMAGETYPE_PNG => 'png', IMAGETYPE_WEBP => 'webp'];
+    if (!$info || !isset($types[$info[2]])) {
+        fail(422, 'invalid', 'The photo must be a JPG, PNG or WebP image.');
+    }
+    $dir = (string) cfg('uploads_dir');
+    if (!is_dir($dir) && !mkdir($dir, 0775, true)) {
+        fail(500, 'storage', 'The photo folder could not be created.');
+    }
+    $name = $p['id'] . '-' . bin2hex(random_bytes(8)) . '.' . $types[$info[2]];
+    $ok = is_uploaded_file($f['tmp_name']) ? move_uploaded_file($f['tmp_name'], "$dir/$name") : rename($f['tmp_name'], "$dir/$name");
+    if (!$ok) {
+        fail(500, 'storage', 'The photo could not be saved.');
+    }
+    product_image_delete_file($p['image']);
+    q('UPDATE products SET image = ?, updated_at = ? WHERE id = ?', [$name, now(), $id]);
+    return one('SELECT * FROM products WHERE id = ?', [$id]);
+}
+
+function product_image_delete_file(?string $file): void
+{
+    if ($file && preg_match('/^[\w.-]+$/', $file)) {
+        @unlink(rtrim((string) cfg('uploads_dir'), '/') . '/' . $file);
+    }
+}
+
+/** Adds or updates products by product code. Rows: sku, name, category, brand, size, price, mrp, stock, emoji. */
+function products_import($rows): array
+{
+    if (!is_array($rows) || !$rows) {
+        fail(422, 'invalid', 'The file has no product rows.');
+    }
+    if (count($rows) > 5000) {
+        fail(422, 'invalid', 'Import at most 5000 products at a time.');
+    }
+    $created = 0;
+    $updated = 0;
+    $errors = [];
+    foreach (array_values($rows) as $i => $r) {
+        $line = $i + 2; // row 1 is the header
+        if (!is_array($r)) {
+            $errors[] = "Row $line: not a product.";
+            continue;
+        }
+        try {
+            tx(function () use ($r, &$created, &$updated) {
+                $catName = trim((string) ($r['category'] ?? '')) ?: 'Other';
+                $cat = one('SELECT id FROM categories WHERE name = ?', [$catName]);
+                $catId = $cat ? (int) $cat['id'] : insert('categories', ['name' => mb_substr($catName, 0, 80), 'sort_order' => 100]);
+                $sku = strtoupper(trim((string) ($r['sku'] ?? '')));
+                $existing = $sku !== '' ? one('SELECT id FROM products WHERE sku = ?', [$sku]) : null;
+                $data = ['sku' => $sku, 'name' => $r['name'] ?? '', 'category_id' => $catId, 'price' => $r['price'] ?? ''];
+                foreach (['brand', 'size', 'mrp', 'stock', 'emoji'] as $k) {
+                    if (isset($r[$k]) && trim((string) $r[$k]) !== '') {
+                        $data[$k] = is_string($r[$k]) ? trim($r[$k]) : $r[$k];
+                    }
+                }
+                foreach (['price', 'mrp'] as $k) {
+                    if (isset($data[$k]) && is_string($data[$k])) {
+                        $data[$k] = str_replace(['₹', ',', ' '], '', $data[$k]);
+                    }
+                }
+                product_save($existing ? (int) $existing['id'] : null, $data);
+                $existing ? $updated++ : $created++;
+            });
+        } catch (ApiError $e) {
+            $errors[] = "Row $line" . (!empty($r['sku']) ? ' (' . $r['sku'] . ')' : '') . ': ' . $e->getMessage();
+        }
+    }
+    return ['created' => $created, 'updated' => $updated, 'errors' => array_slice($errors, 0, 200), 'error_count' => count($errors)];
+}

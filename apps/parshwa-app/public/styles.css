@@ -353,3 +353,20 @@ main { max-width: 1240px; margin: 0 auto; padding: 20px 16px 120px; outline: non
   .subnav { top: 120px; }
   main { padding-top: 14px; }
 }
+
+/* ---------- live data states ---------- */
+.notice { background: var(--brand-soft); color: var(--ink); border-radius: 12px; padding: 12px 14px; font-size: 14px; margin-bottom: 14px; line-height: 1.4; }
+.notice.warn { background: #fdecea; color: #a12a1a; }
+@media (prefers-color-scheme: dark) { .notice.warn { background: #3a1d19; color: #ffb4a8; } }
+.modal-card .notice, .drawer .notice, #placeError .notice { margin: 0 0 12px; }
+.spinner { width: 34px; height: 34px; margin: 0 auto 10px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--brand); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.oos { font-size: 12px; font-weight: 800; color: var(--ink-3); white-space: nowrap; }
+.card.is-oos .thumb { opacity: .45; }
+.thumb img, .line-item .pic img, .pd-pic img, .subnav .mini img { width: 100%; height: 100%; object-fit: contain; border-radius: inherit; }
+.pd-pic img { max-height: 260px; }
+.track-hero.cancelled { background: linear-gradient(120deg, #8a8895, #55535f); }
+.status-pill.cancel { background: var(--bg); color: var(--ink-3); }
+.account-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.chip:disabled { opacity: .45; cursor: not-allowed; text-decoration: line-through; }
+.opt .icon-btn { flex-shrink: 0; }

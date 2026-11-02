@@ -1,0 +1,318 @@
+{
+  "categories": [
+    {
+      "name": "Beverages",
+      "emoji": "🍵",
+      "tint": "#fdf1e6",
+      "sort_order": 10
+    },
+    {
+      "name": "Snacks & Namkeen",
+      "emoji": "🥨",
+      "tint": "#fbece8",
+      "sort_order": 20
+    },
+    {
+      "name": "Biscuits & Cookies",
+      "emoji": "🍪",
+      "tint": "#f8f4e3",
+      "sort_order": 30
+    },
+    {
+      "name": "Chocolates & Sweets",
+      "emoji": "🍬",
+      "tint": "#fceef3",
+      "sort_order": 40
+    },
+    {
+      "name": "Dairy Products",
+      "emoji": "🥛",
+      "tint": "#eef3fc",
+      "sort_order": 50
+    },
+    {
+      "name": "Staples & Grains",
+      "emoji": "🌾",
+      "tint": "#f4effc",
+      "sort_order": 60
+    },
+    {
+      "name": "Personal Care",
+      "emoji": "🧴",
+      "tint": "#e8f6f7",
+      "sort_order": 70
+    },
+    {
+      "name": "Home Care",
+      "emoji": "🧽",
+      "tint": "#eef6e6",
+      "sort_order": 80
+    }
+  ],
+  "products": [
+    {
+      "sku": "BEV-0001",
+      "category": "Beverages",
+      "name": "Tata Tea Gold",
+      "brand": "Tata Consumer",
+      "size": "250 g",
+      "price": 175,
+      "mrp": 190,
+      "emoji": "🍵",
+      "stock": 50,
+      "sort_order": 10
+    },
+    {
+      "sku": "BEV-0002",
+      "category": "Beverages",
+      "name": "Nescafe Classic",
+      "brand": "Nestle",
+      "size": "50 g",
+      "price": 168,
+      "mrp": 180,
+      "emoji": "☕",
+      "stock": 50,
+      "sort_order": 20
+    },
+    {
+      "sku": "BEV-0003",
+      "category": "Beverages",
+      "name": "Amul Kool Kesar",
+      "brand": "Amul",
+      "size": "180 ml",
+      "price": 25,
+      "mrp": 25,
+      "emoji": "🥤",
+      "stock": 50,
+      "sort_order": 30
+    },
+    {
+      "sku": "BISC-0001",
+      "category": "Biscuits & Cookies",
+      "name": "Parle-G Gold",
+      "brand": "Parle",
+      "size": "1 kg",
+      "price": 110,
+      "mrp": 120,
+      "emoji": "🍪",
+      "stock": 50,
+      "sort_order": 40
+    },
+    {
+      "sku": "BISC-0002",
+      "category": "Biscuits & Cookies",
+      "name": "Britannia Good Day",
+      "brand": "Britannia",
+      "size": "200 g",
+      "price": 40,
+      "mrp": 45,
+      "emoji": "🍪",
+      "stock": 50,
+      "sort_order": 50
+    },
+    {
+      "sku": "BISC-0003",
+      "category": "Biscuits & Cookies",
+      "name": "Britannia Marie Gold",
+      "brand": "Britannia",
+      "size": "250 g",
+      "price": 32,
+      "mrp": 35,
+      "emoji": "🍘",
+      "stock": 50,
+      "sort_order": 60
+    },
+    {
+      "sku": "SNCK-0001",
+      "category": "Snacks & Namkeen",
+      "name": "Haldiram Aloo Bhujia",
+      "brand": "Haldiram",
+      "size": "200 g",
+      "price": 52,
+      "mrp": 55,
+      "emoji": "🥨",
+      "stock": 50,
+      "sort_order": 70
+    },
+    {
+      "sku": "SNCK-0002",
+      "category": "Snacks & Namkeen",
+      "name": "Kurkure Masala Munch",
+      "brand": "Parle",
+      "size": "90 g",
+      "price": 20,
+      "mrp": 20,
+      "emoji": "🌶️",
+      "stock": 50,
+      "sort_order": 80
+    },
+    {
+      "sku": "SNCK-0003",
+      "category": "Snacks & Namkeen",
+      "name": "Haldiram Bhujia Sev",
+      "brand": "Haldiram",
+      "size": "1 kg",
+      "price": 225,
+      "mrp": 240,
+      "emoji": "🥨",
+      "stock": 50,
+      "sort_order": 90
+    },
+    {
+      "sku": "CONF-0001",
+      "category": "Chocolates & Sweets",
+      "name": "Nestle Munch",
+      "brand": "Nestle",
+      "size": "32 g",
+      "price": 10,
+      "mrp": 10,
+      "emoji": "🍫",
+      "stock": 50,
+      "sort_order": 100
+    },
+    {
+      "sku": "CONF-0002",
+      "category": "Chocolates & Sweets",
+      "name": "Parle Melody Jar",
+      "brand": "Parle",
+      "size": "200 g",
+      "price": 95,
+      "mrp": 100,
+      "emoji": "🍬",
+      "stock": 50,
+      "sort_order": 110
+    },
+    {
+      "sku": "DAIR-0001",
+      "category": "Dairy Products",
+      "name": "Amul Butter",
+      "brand": "Amul",
+      "size": "500 g",
+      "price": 279,
+      "mrp": 285,
+      "emoji": "🧈",
+      "stock": 50,
+      "sort_order": 120
+    },
+    {
+      "sku": "DAIR-0002",
+      "category": "Dairy Products",
+      "name": "Amul Taaza Milk",
+      "brand": "Amul",
+      "size": "1 L",
+      "price": 72,
+      "mrp": 72,
+      "emoji": "🥛",
+      "stock": 50,
+      "sort_order": 130
+    },
+    {
+      "sku": "DAIR-0003",
+      "category": "Dairy Products",
+      "name": "Amul Cheese Slices",
+      "brand": "Amul",
+      "size": "200 g",
+      "price": 140,
+      "mrp": 150,
+      "emoji": "🧀",
+      "stock": 50,
+      "sort_order": 140
+    },
+    {
+      "sku": "STPL-0001",
+      "category": "Staples & Grains",
+      "name": "Tata Salt",
+      "brand": "Tata Consumer",
+      "size": "1 kg",
+      "price": 26,
+      "mrp": 28,
+      "emoji": "🧂",
+      "stock": 50,
+      "sort_order": 150
+    },
+    {
+      "sku": "STPL-0002",
+      "category": "Staples & Grains",
+      "name": "Tata Sampann Toor Dal",
+      "brand": "Tata Consumer",
+      "size": "1 kg",
+      "price": 179,
+      "mrp": 195,
+      "emoji": "🫘",
+      "stock": 50,
+      "sort_order": 160
+    },
+    {
+      "sku": "STPL-0003",
+      "category": "Staples & Grains",
+      "name": "Tata Sampann Besan",
+      "brand": "Tata Consumer",
+      "size": "500 g",
+      "price": 68,
+      "mrp": 75,
+      "emoji": "🌾",
+      "stock": 50,
+      "sort_order": 170
+    },
+    {
+      "sku": "PCARE-0001",
+      "category": "Personal Care",
+      "name": "Lux Soft Touch Soap",
+      "brand": "Hindustan Unilever",
+      "size": "100 g",
+      "price": 40,
+      "mrp": 45,
+      "emoji": "🧼",
+      "stock": 50,
+      "sort_order": 180
+    },
+    {
+      "sku": "PCARE-0002",
+      "category": "Personal Care",
+      "name": "Clinic Plus Shampoo",
+      "brand": "Hindustan Unilever",
+      "size": "175 ml",
+      "price": 108,
+      "mrp": 120,
+      "emoji": "🧴",
+      "stock": 50,
+      "sort_order": 190
+    },
+    {
+      "sku": "PCARE-0003",
+      "category": "Personal Care",
+      "name": "Close Up Toothpaste",
+      "brand": "Hindustan Unilever",
+      "size": "150 g",
+      "price": 86,
+      "mrp": 95,
+      "emoji": "🪥",
+      "stock": 50,
+      "sort_order": 200
+    },
+    {
+      "sku": "HCARE-0001",
+      "category": "Home Care",
+      "name": "Surf Excel Easy Wash",
+      "brand": "Hindustan Unilever",
+      "size": "1 kg",
+      "price": 149,
+      "mrp": 165,
+      "emoji": "🧺",
+      "stock": 50,
+      "sort_order": 210
+    },
+    {
+      "sku": "HCARE-0002",
+      "category": "Home Care",
+      "name": "Vim Dishwash Bar",
+      "brand": "Hindustan Unilever",
+      "size": "300 g",
+      "price": 28,
+      "mrp": 30,
+      "emoji": "🍋",
+      "stock": 50,
+      "sort_order": 220
+    }
+  ]
+}
