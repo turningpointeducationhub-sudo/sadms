@@ -710,3 +710,13 @@ div.banner { cursor: default; }
 .is-app .bottom-nav { padding-bottom: env(safe-area-inset-bottom, 0px); }
 .is-app body { -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
 .is-app input, .is-app textarea { -webkit-user-select: text; user-select: text; }
+
+/* ---------- Polish: columns may shrink below their content (no sideways scrolling on phones) ---------- */
+.cat-layout { grid-template-columns: 220px minmax(0, 1fr); }
+.cat-layout > * { min-width: 0; }
+.checkout { grid-template-columns: minmax(0, 1fr) 380px; }
+.checkout > * { min-width: 0; }
+@media (max-width: 900px) { .checkout { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 760px) { .cat-layout { grid-template-columns: 76px minmax(0, 1fr); } }
+.card .row { flex-wrap: wrap; row-gap: 6px; }
+.nowrap { white-space: nowrap; }

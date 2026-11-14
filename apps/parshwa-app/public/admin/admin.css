@@ -292,3 +292,43 @@ input[type="color"] { height: 42px; padding: 4px; }
 .route-row .mv button { width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; }
 .route-row .mv button:disabled { opacity: .35; cursor: default; }
 .ret-cond { display: flex; gap: 6px; }
+
+/* ---------- Navigation: groups on desktop, a menu on phones ---------- */
+.nav-h { font-size: 11px; font-weight: 800; letter-spacing: .6px; text-transform: uppercase; color: var(--ink-3); padding: 14px 12px 4px; }
+.nav-h:first-of-type { padding-top: 4px; }
+.side-nav { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.side-nav a { padding: 8px 12px; }
+.menu-btn, .page-title-sm { display: none; }
+.menu-scrim { position: fixed; inset: 0; z-index: 28; background: rgba(0, 0, 0, .35); }
+@media (max-width: 900px) {
+  .side { overflow: visible; flex-wrap: nowrap; }
+  .menu-btn { display: inline-flex; align-items: center; gap: 6px; height: 38px; padding: 0 12px; border-radius: 10px; border: 1.5px solid var(--line); background: var(--card); color: var(--ink); font-weight: 700; font-size: 15px; order: 3; margin-left: auto; flex-shrink: 0; }
+  .page-title-sm { display: block; font-weight: 800; font-size: 16px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; order: 2; }
+  .side .logo { order: 1; flex-shrink: 0; }
+  .side-nav, .side-foot { display: none; }
+  body.menu-open .side-nav { display: flex; flex-direction: column; position: fixed; left: 0; right: 0; top: 55px; max-height: calc(100vh - 55px - 96px); overflow-y: auto; background: var(--card); padding: 6px 12px 10px; z-index: 31; border-bottom: 1px solid var(--line); }
+  body.menu-open .side-nav a { white-space: normal; font-size: 15px; padding: 11px 12px; }
+  body.menu-open .side-nav a span { display: inline-block; }
+  body.menu-open .side-foot { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10px 16px; position: fixed; left: 0; right: 0; bottom: 0; top: auto; background: var(--card); padding: 14px 24px calc(14px + env(safe-area-inset-bottom, 0px)); z-index: 31; border-top: 1px solid var(--line); margin: 0; }
+  body.menu-open .side-foot a { display: inline; }
+  body.menu-open .side-foot .who { width: 100%; }
+  /* Delivery partners keep two simple tabs */
+  body.role-delivery .menu-btn, body.role-delivery .page-title-sm, body.role-delivery .nav-h { display: none; }
+  body.role-delivery .side-nav { display: flex; flex-direction: row; position: static; overflow-x: auto; max-height: none; padding: 0; border: 0; }
+  body.role-delivery .side-foot { display: flex; position: static; margin: 0 0 0 auto; padding: 0; border: 0; flex-direction: row; white-space: nowrap; }
+  body.role-delivery .side-foot a, body.role-delivery .side-foot .linkish { display: none; }
+}
+
+/* ---------- Polish: invoices and credit notes on phones ---------- */
+@media (max-width: 760px) {
+  .invoice { padding: 14px; }
+  .inv-head { flex-direction: column; gap: 8px; }
+  .inv-head > div:last-child { text-align: left !important; }
+  .inv-table { display: block; overflow-x: auto; white-space: nowrap; }
+}
+.dstop .nowrap { margin-left: 2px; }
+@media (max-width: 900px) {
+  body.role-delivery .side { overflow-x: auto; }
+  body.role-delivery .side .logo { order: -1; }
+  body.role-delivery .side-foot .who { font-size: 13px; }
+}

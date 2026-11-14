@@ -17,7 +17,10 @@
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const rupee = (n) => "₹" + (Math.round(n * 100) / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+  const rupee = (n) => {
+    const v = Math.round(Number(n || 0) * 100) / 100;
+    return (v < 0 ? "−₹" : "₹") + Math.abs(v).toLocaleString("en-IN", Number.isInteger(v) ? { maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  };
   const when = (s) => s ? new Date(s.replace(" ", "T")).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "—";
   const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
   const STATUS = { placed: "New", confirmed: "Confirmed", packed: "Packed", out_for_delivery: "Out for delivery", delivered: "Delivered", cancelled: "Cancelled" };
@@ -123,6 +126,10 @@
     if (!state.token) return showLogin();
     const r = route();
     $$("[data-nav]").forEach((a) => a.classList.toggle("on", a.dataset.nav === r.page));
+    const cur = document.querySelector('[data-nav="' + r.page + '"]');
+    // Only the link's words: not its icon or the open-orders badge.
+    $("#pageTitleSm").textContent = cur ? Array.from(cur.childNodes).filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim() : "";
+    setMenu(false);
     const pages = { dashboard: pageDashboard, orders: pageOrders, products: pageProducts, categories: pageCategories, customers: pageCustomers, settings: pageSettings,
       staff: pageStaff, activity: pageActivity, picking: pagePicking, collections: pageCollections, deliveries: pageDeliveries, invoice: pageInvoice, me: pageMe,
       stock: pageStock, brands: pageBrands, areas: pageAreas, reports: pageReports, coupons: pageCoupons, banners: pageBanners, routes: pageRoutes, returns: pageReturns, "credit-note": pageCreditNote };
@@ -144,6 +151,15 @@
     }
   }
   window.addEventListener("hashchange", render);
+  // Phones: the menu opens as a panel under the top bar.
+  function setMenu(open) {
+    document.body.classList.toggle("menu-open", open);
+    $("#menuBtn").setAttribute("aria-expanded", open ? "true" : "false");
+    $("#menuScrim").hidden = !open;
+  }
+  $("#menuBtn").addEventListener("click", () => setMenu(!document.body.classList.contains("menu-open")));
+  $("#menuScrim").addEventListener("click", () => setMenu(false));
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") setMenu(false); });
 
   // ---------- dashboard ----------
   async function pageDashboard() {
@@ -1659,7 +1675,7 @@
       const back = (o.returns || []).filter((r) => r.kind === "door" && r.status !== "rejected");
       const toCollect = unpaid ? `<b class="collect">Collect ${rupee(due)}</b>` : `<span class="pill paid">Paid online</span>`;
       return `<div class="panel dcard">
-        <div class="kv" style="border:0;padding-top:0"><span class="dstop">${o.status !== "delivered" ? badge(st) : ""}<b>${esc(o.number)}</b> · ${esc(o.slot.label.replace(/^[^,]*, /, ""))}</span>${pill(o.status)}</div>
+        <div class="kv" style="border:0;padding-top:0"><span class="dstop">${o.status !== "delivered" ? badge(st) : ""}<b>${esc(o.number)}</b><span class="nowrap">· ${esc(o.slot.label.replace(/^[^,]*, /, ""))}</span></span>${pill(o.status)}</div>
         <div style="font-weight:700;font-size:16px">${esc(o.customer.name || "Customer")}</div>
         <div class="muted" style="margin:2px 0 8px">${esc(o.address.label)}, ${esc(o.address.line)}</div>
         ${o.status !== "delivered" ? (unpaid
@@ -2166,7 +2182,7 @@
     $("#login").hidden = true;
     $("#shell").hidden = false;
     document.body.classList.toggle("role-delivery", state.admin.role === "delivery");
-    $$("[data-nav]").forEach((a) => { a.hidden = !(a.dataset.roles || "").split(" ").includes(state.admin.role); });
+    $$("[data-nav], [data-nav-h]").forEach((a) => { a.hidden = !(a.dataset.roles || "").split(" ").includes(state.admin.role); });
     $("#whoAmI").innerHTML = `${esc(state.admin.name)}<small>${esc(state.admin.role_label || "")}</small>`;
     if (state.admin.role === "delivery" && !/^#\/deliveries/.test(location.hash)) location.hash = "#/deliveries";
     state.lastOrderId = null;

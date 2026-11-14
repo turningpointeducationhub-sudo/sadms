@@ -51,7 +51,10 @@
   // ---------- helpers ----------
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
-  const rupee = (n) => "₹" + (Math.round(n * 100) / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+  const rupee = (n) => {
+    const v = Math.round(Number(n || 0) * 100) / 100;
+    return (v < 0 ? "−₹" : "₹") + Math.abs(v).toLocaleString("en-IN", Number.isInteger(v) ? { maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  };
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const off = (p) => (p.mrp > p.price ? Math.round(((p.mrp - p.price) / p.mrp) * 100) : 0);
   // No photo yet: show the item's initials on a soft tile (no icons).
@@ -608,14 +611,14 @@
   }
   function filterBar(r) {
     const p = r.params;
-    const sort = SORTS.find((x) => x[0] === (p.get("sort") || ""));
+    const sort = SORTS.find((x) => x[0] === (p.get("sort") || "")) || SORTS[0];
     const price = PRICES.find((x) => x[0] === p.get("price"));
     const nQty = listParam(p, "qty").length;
     const nBrand = listParam(p, "brand").length;
-    const any = p.get("sort") || price || nQty || nBrand;
+    const any = sort[0] || price || nQty || nBrand;
     const chip = (kind, label, active, n) => `<button class="chip ${active ? "on" : ""}" type="button" data-filter="${kind}">${esc(label)}${n ? ` <span class="n">${n}</span>` : ""} ▾</button>`;
     return `<div class="filter-bar" role="toolbar" aria-label="Filters">
-      ${chip("sort", p.get("sort") ? sort[1] : "Sort", !!p.get("sort"))}
+      ${chip("sort", sort[0] ? sort[1] : "Sort", !!sort[0])}
       ${chip("qty", "Quantity", nQty > 0, nQty)}
       ${chip("price", price ? price[1] : "Price", !!price)}
       ${chip("brand", "Brand", nBrand > 0, nBrand)}
@@ -764,6 +767,7 @@
       <div id="delErr"></div>
       <button class="btn block danger" type="button" id="delGo">Delete my account</button>
       <button class="btn ghost block" type="button" data-close-modal style="margin-top:8px">Keep my account</button>`);
+    $("#delConfirm").addEventListener("input", () => { $("#delErr").innerHTML = ""; });
     $("#delGo").addEventListener("click", async (e) => {
       e.target.disabled = true;
       try {
