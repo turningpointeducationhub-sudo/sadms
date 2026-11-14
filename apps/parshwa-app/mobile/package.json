@@ -1,0 +1,30 @@
+{
+  "name": "parshwa-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Parshwa Trading Company shop as Android and iPhone apps (Capacitor)",
+  "scripts": {
+    "web": "bash scripts/build-web.sh",
+    "sync": "bash scripts/build-web.sh && npx cap sync",
+    "assets": "npx capacitor-assets generate --android --ios --iconBackgroundColor '#5b3cc4' --iconBackgroundColorDark '#5b3cc4' --splashBackgroundColor '#ffffff' --splashBackgroundColorDark '#121118'",
+    "android": "npm run sync && npx cap open android",
+    "ios": "npm run sync && npx cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.6.0",
+    "@capacitor/app": "8.1.2",
+    "@capacitor/app-launcher": "8.0.1",
+    "@capacitor/browser": "8.0.5",
+    "@capacitor/core": "8.6.0",
+    "@capacitor/haptics": "8.0.2",
+    "@capacitor/ios": "8.6.0",
+    "@capacitor/network": "8.0.1",
+    "@capacitor/push-notifications": "8.1.3",
+    "@capacitor/splash-screen": "8.0.2",
+    "@capacitor/status-bar": "8.0.4"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "4.0.0",
+    "@capacitor/cli": "8.6.0"
+  }
+}

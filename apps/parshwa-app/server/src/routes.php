@@ -4,7 +4,7 @@ declare(strict_types=1);
 /** [method, path pattern, handler]. {id} matches a number. */
 function routes(): array
 {
-    return array_merge(admin_ops_routes(), phase2_routes(), phase3_routes(), phase4_routes(), phase5_routes(), base_routes());
+    return array_merge(admin_ops_routes(), phase2_routes(), phase3_routes(), phase4_routes(), phase5_routes(), phase6_routes(), base_routes());
 }
 
 function base_routes(): array
@@ -326,6 +326,7 @@ function base_routes(): array
                 'phone' => $c['phone'],
                 'name' => $c['name'] ?? '',
                 'blocked' => (bool) $c['blocked'],
+                'deleted' => !empty($c['deleted_at']),
                 'order_count' => (int) $c['order_count'],
                 'spent' => rupees((int) $c['spent_paise']),
                 'last_order_at' => $c['last_order_at'],

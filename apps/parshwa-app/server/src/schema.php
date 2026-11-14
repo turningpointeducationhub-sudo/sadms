@@ -297,6 +297,17 @@ function schema_install(): array
             )$END",
             'CREATE INDEX return_items_return ON return_items (return_id)',
         ],
+        'push_tokens' => [
+            "CREATE TABLE push_tokens (
+                id $ID,
+                customer_id $REF NOT NULL,
+                token VARCHAR(400) NOT NULL,
+                platform VARCHAR(10) NOT NULL DEFAULT 'android',
+                created_at DATETIME NOT NULL,
+                last_seen DATETIME NOT NULL
+            )$END",
+            'CREATE INDEX push_tokens_customer ON push_tokens (customer_id)',
+        ],
         'activity_log' => [
             "CREATE TABLE activity_log (
                 id $ID,
@@ -369,6 +380,7 @@ function schema_upgrade(): array
         ['orders', 'coupon_kind', "VARCHAR(15) NOT NULL DEFAULT ''"],
         ['orders', 'discount_paise', 'INT NOT NULL DEFAULT 0'],
         ['orders', 'route_seq', 'INT NULL'],
+        ['customers', 'deleted_at', 'DATETIME NULL'],
     ];
     foreach ($columns as [$table, $column, $type]) {
         if (!column_exists($table, $column)) {

@@ -133,6 +133,19 @@ Limits: 5 codes per number per hour and 5 wrong tries per code. Codes expire aft
 - The discount shows on the bill, the order, the admin order and the **GST invoice**. A goods discount lowers each line's taxable value in proportion, so GST is right; a free-delivery coupon only removes the delivery charge. **Reports** list coupon discounts and a **Coupons used** table.
 - **Home banners** (Owner, Manager): wide photos (about 1200 × 500) with an optional title, sliding across the top of the shop's home page. Each can open a category, a product, a search or the offers page, and can have show-from/until dates and an order.
 
+## Phone apps (Google Play and App Store)
+
+The customer shop is also packaged as Android and iPhone apps in `mobile/` (Capacitor). Start with
+**`mobile/MOBILE.md`** (step by step on a Mac) and **`mobile/STORE-LISTING.md`** (every store text and answer).
+What the stores require is built in:
+
+- **Delete my account** in Profile (type DELETE). Profile data is removed; order records stay for GST.
+- **Privacy policy, terms and delete-account pages** (`/privacy.html`, `/terms.html`, `/delete-account.html`), filled from Settings.
+- **Reviewer login:** Admin → Settings → *Phone apps*: one test number with a fixed code, so store reviewers can log in.
+- **Push notifications** for every order and return status change, sent through Firebase once
+  `'fcm' => ['service_account' => …]` is in `config.php`; Settings shows whether it is connected.
+- The API accepts calls from the apps (CORS for `capacitor://localhost` and `https://localhost`).
+
 ## Animations (shop)
 
 Built in, no libraries (`public/fx.js` + `styles.css`): product cards and category tiles rise in as you scroll; product photos tilt in 3D with a light shine under the finger or mouse, and float in the product window; discount badges shine; the product photo flies into the cart and the cart bounces; confetti and a counting "you save ₹X" when a coupon is applied; a small celebration when free delivery is unlocked; a full-screen "Order placed!" tick with confetti; the delivery scooter rides along the route while the order is out, and confetti when it is delivered. Phones set to "reduce motion" get none of it.

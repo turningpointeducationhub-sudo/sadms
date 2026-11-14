@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Parshwa</string>
+    <string name="title_activity_main">Parshwa</string>
+    <string name="package_name">com.parshwatrading.shop</string>
+    <string name="custom_url_scheme">com.parshwatrading.shop</string>
+</resources>

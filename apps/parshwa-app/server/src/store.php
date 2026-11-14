@@ -34,6 +34,9 @@ function settings_spec(): array
         'upi_online_enabled' => ['default' => false, 'type' => 'bool', 'label' => 'Pay online with UPI (QR)'],
         'upi_id' => ['default' => '', 'type' => 'upi', 'max' => 100, 'label' => 'Company UPI ID'],
         'upi_name' => ['default' => '', 'type' => 'str', 'max' => 60, 'label' => 'Name shown in UPI apps'],
+        'support_email' => ['default' => '', 'type' => 'str', 'max' => 120, 'label' => 'Support email (shown in the app and policies)'],
+        'review_phone' => ['default' => '', 'type' => 'str', 'max' => 10, 'label' => 'App review test phone number'],
+        'review_code' => ['default' => '', 'type' => 'str', 'max' => 6, 'label' => 'App review test login code'],
         'shop_location' => ['default' => '', 'type' => 'latlng', 'max' => 40, 'label' => 'Shop location (where the van starts)'],
         'returns_enabled' => ['default' => true, 'type' => 'bool', 'label' => 'Customers can ask for returns in the app'],
         'return_days' => ['default' => 2, 'type' => 'int', 'min' => 1, 'max' => 30, 'label' => 'Return window (days after delivery)'],
@@ -114,6 +117,13 @@ function settings_save(array $input): array
     if ($merged['upi_online_enabled'] && $merged['upi_id'] === '') {
         fail(422, 'invalid', 'Enter the company UPI ID to turn on online UPI payment.', ['field' => 'upi_id']);
     }
+    if ($merged['support_email'] !== '' && !filter_var($merged['support_email'], FILTER_VALIDATE_EMAIL)) {
+        fail(422, 'invalid', 'Enter a valid support email.', ['field' => 'support_email']);
+    }
+    if (($merged['review_phone'] !== '' || $merged['review_code'] !== '')
+        && (!preg_match('/^[6-9]\d{9}$/', $merged['review_phone']) || !preg_match('/^\d{6}$/', $merged['review_code']))) {
+        fail(422, 'invalid', 'The review login needs a 10-digit phone number and a 6-digit code (or leave both empty).', ['field' => 'review_phone']);
+    }
     if ($merged['close_hour'] - $merged['open_hour'] < $merged['slot_hours']) {
         fail(422, 'invalid', 'Delivery hours must be at least one slot long.', ['field' => 'close_hour']);
     }
@@ -162,6 +172,9 @@ function public_settings(): array
         'areas' => public_areas(),
         'upi_id' => $s['upi_online_enabled'] ? $s['upi_id'] : '',
         'upi_name' => $s['upi_online_enabled'] ? ($s['upi_name'] ?: $s['company_name']) : '',
+        'support_email' => $s['support_email'],
+        'company_address' => $s['company_address'],
+        'company_gstin' => $s['company_gstin'],
         'returns_enabled' => $s['returns_enabled'],
         'return_days' => $s['return_days'],
         'return_reasons' => RETURN_REASONS,

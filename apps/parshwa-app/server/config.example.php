@@ -27,6 +27,12 @@ return [
         'sms_url' => '',  // e.g. 'https://www.fast2sms.com/dev/bulkV2?authorization=YOUR_KEY&route=otp&variables_values={code}&numbers={phone}'
     ],
 
+    // Phone app notifications (Firebase). The JSON key file must sit OUTSIDE the website folder, chmod 600.
+    // 'fcm' => ['service_account' => __DIR__ . '/firebase.json'],
+
+    // The phone apps are allowed to call the API (capacitor://localhost, https://localhost) without anything here.
+    // Add other websites only if they must call the API from a browser: 'cors_origins' => ['https://example.com'],
+
     // Optional: connect SADMS (read-only) for Admin > Settings > Re-sync from SADMS.
     // 'sadms' => ['env' => '/home/u000000000/domains/sadms.shop/.env', 'public' => '/home/u000000000/domains/sadms.shop/public_html'],
 

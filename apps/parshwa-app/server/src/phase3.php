@@ -257,6 +257,7 @@ function customer_detail(int $id): array
             'phone' => $c['phone'],
             'name' => $c['name'] ?? '',
             'blocked' => (bool) $c['blocked'],
+            'deleted' => !empty($c['deleted_at']),
             'note' => (string) ($c['note'] ?? ''),
             'joined_at' => $c['created_at'],
             'last_login_at' => $c['last_login_at'],

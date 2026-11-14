@@ -414,7 +414,9 @@ function return_set(array $r, array $from, string $to, array $extra = []): array
     if ($st->rowCount() !== 1) {
         fail(409, 'conflict', 'This return was just changed by someone else. Please refresh.');
     }
-    return return_row((int) $r['id']);
+    $r2 = return_row((int) $r['id']);
+    push_return_status($r2);
+    return $r2;
 }
 
 function return_complete(array $r, array $b): array

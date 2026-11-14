@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Notification icon: Android shows it white on the status bar, so it is a plain "P" shape. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M7,3h6.2C16.6,3 19,5.3 19,8.6c0,3.3 -2.4,5.6 -5.8,5.6H10.4V21H7V3zM10.4,6v5.2h2.6c1.7,0 2.6,-1 2.6,-2.6c0,-1.6 -0.9,-2.6 -2.6,-2.6H10.4z" />
+</vector>

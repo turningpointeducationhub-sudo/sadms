@@ -282,7 +282,7 @@ function order_set_status(array $o, string $to, string $actor, string $note = ''
     if (!in_array($to, ORDER_STATUSES, true)) {
         fail(422, 'invalid', 'Unknown status.');
     }
-    return tx(function () use ($o, $to, $actor, $note) {
+    $res = tx(function () use ($o, $to, $actor, $note) {
         // Re-read inside the transaction so two people can't move the same order at once.
         $fresh = order_load((int) $o['id']);
         if (!in_array($to, ORDER_FLOW[$fresh['status']], true)) {
@@ -308,4 +308,6 @@ function order_set_status(array $o, string $to, string $actor, string $note = ''
         insert('order_events', ['order_id' => $fresh['id'], 'status' => $to, 'note' => mb_substr($note, 0, 200), 'actor' => mb_substr($actor, 0, 60), 'created_at' => now()]);
         return order_load((int) $fresh['id']);
     });
+    push_order_status($res, $to, $actor);
+    return $res;
 }

@@ -22,6 +22,41 @@ if ($mysql) {
     $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
     echo "Using MySQL database {$mysql[1]}\n";
 }
+// A stand-in for Google: issues an access token (after checking the signed request) and records push messages.
+$fport = 19000 + getmypid() % 1000;
+$key = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+openssl_pkey_export($key, $pem);
+$pub = openssl_pkey_get_details($key)['key'];
+file_put_contents("$tmp/fcm-pub.pem", $pub);
+file_put_contents("$tmp/fcm-sa.json", json_encode(['type' => 'service_account', 'project_id' => 'parshwa-test', 'client_email' => 'push@parshwa-test.iam.gserviceaccount.com',
+    'private_key' => $pem, 'token_uri' => "http://127.0.0.1:$fport/token"]));
+file_put_contents("$tmp/fcm-router.php", '<?php
+$log = __DIR__ . "/fcm.log";
+$path = parse_url($_SERVER["REQUEST_URI"], PHP_URL_PATH);
+$body = file_get_contents("php://input");
+if ($path === "/token") {
+    parse_str($body, $f);
+    [$h, $c, $s] = explode(".", $f["assertion"] ?? "..");
+    $sig = base64_decode(strtr($s, "-_", "+/"));
+    $ok = openssl_verify("$h.$c", $sig, file_get_contents(__DIR__ . "/fcm-pub.pem"), OPENSSL_ALGO_SHA256) === 1;
+    file_put_contents($log, json_encode(["token_request" => $ok, "claims" => json_decode(base64_decode(strtr($c, "-_", "+/")), true)]) . "\n", FILE_APPEND);
+    header("Content-Type: application/json");
+    if (!$ok) { http_response_code(400); echo "{}"; return true; }
+    echo json_encode(["access_token" => "fake-access", "expires_in" => 3600]);
+    return true;
+}
+$m = json_decode($body, true);
+file_put_contents($log, json_encode(["send" => $path, "auth" => $_SERVER["HTTP_AUTHORIZATION"] ?? "", "message" => $m["message"] ?? null]) . "\n", FILE_APPEND);
+header("Content-Type: application/json");
+if (str_contains($m["message"]["token"] ?? "", "dead")) { http_response_code(404); echo json_encode(["error" => ["status" => "NOT_FOUND", "details" => [["errorCode" => "UNREGISTERED"]]]]); return true; }
+echo json_encode(["name" => "projects/parshwa-test/messages/1"]);
+return true;
+');
+$fproc = proc_open("exec php -S 127.0.0.1:$fport $tmp/fcm-router.php", [1 => ['file', '/dev/null', 'w'], 2 => ['file', "$tmp/fcm-server.log", 'w']], $fpipes);
+register_shutdown_function(fn() => proc_terminate($fproc));
+for ($i = 0; $i < 50 && !@fsockopen('127.0.0.1', $fport); $i++) {
+    usleep(100000);
+}
 file_put_contents($configFile, '<?php return ' . var_export([
     'db' => $mysql
         ? ['driver' => 'mysql', 'host' => $mysql[0], 'name' => $mysql[1], 'user' => $mysql[2], 'pass' => $mysql[3] ?? '']
@@ -31,6 +66,7 @@ file_put_contents($configFile, '<?php return ' . var_export([
     'otp' => ['mode' => 'dev'],
     'uploads_dir' => "$tmp/uploads/products",
     'uploads_url' => '/uploads/products',
+    'fcm' => ['service_account' => "$tmp/fcm-sa.json", 'send_url' => "http://127.0.0.1:$fport/send/{project}", 'cache_dir' => $tmp],
 ], true) . ';');
 
 $env = 'PTC_CONFIG=' . escapeshellarg($configFile);
@@ -836,9 +872,87 @@ check('report gst nets credit notes', abs($gst5 - ($rep5['summary']['items'] - $
 [, $dash5] = api('GET', '/admin/dashboard', null, $at);
 check('dashboard returns count', isset($dash5['returns_open']), $dash5);
 
+// ---------------- phase 6: app stores (CORS, reviewer login, push, account deletion)
+$rawReq = function (string $method, string $path, array $headers = [], ?string $body = null) use ($base) {
+    $ctx = stream_context_create(['http' => ['method' => $method, 'header' => implode("\r\n", $headers), 'content' => (string) $body, 'ignore_errors' => true]]);
+    $raw = @file_get_contents($base . $path, false, $ctx);
+    preg_match('#HTTP/\S+ (\d+)#', $http_response_header[0] ?? '', $m);
+    return [(int) ($m[1] ?? 0), implode("\n", $http_response_header ?? []), $raw];
+};
+[$s, $h] = $rawReq('OPTIONS', '/orders', ['Origin: capacitor://localhost', 'Access-Control-Request-Method: POST']);
+check('cors preflight from the iPhone app', $s === 204 && str_contains($h, 'Access-Control-Allow-Origin: capacitor://localhost') && str_contains($h, 'Authorization'), [$s, $h]);
+[$s, $h] = $rawReq('GET', '/catalog', ['Origin: https://localhost']);
+check('cors on GET from the Android app', $s === 200 && str_contains($h, 'Access-Control-Allow-Origin: https://localhost'), $h);
+[$s, $h] = $rawReq('GET', '/catalog', ['Origin: https://evil.example']);
+check('cors refuses other sites', $s === 200 && !str_contains($h, 'Access-Control-Allow-Origin'), $h);
+
+[$s, , $e] = api('PUT', '/admin/settings', ['review_phone' => '9999900001'], $at);
+check('review login needs both', $s === 422, $e);
+[$s, , $e] = api('PUT', '/admin/settings', ['support_email' => 'not-an-email'], $at);
+check('support email validated', $s === 422, $e);
+[$s] = api('PUT', '/admin/settings', ['review_phone' => '9999900001', 'review_code' => '246810', 'support_email' => 'help@parshwa.example'], $at);
+[, $otpR] = api('POST', '/auth/otp', ['phone' => '9999900001']);
+[$s2, , $e2] = api('POST', '/auth/verify', ['phone' => '9999900001', 'code' => '111111']);
+[$s3, $vr] = api('POST', '/auth/verify', ['phone' => '9999900001', 'code' => '246810']);
+check('reviewer login with fixed code', $s === 200 && !isset($otpR['dev_code']) && $s2 === 422 && $s3 === 200 && strlen($vr['token'] ?? '') === 64, [$otpR, $e2, $vr]);
+[, $cfg6] = api('GET', '/config');
+check('support email public, review code not', ($cfg6['support_email'] ?? '') === 'help@parshwa.example' && !str_contains(json_encode($cfg6), '246810'), $cfg6);
+
+// push notifications through the stand-in Firebase
+@unlink("$tmp/fcm.log");
+[$s] = api('POST', '/me/push-token', ['token' => 'phone-token-1', 'platform' => 'android'], $tok);
+[$s2] = api('POST', '/me/push-token', ['token' => 'dead-token-2', 'platform' => 'ios'], $tok);
+[$s3, , $e3] = api('POST', '/me/push-token', ['token' => 'bad token <x>'], $tok);
+check('push tokens saved', $s === 200 && $s2 === 200 && $s3 === 422, $e3);
+[, $ps] = api('GET', '/admin/push-status', null, $at);
+check('push status', $ps['configured'] === true && $ps['devices'] >= 2, $ps);
+$po = api('POST', '/orders', ['items' => [['product_id' => $munch['id'], 'qty' => 1]], 'address_id' => $addr['id'], 'slot' => $freeSlot(), 'payment_method' => 'cod', 'tip' => 0], $tok)[1];
+[$s] = api('POST', "/admin/orders/{$po['id']}/status", ['status' => 'confirmed'], $at);
+usleep(300000);
+$flog = array_map(fn($l) => json_decode($l, true), array_filter(explode("\n", (string) @file_get_contents("$tmp/fcm.log"))));
+$tokReq = array_values(array_filter($flog, fn($x) => isset($x['token_request'])))[0] ?? null;
+$sends = array_values(array_filter($flog, fn($x) => isset($x['send'])));
+$live = array_values(array_filter($sends, fn($x) => ($x['message']['token'] ?? '') === 'phone-token-1'))[0] ?? null;
+check('google sign-in request is signed', $tokReq && $tokReq['token_request'] === true && $tokReq['claims']['scope'] === 'https://www.googleapis.com/auth/firebase.messaging', $tokReq);
+check('push sent on status change', $live && $live['send'] === '/send/parshwa-test' && $live['auth'] === 'Bearer fake-access'
+    && $live['message']['notification']['title'] === 'Order confirmed ✅' && $live['message']['data']['order_id'] === (string) $po['id'] && str_contains($live['message']['notification']['body'], $po['number']), $sends);
+[, $ps2] = api('GET', '/admin/push-status', null, $at);
+check('dead device token removed', $ps2['devices'] === $ps['devices'] - 1, [$ps, $ps2]);
+$before = count($sends);
+api('POST', "/orders/{$po['id']}/cancel", ['reason' => 'test'], $tok);
+usleep(200000);
+$after = count(array_filter(explode("\n", (string) @file_get_contents("$tmp/fcm.log")), fn($l) => str_contains($l, '"send"')));
+check('no push when the customer cancels', $after === $before, [$before, $after]);
+[$s] = api('DELETE', '/me/push-token', ['token' => 'phone-token-1'], $tok);
+[, $ps3] = api('GET', '/admin/push-status', null, $at);
+check('push token removed on logout', $s === 200 && $ps3['devices'] === $ps2['devices'] - 1, $ps3);
+[$s] = api('GET', '/admin/push-status', null, $mt);
+check('push status is owner only', $s === 403, $s);
+
+// account deletion
+$dtok = login('9000000011');
+[, $dAddr] = api('POST', '/addresses', ['label' => 'Home', 'line' => '9 Delete Lane, Pune'], $dtok);
+$dOrd = api('POST', '/orders', ['items' => [['product_id' => $munch['id'], 'qty' => 1]], 'address_id' => $dAddr['id'], 'slot' => $freeSlot(), 'payment_method' => 'cod', 'tip' => 0], $dtok)[1];
+[$s, , $e] = api('POST', '/me/delete', ['confirm' => 'DELETE'], $dtok);
+check('cannot delete with an open order', $s === 409 && $e['code'] === 'open_orders', $e);
+api('POST', "/orders/{$dOrd['id']}/cancel", ['reason' => 'test'], $dtok);
+[$s, , $e] = api('POST', '/me/delete', ['confirm' => 'yes'], $dtok);
+check('delete needs DELETE typed', $s === 422, $e);
+[$s] = api('POST', '/me/delete', ['confirm' => 'delete'], $dtok);
+[$s2] = api('GET', '/me', null, $dtok);
+check('account deleted and logged out', $s === 200 && $s2 === 401, [$s, $s2]);
+[, $cl6] = api('GET', '/admin/customers', null, $at);
+$gone = array_values(array_filter($cl6['customers'], fn($c) => $c['phone'] === 'x' . ($dOrd['customer']['id'] ?? 0) || ($c['deleted'] ?? false)));
+check('admin sees deleted account, phone removed', count($gone) >= 1 && !in_array('9000000011', array_column($cl6['customers'], 'phone'), true), $gone);
+[, $dOrdAdmin] = api('GET', "/admin/orders/{$dOrd['id']}", null, $at);
+check('order record kept for GST', ($dOrdAdmin['number'] ?? '') === $dOrd['number'], $dOrdAdmin);
+$dtok2 = login('9000000011');
+[$s, $me2] = api('GET', '/me', null, $dtok2);
+check('same number can sign up fresh', $s === 200 && $me2['name'] === '' && count(api('GET', '/orders', null, $dtok2)[1]['orders']) === 0, $me2);
+
 // customers
 [$s, $cl] = api('GET', '/admin/customers', null, $at);
-check('customers', $s === 200 && count($cl['customers']) === 2, $cl);
+check('customers', $s === 200 && !array_diff(['9876543210', '9123456780'], array_column($cl['customers'], 'phone')), $cl);
 $cust = array_values(array_filter($cl['customers'], fn($c) => $c['phone'] === '9123456780'))[0];
 [$s] = api('PATCH', "/admin/customers/{$cust['id']}", ['blocked' => true], $at);
 [$s] = api('GET', '/me', null, $tok2);

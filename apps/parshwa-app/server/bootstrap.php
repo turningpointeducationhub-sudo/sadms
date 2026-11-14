@@ -31,6 +31,7 @@ require __DIR__ . '/src/sadms.php';
 require __DIR__ . '/src/phase3.php';
 require __DIR__ . '/src/phase4.php';
 require __DIR__ . '/src/phase5.php';
+require __DIR__ . '/src/phase6.php';
 require __DIR__ . '/src/routes.php';
 
 /** Handles one API request. $path is the part after /api, e.g. "/orders/12". */
@@ -39,6 +40,10 @@ function handle_api(string $method, string $path): void
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');
     header('X-Content-Type-Options: nosniff');
+    if (cors_headers() && $method === 'OPTIONS') {
+        http_response_code(204);
+        return;
+    }
     $path = '/' . trim($path, '/');
     try {
         $allowed = [];

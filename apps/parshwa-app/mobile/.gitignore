@@ -1,0 +1,18 @@
+node_modules/
+www/
+# Firebase files hold the client's project keys: keep them out of git, copy them in on the Mac.
+android/app/google-services.json
+ios/App/App/GoogleService-Info.plist
+# Signing keys and passwords: NEVER commit.
+*.jks
+*.keystore
+keystore.properties
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+ios/App/Pods/
+ios/App/output/
+ios/DerivedData/
+store-screenshots/
+icons/

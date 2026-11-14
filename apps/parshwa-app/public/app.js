@@ -2,7 +2,12 @@
 (function () {
   "use strict";
 
-  const API = "api";
+  // In the phone apps the shop's files are inside the app, so the API and photos come from the website (app-config.js).
+  const APP = window.PTC_APP || {};
+  const API = APP.apiBase || "api";
+  const ORIGIN = APP.origin || "";
+  const media = (u) => (u && ORIGIN && u.charAt(0) === "/" ? ORIGIN + u : u);
+  const site = (page) => (APP.native && ORIGIN ? ORIGIN + "/" + page : page);
 
   // ---------- storage (cart and login token only) ----------
   const store = {
@@ -51,7 +56,7 @@
   const off = (p) => (p.mrp > p.price ? Math.round(((p.mrp - p.price) / p.mrp) * 100) : 0);
   // No photo yet: show the item's initials on a soft tile (no icons).
   const initials = (name) => String(name || "?").replace(/[^\p{L}\p{N}\s]/gu, " ").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
-  const pic = (p, cls = "") => p.image_url ? `<img class="${cls}" src="${esc(p.image_url)}" alt="" loading="lazy">` : `<span class="ini">${esc(initials(p.name))}</span>`;
+  const pic = (p, cls = "") => p.image_url ? `<img class="${cls}" src="${esc(media(p.image_url))}" alt="" loading="lazy">` : `<span class="ini">${esc(initials(p.name))}</span>`;
 
   function toast(msg) {
     const t = $("#toast");
@@ -113,6 +118,7 @@
     if (!state.token) return;
     try {
       state.user = await api("GET", "me");
+      document.dispatchEvent(new CustomEvent("ptc:user", { detail: state.user }));
       state.addresses = (await api("GET", "addresses")).addresses;
       if (!state.addresses.some((a) => a.id === state.addressId)) state.addressId = state.addresses.length ? state.addresses[0].id : null;
       loadBuyAgain().catch(() => {});
@@ -274,7 +280,7 @@
     return "";
   }
   function bannerSlide(bn) {
-    const inner = `${bn.image_url ? `<img src="${esc(bn.image_url)}" alt="${esc(bn.title || "Offer")}" loading="lazy">` : ""}
+    const inner = `${bn.image_url ? `<img src="${esc(media(bn.image_url))}" alt=""${esc(bn.title || "Offer")}" loading="lazy">` : ""}
       ${bn.title || bn.subtitle ? `<div class="bn-text ${bn.image_url ? "over" : ""}">${bn.title ? `<b>${esc(bn.title)}</b>` : ""}${bn.subtitle ? `<span>${esc(bn.subtitle)}</span>` : ""}</div>` : ""}`;
     const style = `style="background:${esc(bn.tint)}"`;
     if (bn.link_type === "product") return `<button type="button" class="banner" ${style} data-open="${esc(bn.link_value)}">${inner}</button>`;
@@ -743,10 +749,34 @@
       <div class="panel menu-list">
         <a href="#/orders"><span>🧾 My orders</span><span>›</span></a>
         ${c.support_phone ? `<a href="tel:${esc(c.support_phone)}"><span>📞 Help · ${esc(c.support_phone)}</span><span>›</span></a>` : ""}
+        ${c.support_email ? `<a href="mailto:${esc(c.support_email)}"><span>✉️ ${esc(c.support_email)}</span><span>›</span></a>` : ""}
+        <a href="${esc(site("privacy.html"))}" target="_blank" rel="noopener"><span>🔒 Privacy policy</span><span>›</span></a>
+        <a href="${esc(site("terms.html"))}" target="_blank" rel="noopener"><span>📄 Terms of use</span><span>›</span></a>
         <button type="button" data-logout><span>🚪 Log out</span><span>›</span></button>
-      </div></div>`;
+      </div>
+      <div class="panel menu-list danger-zone"><button type="button" id="delAccount"><span>Delete my account</span><span>›</span></button></div></div>`;
+  }
+  function deleteAccount() {
+    openModal(`<h2>Delete your account?</h2>
+      <p class="muted" style="margin-top:0">This removes your name, phone number, saved addresses and login from ${esc(state.config.company_name)}. You can't undo it.</p>
+      <p class="muted" style="font-size:13px">Bills of past orders are kept for ${"6"} years because Indian GST law requires it. They are not used for anything else.</p>
+      <div class="field"><label for="delConfirm">Type <b>DELETE</b> to confirm</label><input id="delConfirm" autocomplete="off" autocapitalize="characters" placeholder="DELETE"></div>
+      <div id="delErr"></div>
+      <button class="btn block danger" type="button" id="delGo">Delete my account</button>
+      <button class="btn ghost block" type="button" data-close-modal style="margin-top:8px">Keep my account</button>`);
+    $("#delGo").addEventListener("click", async (e) => {
+      e.target.disabled = true;
+      try {
+        try { if (window.PTCNative) await window.PTCNative.beforeLogout(); } catch (x) { /* app only */ }
+        await api("POST", "me/delete", { confirm: $("#delConfirm").value });
+        setToken(null); state.user = null; state.addresses = null; state.buyAgain = []; state.cart = {}; saveCart();
+        closeModal(); updateHeader(); refreshCartUI(); location.hash = "#/"; toast("Your account has been deleted");
+      } catch (err) { e.target.disabled = false; $("#delErr").innerHTML = `<div class="notice warn">${esc(err.message)}</div>`; }
+    });
   }
   function bindProfile() {
+    const del = $("#delAccount");
+    if (del) del.addEventListener("click", deleteAccount);
     const f = $("#nameForm");
     if (!f) return;
     f.addEventListener("submit", async (e) => {
@@ -1393,6 +1423,7 @@
     }
     else if ("login" in d) { openLogin(); }
     else if ("logout" in d) {
+      try { if (window.PTCNative) await window.PTCNative.beforeLogout(); } catch (x) { /* app only */ }
       try { await api("POST", "auth/logout"); } catch (x) { /* already logged out */ }
       setToken(null); state.user = null; state.addresses = null; state.buyAgain = []; updateHeader(); location.hash = "#/"; toast("Logged out");
     }
@@ -1540,5 +1571,7 @@
     Promise.all([loadCatalog(), loadSlots(), api("GET", "config").then((c) => { state.config = c; })])
       .then(() => { updateHeader(); refreshCartUI(); if (route().name !== "checkout") renderRoute(); }).catch(() => {});
   });
+  // For the phone app bridge (native.js): talk to the API with the customer's login, open a page.
+  window.PTCShop = { api, go: (hash) => { location.hash = hash; }, toast, loggedIn: () => !!state.token };
   start();
 })();

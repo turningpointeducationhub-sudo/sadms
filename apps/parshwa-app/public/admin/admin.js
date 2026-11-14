@@ -1430,7 +1430,7 @@
       <form id="settingsForm">
         <div class="settings-grid">
           <div class="panel"><h3>Shop</h3>
-            ${field("company_name")}${field("tagline")}${field("support_phone", 'placeholder="Shown to customers for help"')}
+            ${field("company_name")}${field("tagline")}${field("support_phone", 'placeholder="Shown to customers for help"')}${field("support_email", 'placeholder="e.g. help@yourshop.in" type="email"')}
             ${field("company_address", 'placeholder="Shop address printed on invoices"')}${field("company_gstin", 'placeholder="e.g. 27ABCDE1234F1Z5"')}${field("invoice_note")}
             ${field("accepting_orders")}
             ${field("store_message", 'placeholder="e.g. Closed on 1 Jan. Shown at the top of the shop."')}
@@ -1442,6 +1442,12 @@
           <div class="panel"><h3>Delivery times</h3>
             <div class="form-grid">${field("open_hour")}${field("close_hour")}${field("slot_hours")}${field("notice_hours")}${field("days_ahead")}${field("slot_capacity")}</div>
             <p class="muted" style="margin:0">Hours use the 24-hour clock: 8 = 8 AM, 22 = 10 PM. With the current values customers see slots from ${s.open_hour}:00 to ${s.close_hour}:00 in ${s.slot_hours}-hour steps.</p>
+          </div>
+          <div class="panel"><h3>Phone apps (Play Store & App Store)</h3>
+            <div class="form-grid">${field("review_phone", 'inputmode="numeric" placeholder="e.g. 9999900001" autocomplete="off"')}${field("review_code", 'inputmode="numeric" placeholder="6 digits" autocomplete="off"')}</div>
+            <p class="muted" style="margin:0 0 10px">Apple and Google reviewers cannot receive your SMS. Give them this test number and code in the store's review notes. It logs in to one test account only; never use a real customer's number.</p>
+            <div class="kv" id="pushStatus"><span>App notifications</span><span class="muted">Checking…</span></div>
+            <p class="muted" style="margin:6px 0 0">Policy pages for the stores: <a href="../privacy.html" target="_blank" rel="noopener">Privacy</a> · <a href="../terms.html" target="_blank" rel="noopener">Terms</a> · <a href="../delete-account.html" target="_blank" rel="noopener">Delete account</a></p>
           </div>
           <div class="panel"><h3>Routes & returns</h3>
             ${field("shop_location", 'placeholder="e.g. 18.520430, 73.856744" inputmode="decimal"')}
@@ -1472,6 +1478,10 @@
   }
   pageSettings.after = () => {
     bindSync();
+    api("GET", "admin/push-status").then((p) => {
+      const el = $("#pushStatus span:last-child");
+      if (el) el.innerHTML = p.configured ? `${pill("paid", "Connected")} ${p.devices} phone${p.devices === 1 ? "" : "s"}` : pill("cancelled", "Not set up yet");
+    }).catch(() => {});
     $("#useLoc").addEventListener("click", () => {
       if (!navigator.geolocation) return toast("This browser can't share its location.");
       navigator.geolocation.getCurrentPosition((p) => { $("#s_shop_location").value = p.coords.latitude.toFixed(6) + ", " + p.coords.longitude.toFixed(6); toast("Location filled in. Press Save settings."); },

@@ -115,6 +115,14 @@ function otp_hash(string $phone, string $code): string
 
 function otp_request(string $phone): array
 {
+    $review = review_login_code($phone);
+    if ($review !== null) {
+        // The store reviewers' test number: fixed code, nothing is sent.
+        q('UPDATE otp_codes SET used = 1 WHERE phone = ? AND used = 0', [$phone]);
+        insert('otp_codes', ['phone' => $phone, 'code_hash' => otp_hash($phone, $review), 'ip' => client_ip(),
+            'expires_at' => date('Y-m-d H:i:s', time() + OTP_TTL_MINUTES * 60), 'created_at' => now()]);
+        return ['sent' => true, 'length' => 6];
+    }
     $hourAgo = date('Y-m-d H:i:s', time() - 3600);
     if ((int) scalar('SELECT COUNT(*) FROM otp_codes WHERE phone = ? AND created_at > ?', [$phone, $hourAgo]) >= OTP_MAX_PER_HOUR) {
         fail(429, 'too_many', 'Too many codes requested. Please try again in an hour.');
