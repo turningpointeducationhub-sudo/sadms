@@ -15,7 +15,8 @@ SADMS decides what is sent and prepares every entry; the agent only carries it. 
 
 ## Set up (about 15 minutes)
 
-1. **Copy this folder** (`tools/tally-agent`) to the Tally PC, for example `C:\SADMS-Tally-Agent`.
+1. **Copy this folder** (`sadms-tally-agent` from `SADMS-Tally-Agent-1.0.0.zip`, or `tools/tally-agent` in the
+   repository) to the Tally PC, for example `C:\SADMS-Tally-Agent`.
 
 2. **Switch on TallyPrime's XML port.** In TallyPrime press **F1 (Help) > Settings > Connectivity > Client/Server
    configuration** and set *TallyPrime acts as* to **Both** (or Server), *Port* **9000**. Accept, and keep the company
@@ -75,5 +76,6 @@ Tally). Fix it in Tally or in the settings, then click **Retry**.
 
 ## For the developer
 
-`npm test` runs the agent's tests (mock TallyPrime and mock SADMS). The backend side and its tests are in
+In the repository, `npm test` in `tools/tally-agent` runs the agent's tests (mock TallyPrime and mock SADMS; they are
+not included in the zip). The backend side and its tests are in
 `apps/api-php` (`TallySync*`, `TallyDocuments`, `test_tally_sync*.php`); the design is in `docs/TALLY_SYNC.md`.
