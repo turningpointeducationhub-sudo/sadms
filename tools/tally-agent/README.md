@@ -31,7 +31,8 @@ SADMS decides what is sent and prepares every entry; the agent only carries it. 
    companies are open, and that SADMS accepts the token. It sends nothing to Tally. Fix anything marked FAIL.
 
 5. **Test in a scratch company first.** See *Before going live* in `docs/TALLY_SYNC.md` (the checklist takes the CA
-   about 30 minutes).
+   about 30 minutes). That test uses the downloadable test files, not this agent: never turn sync on while the
+   company name in SADMS points at a scratch company — whatever the agent posts there is never sent again.
 
 6. **Start it.** Double-click **`install-autostart.cmd`**. The agent starts now, without a window, and every time you
    sign in to Windows. (To run it in a visible window instead, use `start-agent.cmd`; close the window to stop it.)

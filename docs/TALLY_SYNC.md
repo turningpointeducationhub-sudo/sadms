@@ -46,7 +46,9 @@ dispatch, payments, the driver portal, credit notes and refunds are untouched, a
 ## What is sent
 
 From the **start date** in the settings (India business date; e.g. start 1 Nov includes an invoice issued at 00:00 IST
-on 1 Nov, not one at 23:30 IST on 31 Oct):
+on 1 Nov, not one at 23:30 IST on 31 Oct). The start date also governs what is already waiting: moved later, waiting
+items dated before it are not sent (shown as "Not sent", reason "Dated before the start date"); moved back, they are queued
+again with their own numbers. Items already handed to the agent are never affected (they may be in Tally already).
 
 | SADMS | Tally voucher | Ledger lines (debit −, credit +) |
 |---|---|---|
@@ -62,9 +64,9 @@ recalculated. A document whose lines no longer add up to its header is **blocked
 sent. Every voucher is proved to balance to the paisa before it leaves SADMS.
 
 **Not sent, by rule (shown as "Not sent" with the reason):** invoices whose order was cancelled before they were sent
-(as the CA export does); invoices already given to the CA in an Excel batch (setting, on by default — "Send anyway" per
-invoice if the CA never imported that file); payments reversed or refunds corrected before they were sent; method
-`CREDIT` (a payment term, not money received).
+(as the CA export does); invoices already in a CA Excel batch when the sync comes to queue them (setting, on by default —
+"Send anyway" per invoice if the CA never imported that file); waiting items dated before the start date; payments
+reversed or refunds corrected before they were sent; method `CREDIT` (a payment term, not money received).
 
 **Masters, created only if missing** (`ACTION="Create"` + `@@DUPIGNORE`; an existing Tally master is never changed):
 party ledgers (group from settings, bill-wise on, address, state, PIN, GSTIN, PAN), stock items (base unit, HSN, GST
@@ -101,9 +103,17 @@ effect for every voucher not yet sent (new ledgers are created first).
 ## Before going live — scratch-company checklist (for the CA)
 
 Do this once in a **copy** of the company (or a new test company with the same ledger names), never the live one.
-In SADMS set the Tally company name to the scratch company's name. Either run the agent against it, or download the two
-test files on the Tally Sync screen and import them by hand (*Import > Masters* for the parties/items/ledgers file
-first, then *Import > Transactions* for the vouchers file). Downloading changes nothing in SADMS.
+Use the **test files**, not the agent:
+
+1. On the Tally Sync screen, with sync **off**, set the Tally company name to the scratch company's name, the start
+   date and the ledger names, save, and click **Check for new documents** (this only queues; nothing is sent).
+2. Download the two test files (*Parties, items & ledgers* and *Vouchers*) and import them by hand in the scratch
+   company: *Import > Masters* for the first file, then *Import > Transactions* for the second. Downloading changes
+   nothing in SADMS.
+
+**Never turn sync on while the company name points at a scratch company.** Everything the agent posts is marked as in
+Tally and is never sent again, so it would never reach the real company. To try the agent itself end to end against a
+scratch company, use a separate test installation of SADMS, not production.
 
 | # | Check | Expected |
 |---|---|---|
@@ -118,15 +128,19 @@ first, then *Import > Transactions* for the vouchers file). Downloading changes 
 | 9 | **Import the vouchers file a second time** | TallyPrime reports them as *Altered* (or ignored) and the Day Book shows **no duplicates** |
 | 10 | Errors | The import log shows no rejected vouchers; if any, note the voucher number and TallyPrime's exact message |
 
-Report **Pass / Fail** with screenshots of anything that failed. Go live only after a pass: set the real company name,
-choose the start date (the day after the last invoice the CA already has in Tally), turn sync on.
+Report **Pass / Fail** with screenshots of anything that failed. Go live only after a pass: set the **real** company
+name, set the start date to the day after the last invoice the CA already has in Tally, install the agent on the Tally
+PC (`check-setup.cmd` must pass), then turn sync on. Items queued during the test that are dated before the new start
+date are skipped automatically ("Not sent: dated before the start date"); the rest are sent to the real company, each built at
+the moment it is sent, with the settings of that moment. Look at the work list before turning sync on.
 
 ## Living with the CA export
 
 The two channels guard against each other, so an invoice does not reach Tally twice:
 
-- **Agent side:** an invoice already in a CA Excel batch is not sent by the agent (setting, on by default; "Send
-  anyway" per invoice if the CA never imported that file).
+- **Agent side:** an invoice that is already in a CA Excel batch when the sync comes to queue it is not sent (setting,
+  on by default; "Send anyway" per invoice if the CA never imported that file). An invoice queued *before* it went into
+  a batch is still sent — the CA export warns about exactly those (next point).
 - **CA export side:** the preview lists every invoice in the selection that the agent has already posted into Tally,
   or has queued to post (waiting, being sent, or refused and waiting for a retry), and generating a file that contains
   them needs its own explicit acknowledgement — never silently allowed, never blocked, exactly like the existing
@@ -137,12 +151,14 @@ Once the agent is live for a date range, **stop sending CA Excel files for the s
 
 ## Deploy (when authorised)
 
-Same discipline as every release (`docs/DEPLOYMENT.md`): backup first; **migration before code**; backend, then
-frontend; the agent last, on the office PC.
+The step-by-step procedure, server scripts, checks and rollback are in the release package:
+`.release-audit/release-packages/TALLY_SYNC_AGENT_2026-11-21/README.md` (build the deployable archive with
+`build_package.sh` in that folder). In short — same discipline as every release (`docs/DEPLOYMENT.md`): backup first;
+**migration before code**; backend, then frontend; the agent last, on the office PC.
 
 1. Apply `2026_11_21_tally_sync.sql` (additive, re-runnable) and record it in the ledger.
 2. Backend: new files `src/Domain/Tally{Blocked,Documents,Entries,Xml,SyncSettings,SyncPlanner,SyncQueue,AgentTokens}.php`,
-   `src/Http/Controllers/Tally{Agent,Sync}Controller.php`; changed `src/routes.php` (+14 routes, nothing else — verified
+   `src/Http/Controllers/Tally{Agent,Sync}Controller.php`, and the read-only `scripts/tally_sync_deploy_check.php`; changed `src/routes.php` (+14 routes, nothing else — verified
    by diffing the registered route tables: 208 existing routes identical, same order, roles and capabilities);
    changed `src/Domain/CaSalesExportService.php` and `src/Http/Controllers/CaSalesExportController.php` (the CA export's
    agent warning; no column or profile change — `ca-sales-v2` stays). Check their live baselines first: both were
@@ -180,9 +196,11 @@ Tally (with the exact XML and answer); without it a re-release would post everyt
 
 ## Verification (local, 2026-11-22)
 
-- `test_tally_sync.php` — 44 checks against a strict simulated TallyPrime that parses each request, refuses unknown
-  ledgers/items/units and unbalanced vouchers, keys vouchers by REMOTEID and cancels by number/date. Negative control:
-  dropping the round-off line blocks the affected invoice and fails 9 checks.
+- `test_tally_sync.php` — 46 checks against a strict simulated TallyPrime that parses each request, refuses unknown
+  ledgers/items/units and unbalanced vouchers, keys vouchers by REMOTEID and cancels by number/date. Negative controls:
+  dropping the round-off line blocks the affected invoice and fails 9 checks; breaking any one part of the start-date
+  rule (not applied, the handed-out guard, the "Send anyway" exemption, the CA re-check when the date moves back) fails
+  at least one.
 - `test_tally_sync_agent_e2e.php` — 6 checks: the real `public_html/index.php`, the real agent under Node.js and the
   simulator over HTTP: `--check`, a full sync, heartbeat, log hygiene, a cancellation after sync, token revocation.
 - Agent: 11 `node:test` cases (`tools/tally-agent`, `npm test`).

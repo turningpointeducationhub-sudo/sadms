@@ -422,7 +422,7 @@ $router->post('/ca-export/sales/batches', [$caExport, 'generate'], ['SUPER_ADMIN
 $router->get('/ca-export/sales/batches/{id}/download.xlsx', [$caExport, 'download'], ['SUPER_ADMIN']);
 $router->post('/ca-export/sales/batches/{id}/confirm-import', [$caExport, 'confirmImported'], ['SUPER_ADMIN']);
 
-// ---- Tally sync agent (local build 2026-11-21, not deployed) ---------
+// ---- Tally sync agent (release 2026-11-21) -----------------------------
 // The agent on the office Tally PC (tools/tally-agent) authenticates with its own revocable token, checked in
 // TallyAgentController — these two routes therefore declare NO roles here, take no user session, and reach only the
 // token's own tenant's sync queue. Reads invoices/credit notes/payments/refunds; writes only tally_sync_jobs,

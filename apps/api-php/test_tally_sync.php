@@ -228,6 +228,41 @@ check('test file: one masters import and one vouchers import, well-formed; a blo
     same(['Invoice INV-7'], array_column($vouchers['skipped'], 'label'), 'blocked invoice left out');
     same(0, (int) Database::scalar("SELECT COUNT(*) FROM tally_sync_jobs WHERE status = 'IN_FLIGHT'"), 'test file hands nothing out');
 });
+check('start date moved later (go-live after the CA test): waiting vouchers before it are skipped; moved back, queued again', function () use ($inv) {
+    $st = static fn (string $type, string $key): array => [jobFor($type, $key)['status'], jobFor($type, $key)['error_code']];
+    $earlier = [['SALES_INVOICE', $inv['INV-0']['invoiceId']], ['SALES_INVOICE', $inv['INV-1']['invoiceId']], ['SALES_INVOICE', $inv['INV-2']['invoiceId']],
+        ['RECEIPT', tsUuid('pay-1')], ['RECEIPT', tsUuid('pay-2')]];
+    $waitingMasters = static fn (): int => (int) Database::scalar("SELECT COUNT(*) FROM tally_sync_jobs WHERE tenant_id = :t AND status = 'PENDING'
+        AND entity_type IN ('UNIT', 'LEDGER', 'STOCK_ITEM', 'PARTY')", ['t' => TS_TENANT_A]);
+    $masters = $waitingMasters();
+
+    TallySyncSettings::save(TS_TENANT_A, ['syncFromDate' => '2026-11-04']);
+    TallySyncQueue::planNow(TS_TENANT_A, TallySyncSettings::forTenant(TS_TENANT_A));
+    foreach ($earlier as [$type, $key]) {
+        same(['SKIPPED', 'BEFORE_START_DATE'], $st($type, $key), "$type dated before 4 Nov");
+    }
+    ok(str_contains((string) jobFor('SALES_INVOICE', $inv['INV-1']['invoiceId'])['status_reason'], '(4 Nov 2026)'), 'reason names the start date');
+    same(['PENDING', null], $st('SALES_INVOICE', $inv['INV-4']['invoiceId']), 'INV-4 (5 Nov, India time) still waiting');
+    same(['PENDING', null], $st('RECEIPT', tsUuid('pay-5')), 'receipt of 6 Nov still waiting');
+    same(['SKIPPED', 'IN_CA_EXPORT'], $st('SALES_INVOICE', $inv['INV-5']['invoiceId']), 'CA-exported keeps its reason');
+    same(['SKIPPED', null], $st('SALES_INVOICE', $inv['INV-3']['invoiceId']), 'cancelled keeps its reason');
+    same($masters, $waitingMasters(), 'masters untouched');
+    $file = TallySyncQueue::testFile(TS_TENANT_A, TallySyncSettings::forTenant(TS_TENANT_A), 'vouchers')['xml'];
+    ok(!str_contains($file, 'Invoice INV-1 -->') && str_contains($file, 'Invoice INV-4 -->'), 'the test file leaves them out');
+
+    TallySyncQueue::retry(TS_TENANT_A, jobFor('SALES_INVOICE', $inv['INV-0']['invoiceId'])['id'], TS_ADMIN_A);
+    TallySyncQueue::planNow(TS_TENANT_A, TallySyncSettings::forTenant(TS_TENANT_A));
+    same(['PENDING', null], $st('SALES_INVOICE', $inv['INV-0']['invoiceId']), '"Send anyway" is respected');
+
+    TallySyncSettings::save(TS_TENANT_A, ['syncFromDate' => '2026-11-01']);
+    TallySyncQueue::planNow(TS_TENANT_A, TallySyncSettings::forTenant(TS_TENANT_A));
+    foreach ($earlier as [$type, $key]) {
+        same(['PENDING', null], $st($type, $key), "$type back in the queue");
+    }
+    same(['SADMS/R/00001', 'SADMS/R/00002'], [jobFor('RECEIPT', tsUuid('pay-1'))['voucher_number'], jobFor('RECEIPT', tsUuid('pay-2'))['voucher_number']],
+        'receipts keep their numbers');
+    same(['SKIPPED', 'IN_CA_EXPORT'], $st('SALES_INVOICE', $inv['INV-5']['invoiceId']), 'CA-exported still skipped');
+});
 
 // ---- Hand-out order ---------------------------------------------------------------------------------------------------
 $checksumBefore = businessChecksum();
@@ -563,6 +598,30 @@ check('list: filter by status and type, search, waiting-for shown; detail includ
     ok(str_contains((string) $detail['request'], 'SADMS-INV-') && str_contains((string) $detail['response'], '<CREATED>1</CREATED>'), 'request and answer kept');
     ok(count($detail['dependsOn']) >= 3, 'dependencies listed');
     throwsHttp(fn () => TallySyncQueue::list(TS_TENANT_A, 'BOGUS', null, null, 1), 422);
+});
+
+check('start date: a voucher already handed to the agent is never skipped by it; one given to the CA meanwhile stays out when the date moves back', function () use ($agent, $tally) {
+    $line = ['product' => 'ITEMD', 'quantity' => '1.000', 'unit_price' => '100.00', 'tax_rate' => '5.00', 'taxable_amount' => '100.00',
+        'cgst_amount' => '2.50', 'sgst_amount' => '2.50'];
+    $a = tsInvoice(TS_TENANT_A, 'INV-31', TS_R1, TS_A1, '2026-11-11 06:00:00', false, [$line]);
+    $b = tsInvoice(TS_TENANT_A, 'INV-32', TS_R1, TS_A1, '2026-11-12 06:00:00', false, [$line]);
+    TallySyncQueue::planNow(TS_TENANT_A, TallySyncSettings::forTenant(TS_TENANT_A));
+    // INV-32 was handed to the agent once and the answer never came back: it may be in Tally already.
+    Database::run('UPDATE tally_sync_jobs SET attempts = 1 WHERE id = :id', ['id' => jobFor('SALES_INVOICE', $b['invoiceId'])['id']]);
+
+    TallySyncSettings::save(TS_TENANT_A, ['syncFromDate' => '2026-11-13']);
+    TallySyncQueue::planNow(TS_TENANT_A, TallySyncSettings::forTenant(TS_TENANT_A));
+    same('BEFORE_START_DATE', jobFor('SALES_INVOICE', $a['invoiceId'])['error_code'], 'never handed out: skipped');
+    same('PENDING', jobFor('SALES_INVOICE', $b['invoiceId'])['status'], 'handed out before: left to finish');
+
+    Database::insert('ca_export_batch_invoices', ['batch_id' => tsUuid('batch-1'), 'tenant_id' => TS_TENANT_A, 'invoice_id' => $a['invoiceId'], 'invoice_number' => 'INV-31']);
+    tsSettings(); // start date back to 1 Nov
+    TallySyncQueue::planNow(TS_TENANT_A, TallySyncSettings::forTenant(TS_TENANT_A));
+    $job = jobFor('SALES_INVOICE', $a['invoiceId']);
+    same(['SKIPPED', 'IN_CA_EXPORT'], [$job['status'], $job['error_code']], 'given to the CA while skipped: stays out');
+    ok(str_contains((string) $job['status_reason'], 'B0001'), 'names the CA batch');
+    tsDrain($agent, $tally);
+    same('SYNCED', jobFor('SALES_INVOICE', $b['invoiceId'])['status'], 'the handed-out one completes');
 });
 
 // ---- Real HTTP ------------------------------------------------------------------------------------------------------

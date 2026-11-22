@@ -18,6 +18,7 @@ use App\Support\Uuid;
  *   - a cancellation for anything this sync already sent that was later cancelled, reversed or corrected in SADMS;
  *   - the masters each voucher needs: party ledger, stock items and units (item invoices), and the sales / tax /
  *     round-off / cash / bank ledgers named in the settings.
+ * Moving the start date later skips waiting vouchers dated before it; moving it back queues them again.
  *
  * A master's Tally name is decided once, when first queued, and kept: two retailers with the same shop name get
  * "NAME (code)" for the second, so their accounts can never merge in Tally, and a later shop-name edit in SADMS never
@@ -58,6 +59,7 @@ final class TallySyncPlanner
             if ($settings['syncRefunds'] === true) {
                 self::planRefunds($tenantId, $settings, $stats);
             }
+            self::applyStartDate($tenantId, $settings);
             self::skipOvertaken($tenantId);
 
             return $stats;
@@ -105,17 +107,10 @@ final class TallySyncPlanner
             return self::insertVoucher($tenantId, $base + ['status' => 'SKIPPED',
                 'reason' => 'The order was cancelled before this invoice reached Tally — not sent (the CA export leaves it out too).']);
         }
-        if ($settings['skipCaExported'] === true) {
-            $batch = Database::scalar(
-                'SELECT MIN(b.batch_number) FROM ca_export_batch_invoices bi
-                   JOIN ca_export_batches b ON b.id = bi.batch_id AND b.tenant_id = bi.tenant_id
-                  WHERE bi.tenant_id = :t AND bi.invoice_id = :i', ['t' => $tenantId, 'i' => $row['id']]);
-            if ($batch !== null) {
-                $stats['skipped']++;
+        if ($settings['skipCaExported'] === true && ($reason = self::caBatchReason($tenantId, (string) $row['id'])) !== null) {
+            $stats['skipped']++;
 
-                return self::insertVoucher($tenantId, $base + ['status' => 'SKIPPED', 'code' => 'IN_CA_EXPORT',
-                    'reason' => sprintf('Already given to the CA in Excel batch B%04d — not sent again, so Tally does not get it twice. Use "Send anyway" only if the CA never imported that file.', (int) $batch)]);
-            }
+            return self::insertVoucher($tenantId, $base + ['status' => 'SKIPPED', 'code' => 'IN_CA_EXPORT', 'reason' => $reason]);
         }
 
         $stats['created']++;
@@ -251,6 +246,59 @@ final class TallySyncPlanner
         }
     }
 
+    /** Why an invoice given to the CA in an Excel batch is not sent — or null when it is in no batch. */
+    private static function caBatchReason(string $tenantId, string $invoiceId): ?string
+    {
+        $batch = Database::scalar(
+            'SELECT MIN(b.batch_number) FROM ca_export_batch_invoices bi
+               JOIN ca_export_batches b ON b.id = bi.batch_id AND b.tenant_id = bi.tenant_id
+              WHERE bi.tenant_id = :t AND bi.invoice_id = :i', ['t' => $tenantId, 'i' => $invoiceId]);
+
+        return $batch === null ? null : sprintf('Already given to the CA in Excel batch B%04d — not sent again, so Tally does not get it '
+            . 'twice. Use "Send anyway" only if the CA never imported that file.', (int) $batch);
+    }
+
+    /**
+     * The start date governs what is waiting, not only what is queued next. Moved later — typically at go-live, after
+     * the CA's test queued earlier documents — a waiting voucher dated before it is skipped (the CA has those already);
+     * moved back, it is queued again with its own number, unless it went to the CA in an Excel batch meanwhile.
+     * "Dated before" is the very test the planner queues by. Only vouchers never handed to the agent are touched — one
+     * that was handed out may already be in Tally — and never one the admin queued again by hand, a cancellation or a
+     * master.
+     */
+    private static function applyStartDate(string $tenantId, array $settings): void
+    {
+        $from = (string) $settings['syncFromDate'];
+        $now = Clock::utc();
+        $reason = sprintf('Dated before the start date in the settings (%s) — not sent. Moving the start date back queues it again.',
+            (new \DateTimeImmutable($from))->format('j M Y'));
+        $rules = [ // type => [join to its document, its date as the planner compares it, the start in the same form]
+            'SALES_INVOICE' => ['JOIN invoices d ON d.id = j.entity_key AND d.tenant_id = j.tenant_id', 'd.invoice_date', self::utcStartOf($from)],
+            'CREDIT_NOTE' => ['JOIN credit_notes d ON d.id = j.entity_key AND d.tenant_id = j.tenant_id', 'COALESCE(d.finalized_at, d.created_at)', self::utcStartOf($from)],
+            'RECEIPT' => ['JOIN payments d ON d.id = j.entity_key AND d.tenant_id = j.tenant_id', 'd.paid_on', $from . ' 00:00:00'],
+            'REFUND' => ['JOIN refunds d ON d.id = j.entity_key AND d.tenant_id = j.tenant_id', 'd.payout_date', $from],
+        ];
+        foreach ($rules as $type => [$join, $date, $start]) {
+            $back = Database::select(
+                "SELECT j.id, j.entity_key FROM tally_sync_jobs j $join
+                  WHERE j.tenant_id = :t AND j.entity_type = :type AND j.status = 'SKIPPED' AND j.error_code = 'BEFORE_START_DATE' AND $date >= :start",
+                ['t' => $tenantId, 'type' => $type, 'start' => $start]);
+            foreach ($back as $job) {
+                $ca = $type === 'SALES_INVOICE' && $settings['skipCaExported'] === true ? self::caBatchReason($tenantId, (string) $job['entity_key']) : null;
+                Database::update('tally_sync_jobs', $ca === null
+                    ? ['status' => 'PENDING', 'error_code' => null, 'status_reason' => 'Back within the start date — queued again.', 'updated_at' => $now]
+                    : ['error_code' => 'IN_CA_EXPORT', 'status_reason' => $ca, 'updated_at' => $now],
+                    'id = :id AND tenant_id = :t', ['id' => $job['id'], 't' => $tenantId]);
+            }
+            Database::run(
+                "UPDATE tally_sync_jobs j $join
+                    SET j.status = 'SKIPPED', j.error_code = 'BEFORE_START_DATE', j.status_reason = :reason, j.next_attempt_at = NULL, j.updated_at = :now
+                  WHERE j.tenant_id = :t AND j.entity_type = :type AND j.status IN ('PENDING', 'FAILED') AND j.attempts = 0
+                    AND j.resolved_by_user_id IS NULL AND $date < :start",
+                ['reason' => $reason, 'now' => $now, 't' => $tenantId, 'type' => $type, 'start' => $start]);
+        }
+    }
+
     /** Waiting jobs whose document changed under them are not sent. (Jobs already handed to the agent finish first.) */
     private static function skipOvertaken(string $tenantId): void
     {
@@ -348,8 +396,8 @@ final class TallySyncPlanner
 
     /**
      * A receipt, refund or credit note is posted against its invoice only once that invoice is in Tally through this
-     * sync. An invoice in scope but not queued yet is queued now; a skipped invoice (cancelled, or given to the CA)
-     * is no requirement — the payment then goes "On Account".
+     * sync. An invoice in scope but not queued yet is queued now; a skipped invoice (cancelled, given to the CA, or
+     * before the start date) is no requirement — the payment then goes "On Account".
      *
      * @return list<string>
      */
