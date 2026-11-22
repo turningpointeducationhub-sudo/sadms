@@ -1,0 +1,4 @@
+# The real config holds the agent token — never commit it.
+config.json
+state/
+logs/

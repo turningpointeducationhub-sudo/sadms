@@ -1,0 +1,10 @@
+{
+  "sadmsUrl": "https://sadms.shop/api/v1",
+  "agentToken": "PASTE-THE-TOKEN-FROM-SADMS-TALLY-SYNC-SCREEN",
+  "tallyUrl": "http://localhost:9000",
+  "tallyEncoding": "utf-8",
+  "batchSize": 10,
+  "tallyTimeoutSeconds": 60,
+  "logDir": "logs",
+  "logRetentionDays": 14
+}

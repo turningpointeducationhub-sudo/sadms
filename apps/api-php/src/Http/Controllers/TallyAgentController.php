@@ -32,7 +32,10 @@ final class TallyAgentController
 
         $settings = TallySyncSettings::forTenant((string) $agent['tenant_id']);
         $capacity = max(1, min(TallySyncQueue::MAX_BATCH, (int) ($body['capacity'] ?? 10)));
-        $result = TallySyncQueue::poll($agent, $settings, $tally, $capacity);
+        // "node agent.mjs --check": heartbeat and settings only — nothing is planned or handed out.
+        $result = ($body['checkOnly'] ?? false) === true
+            ? ['enabled' => TallySyncSettings::blockedReason($settings) === null, 'message' => TallySyncSettings::blockedReason($settings), 'jobs' => [], 'more' => false]
+            : TallySyncQueue::poll($agent, $settings, $tally, $capacity);
 
         Response::json($result + [
             'companyName' => $settings['companyName'],
