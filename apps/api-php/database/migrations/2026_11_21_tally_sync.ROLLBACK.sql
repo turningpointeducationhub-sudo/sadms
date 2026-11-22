@@ -1,0 +1,13 @@
+-- Rollback guidance for 2026_11_21_tally_sync.sql — deliberately NON-DESTRUCTIVE.
+--
+-- Do NOT drop tally_sync_jobs. Its SYNCED rows are the only record of which invoices, credit notes, receipts and refunds
+-- were posted into Tally by the agent, with the exact XML sent and TallyPrime's answer. Losing them means the next
+-- release would post the same vouchers again.
+--
+-- A code rollback needs no schema change: the old code never reads these tables. To stop the agent immediately without
+-- any deploy, an admin turns sync off on the Tally Sync screen, or revokes the agent token there (the agent is refused
+-- on its next request).
+--
+-- If removal is ever genuinely required, that is a separate, owner-approved decision taken after a full dump:
+--   mysqldump <db> tally_sync_jobs tally_sync_job_deps tally_agent_tokens > tally_sync_<timestamp>.sql
+SELECT 'No schema rollback: keep tally_sync_jobs, tally_sync_job_deps and tally_agent_tokens.' AS note;

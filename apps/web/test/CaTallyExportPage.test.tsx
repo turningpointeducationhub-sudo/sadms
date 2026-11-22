@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import * as React from 'react';
 import { MemoryRouter } from 'react-router-dom';
@@ -25,6 +25,7 @@ vi.mock('@/lib/api', async () => {
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const { CaTallyExportPage } = await import('@/pages/CaTallyExportPage');
+const { ApiError } = await import('@/lib/api');
 
 const HEADERS = ['GSTIN/UIN of Recipient', 'Party Name', 'Add1', 'City', 'Pin_Code', 'Invoice Number', 'Invoice date',
   'Total Invoice Value', 'stock item name', 'Stock Item Gst Rate', 'Qty', 'Unit', 'Item Rate', 'Taxable Value', 'IGST Rate',
@@ -158,5 +159,80 @@ describe('CA / Tally Export page', () => {
 
     await user.click(within(history).getByRole('button', { name: /Mark CA imported/ }));
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/ca-export/sales/batches/b1/confirm-import', { note: 'Imported OK' }));
+  });
+
+  it('warns about invoices already in Tally through the Tally agent and needs their own acknowledgement', async () => {
+    mockGets(preview({ tallyAgent: [
+      { invoiceId: 'i1', invoiceNumber: 'INV-1', state: 'IN_TALLY', at: '2026-10-04 10:00:00' },
+      { invoiceId: 'i3', invoiceNumber: 'INV-3', state: 'QUEUED', at: '2026-10-04 09:00:00' },
+    ] }));
+    apiPost.mockResolvedValue(batch);
+    const user = userEvent.setup();
+    setup();
+
+    const warning = await screen.findByRole('alert');
+    expect(warning).toHaveTextContent('2 invoice(s) are already in Tally through the Tally agent, or queued for it');
+    expect(warning).toHaveTextContent(/INV-1 — posted to Tally by the agent on/);
+    expect(warning).toHaveTextContent(/INV-3 — queued for the Tally agent, which will post it unless it is skipped/);
+
+    const button = screen.getByRole('button', { name: /Generate & download Excel/ });
+    await user.click(screen.getByLabelText(/Leave them out of this file/));
+    await user.click(screen.getByLabelText(/I understand these invoices will be in this file again/));
+    expect(button).toBeDisabled();
+    const agentAck = screen.getByLabelText(/The CA must not import them from it/);
+    await user.click(agentAck);
+    expect(button).toBeEnabled();
+
+    // A changed selection must be acknowledged again.
+    fireEvent.change(screen.getByLabelText('Invoice date from'), { target: { value: '2026-09-02' } });
+    await waitFor(() => expect(screen.getByLabelText(/The CA must not import them from it/)).not.toBeChecked());
+    await user.click(screen.getByLabelText(/Leave them out of this file/));
+    await user.click(screen.getByLabelText(/I understand these invoices will be in this file again/));
+    await user.click(screen.getByLabelText(/The CA must not import them from it/));
+
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, blob: () => Promise.resolve(new Blob(['x'])) }) as never;
+    URL.createObjectURL = vi.fn(() => 'blob:x');
+    URL.revokeObjectURL = vi.fn();
+    await user.click(screen.getByRole('button', { name: /Generate & download Excel/ }));
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/ca-export/sales/batches',
+      expect.objectContaining({ excludeBlocked: true, acknowledgeOverlap: true, acknowledgeTallyAgent: true })));
+  });
+
+  it('a backend without the Tally agent shows no agent warning and needs no extra acknowledgement', async () => {
+    mockGets(preview({ overlaps: [], issues: [], summary: { ...preview().summary, blockedInvoiceCount: 0, errorCount: 0 } }));
+    setup();
+
+    expect(await screen.findByRole('button', { name: /Generate & download Excel/ })).toBeEnabled();
+    expect(screen.queryByText(/already in Tally through the Tally agent/)).not.toBeInTheDocument();
+  });
+
+  it('if the agent posts an invoice after the preview loaded, a refused generate refreshes the preview so its warning appears', async () => {
+    const clean = preview({ overlaps: [], issues: [], summary: { ...preview().summary, blockedInvoiceCount: 0, errorCount: 0 } });
+    let current: ReturnType<typeof preview> = clean;
+    mockGets();
+    apiGet.mockImplementation((url: string) => {
+      if (url === '/ca-export/sales/preview') return Promise.resolve(current);
+      if (url === '/ca-export/sales/batches') return Promise.resolve([batch]);
+      if (url === '/retailers/options') return Promise.resolve([]);
+      return Promise.reject(new Error(`unexpected ${url}`));
+    });
+    apiPost.mockImplementation(() => {
+      current = { ...clean, tallyAgent: [{ invoiceId: 'i1', invoiceNumber: 'INV-1', state: 'IN_TALLY', at: '2026-10-04 10:00:00' }] };
+      return Promise.reject(new ApiError({ code: 'BUSINESS_RULE_VIOLATION', message: '1 invoice(s) are already in Tally through the Tally agent, or queued for it.',
+        details: { acknowledgeTallyAgent: ['1 invoice(s) are already in Tally through the Tally agent, or queued for it.'] } }));
+    });
+    const user = userEvent.setup();
+    setup();
+
+    await user.click(await screen.findByRole('button', { name: /Generate & download Excel/ }));
+    expect(await screen.findByText(/1 invoice\(s\) are already in Tally through the Tally agent, or queued for it:/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Generate & download Excel/ })).toBeDisabled();
+  });
+
+  it('history notes a batch that included invoices already in Tally via the agent', async () => {
+    mockGets(preview(), [{ ...batch, tallyAgentCount: 2 }]);
+    setup();
+
+    expect(await screen.findByText('2 invoice(s) already in Tally via the Tally agent')).toBeInTheDocument();
   });
 });

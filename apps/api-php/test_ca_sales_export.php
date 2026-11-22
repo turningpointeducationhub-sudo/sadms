@@ -502,7 +502,66 @@ check('http: generate over HTTP needs explicit exclusion and overlap acknowledge
     same(3, json_decode($r['body'], true)['data']['batchNumber'], 'batch number');
 });
 
+// ---- Invoices already in Tally through the Tally agent (2026-11-22) ------------------------------------------------
+$agentJob = static function (string $type, string $invoiceId, string $status, string $tenant = CAX_TENANT_A): void {
+    Database::insert('tally_sync_jobs', ['id' => caxUuid("tally-$type-$invoiceId"), 'tenant_id' => $tenant, 'entity_type' => $type,
+        'entity_key' => $invoiceId, 'label' => "SAMPLE $type", 'priority' => 50, 'status' => $status,
+        'synced_at' => $status === 'SYNCED' ? '2026-09-20 10:00:00' : null, 'created_at' => '2026-09-19 10:00:00', 'updated_at' => '2026-09-19 10:00:00']);
+};
+check('tally agent: invoices the agent posted, or has queued, are listed — never skipped, cancelled-in-Tally or other-tenant ones', function () use ($inv, $agentJob) {
+    $agentJob('SALES_INVOICE', $inv['INV-1']['invoiceId'], 'SYNCED');
+    $agentJob('SALES_INVOICE', $inv['INV-3']['invoiceId'], 'PENDING');
+    $agentJob('SALES_INVOICE', $inv['INV-2']['invoiceId'], 'SKIPPED');
+    $agentJob('SALES_INVOICE', $inv['INV-5']['invoiceId'], 'SYNCED');
+    $agentJob('SALES_INVOICE_CANCEL', $inv['INV-5']['invoiceId'], 'SYNCED');
+    $agentJob('SALES_INVOICE', $inv['INV-6']['invoiceId'], 'FAILED');
+    $agentJob('SALES_INVOICE', $inv['INV-B1']['invoiceId'], 'SYNCED', CAX_TENANT_B);
+    $listed = array_map(static fn (array $t): array => [$t['invoiceNumber'], $t['state'], $t['at']],
+        CaSalesExportService::preview('2026-09-01', '2026-09-30', null)['tallyAgent']);
+    same([['INV-1', 'IN_TALLY', '2026-09-20 10:00:00.000'], ['INV-3', 'QUEUED', '2026-09-19 10:00:00.000'], ['INV-6', 'QUEUED', '2026-09-19 10:00:00.000']],
+        $listed, 'listed');
+    caxSetAdmin(CAX_TENANT_B);
+    try {
+        same(['INV-B1'], array_column(CaSalesExportService::preview('2026-09-01', '2026-09-30', null)['tallyAgent'], 'invoiceNumber'),
+            'tenant B sees only its own agent invoice, never tenant A\'s');
+    } finally {
+        caxSetAdmin();
+    }
+});
+check('tally agent: generating needs its own acknowledgement (blocked invoices left out are not counted); batch and audit log record it', function () {
+    $e = throwsHttp(fn () => CaSalesExportService::generate('2026-09-01', '2026-09-30', null, true, true), 422);
+    ok(isset($e->details['acknowledgeTallyAgent']), 'error on its own field');
+    ok(str_starts_with($e->getMessage(), '2 invoice(s) are already in Tally'), 'INV-1 and INV-3 counted, blocked INV-6 left out: ' . $e->getMessage());
+    $b = CaSalesExportService::generate('2026-09-01', '2026-09-30', null, true, true, true);
+    same([4, 2, 'ca-sales-v2;cols=21;inv=first_row'], [$b['batchNumber'], $b['tallyAgentCount'], $b['profileVersion']], 'batch');
+    ok(str_contains((string) Database::scalar('SELECT description FROM audit_logs WHERE entity_id = :id', ['id' => $b['id']]),
+        '2 already in Tally or queued for the Tally agent, acknowledged'), 'audited');
+    same(2, CaSalesExportService::history()[0]['tallyAgentCount'], 'shown in history');
+    same(0, array_values(array_filter(CaSalesExportService::history(), static fn (array $h): bool => $h['batchLabel'] === 'B0002'))[0]['tallyAgentCount'], 'older batch unaffected');
+});
+check('http: preview lists agent invoices; generate refuses without acknowledgeTallyAgent and accepts it', function () {
+    $d = json_decode(http('GET', '/ca-export/sales/preview?from=2026-09-01&to=2026-09-30', 'SUPER_ADMIN')['body'], true)['data'];
+    same(['INV-1', 'INV-3', 'INV-6'], array_column($d['tallyAgent'], 'invoiceNumber'), 'preview');
+    $base = ['from' => '2026-09-01', 'to' => '2026-09-30', 'excludeBlocked' => true, 'acknowledgeOverlap' => true];
+    $refused = http('POST', '/ca-export/sales/batches', 'SUPER_ADMIN', CAX_TENANT_A, $base);
+    same(422, $refused['status'], 'refused');
+    ok(isset(json_decode($refused['body'], true)['error']['details']['acknowledgeTallyAgent']), 'field');
+    $r = http('POST', '/ca-export/sales/batches', 'SUPER_ADMIN', CAX_TENANT_A, $base + ['acknowledgeTallyAgent' => true]);
+    same([201, 5, 2], [$r['status'], json_decode($r['body'], true)['data']['batchNumber'], json_decode($r['body'], true)['data']['tallyAgentCount']], 'created');
+});
+
 proc_terminate($server);
+
+check('tally agent: without the agent tables (migration not applied) the export works exactly as before', function () {
+    Database::run('DROP TABLE tally_sync_job_deps');
+    Database::run('DROP TABLE tally_sync_jobs');
+    Database::run('DROP TABLE tally_agent_tokens');
+    same([], CaSalesExportService::preview('2026-09-01', '2026-09-30', null)['tallyAgent'], 'nothing listed');
+    $b = CaSalesExportService::generate('2026-09-01', '2026-09-30', null, true, true);
+    same([6, 0], [$b['batchNumber'], $b['tallyAgentCount']], 'generated without the agent acknowledgement');
+    same(['issues', 'excluded'], array_keys(json_decode((string) Database::scalar('SELECT issues_json FROM ca_export_batches WHERE id = :id', ['id' => $b['id']]), true)),
+        'stored batch shape unchanged');
+});
 
 echo "\n$pass passed, $fail failed\n";
 exit($fail === 0 ? 0 : 1);

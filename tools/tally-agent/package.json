@@ -1,0 +1,15 @@
+{
+  "name": "sadms-tally-agent",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Runs on the office PC with TallyPrime: carries SADMS invoices, credit notes, receipts and refunds into Tally automatically.",
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node agent.mjs",
+    "check": "node agent.mjs --check",
+    "test": "node --test"
+  }
+}

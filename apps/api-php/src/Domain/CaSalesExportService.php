@@ -171,6 +171,7 @@ final class CaSalesExportService
             'issues' => $issues,
             'excluded' => $excluded,
             'overlaps' => self::overlaps($tenantId, array_map(static fn (array $e): string => $e['invoice']['id'], $included)),
+            'tallyAgent' => self::tallyAgent($tenantId, array_column(array_column($included, 'invoice'), 'invoice_number', 'id')),
             'totals' => $totals,
         ];
     }
@@ -196,6 +197,7 @@ final class CaSalesExportService
             'issues' => $data['issues'],
             'excluded' => $data['excluded'],
             'overlaps' => $data['overlaps'],
+            'tallyAgent' => $data['tallyAgent'],
             'notices' => self::notices(),
         ];
     }
@@ -205,11 +207,13 @@ final class CaSalesExportService
      *
      * Invoices with blocking errors stop generation unless $excludeBlocked is true, in which case they are
      * left out of the file and recorded as excluded in the batch. Overlap with earlier batches is a warning
-     * the admin must acknowledge — it is never silently allowed, and never blocked either.
+     * the admin must acknowledge — it is never silently allowed, and never blocked either. The same holds,
+     * separately acknowledged, for invoices the Tally agent has already posted into Tally or has queued.
      *
      * @return array<string,mixed> the stored batch, as listed in history
      */
-    public static function generate(string $from, string $to, ?string $retailerId, bool $excludeBlocked, bool $acknowledgeOverlap): array
+    public static function generate(string $from, string $to, ?string $retailerId, bool $excludeBlocked, bool $acknowledgeOverlap,
+        bool $acknowledgeTallyAgent = false): array
     {
         $data = self::prepare($from, $to, $retailerId);
 
@@ -234,6 +238,7 @@ final class CaSalesExportService
             $data['rows'] = array_values(array_filter($data['rows'], static fn (array $r): bool => !isset($blockedSet[$r['invoiceId']])));
             $data['issues'] = array_values(array_filter($data['issues'], static fn (array $i): bool => !isset($blockedSet[$i['invoiceId']])));
             $data['overlaps'] = array_values(array_filter($data['overlaps'], static fn (array $o): bool => !isset($blockedSet[$o['invoiceId']])));
+            $data['tallyAgent'] = array_values(array_filter($data['tallyAgent'], static fn (array $t): bool => !isset($blockedSet[$t['invoiceId']])));
         }
 
         if ($data['invoices'] === []) {
@@ -244,6 +249,12 @@ final class CaSalesExportService
             throw HttpException::businessRule('acknowledgeOverlap', sprintf(
                 '%d invoice(s) were already included in an earlier export. Confirm you want them in this file too — downloading does not stop the same invoice being imported into Tally twice.',
                 count(array_unique(array_column($data['overlaps'], 'invoiceId')))));
+        }
+
+        if ($data['tallyAgent'] !== [] && !$acknowledgeTallyAgent) {
+            throw HttpException::businessRule('acknowledgeTallyAgent', sprintf(
+                '%d invoice(s) are already in Tally through the Tally agent, or queued for it. Confirm you want them in this file too — if the CA imports them from this file, Tally will have them twice.',
+                count($data['tallyAgent'])));
         }
 
         $totalValue = '0';
@@ -280,7 +291,8 @@ final class CaSalesExportService
                 'file_sha256' => hash('sha256', $bytes),
                 'file_bytes' => strlen($bytes),
                 'file_content' => $bytes,
-                'issues_json' => json_encode(['issues' => $data['issues'], 'excluded' => $excluded], JSON_UNESCAPED_UNICODE),
+                'issues_json' => json_encode(['issues' => $data['issues'], 'excluded' => $excluded]
+                    + ($data['tallyAgent'] === [] ? [] : ['tallyAgent' => $data['tallyAgent']]), JSON_UNESCAPED_UNICODE),
                 'overlap_json' => $data['overlaps'] === [] ? null : json_encode($data['overlaps'], JSON_UNESCAPED_UNICODE),
                 'generated_by_user_id' => Auth::id(),
                 'generated_at' => gmdate('Y-m-d H:i:s'),
@@ -295,8 +307,9 @@ final class CaSalesExportService
                 ]);
             }
 
-            Audit::record('generated', 'ca_export_batch', $id, sprintf('CA sales export batch B%04d generated (%d invoices, %s to %s)',
-                $number, count($data['invoices']), $from, $to));
+            Audit::record('generated', 'ca_export_batch', $id, sprintf('CA sales export batch B%04d generated (%d invoices, %s to %s)%s',
+                $number, count($data['invoices']), $from, $to, $data['tallyAgent'] === [] ? ''
+                    : sprintf(' — %d already in Tally or queued for the Tally agent, acknowledged', count($data['tallyAgent']))));
 
             return self::findBatch($id);
         });
@@ -690,6 +703,44 @@ final class CaSalesExportService
         return $out;
     }
 
+    /**
+     * Invoices of this selection that the Tally agent has posted into Tally (IN_TALLY), or will post (QUEUED: waiting,
+     * being sent, or refused and waiting for a retry) — importing this file as well would put them in Tally twice.
+     * Skipped agent jobs never reach Tally and are not listed; nor is one the agent has since cancelled in Tally.
+     * Read-only. Empty while the agent's table does not exist (migration 2026_11_21_tally_sync.sql not applied), so
+     * the export behaves exactly as before it.
+     *
+     * @param array<string,string> $numbers invoice id => invoice number
+     * @return list<array{invoiceId:string,invoiceNumber:string,state:string,at:?string}>
+     */
+    private static function tallyAgent(string $tenantId, array $numbers): array
+    {
+        if ($numbers === [] || (int) Database::scalar(
+            "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tally_sync_jobs'") === 0) {
+            return [];
+        }
+        $out = [];
+        foreach (array_chunk(array_keys($numbers), 500) as $chunk) {
+            [$in, $params] = self::inList($chunk, 'j');
+            $params['tenant'] = $tenantId;
+            foreach (Database::select(
+                "SELECT j.entity_key, j.status, j.synced_at, j.created_at
+                   FROM tally_sync_jobs j
+                  WHERE j.tenant_id = :tenant AND j.entity_type = 'SALES_INVOICE' AND j.entity_key IN ($in)
+                    AND j.status IN ('SYNCED', 'PENDING', 'IN_FLIGHT', 'FAILED')
+                    AND NOT EXISTS (SELECT 1 FROM tally_sync_jobs c
+                                     WHERE c.tenant_id = j.tenant_id AND c.entity_type = 'SALES_INVOICE_CANCEL'
+                                       AND c.entity_key = j.entity_key AND c.status = 'SYNCED')", $params) as $row) {
+                $synced = $row['status'] === 'SYNCED';
+                $out[] = ['invoiceId' => (string) $row['entity_key'], 'invoiceNumber' => $numbers[$row['entity_key']],
+                    'state' => $synced ? 'IN_TALLY' : 'QUEUED', 'at' => $synced ? $row['synced_at'] : $row['created_at']];
+            }
+        }
+        usort($out, static fn (array $a, array $b): int => strcmp($a['invoiceNumber'], $b['invoiceNumber']));
+
+        return $out;
+    }
+
     private static function findBatch(string $id): array
     {
         $row = Database::selectOne(
@@ -729,6 +780,7 @@ final class CaSalesExportService
             'warningCount' => count($issues['issues'] ?? []),
             'excluded' => $issues['excluded'] ?? [],
             'overlapCount' => count(array_unique(array_column($overlaps, 'invoiceId'))),
+            'tallyAgentCount' => count($issues['tallyAgent'] ?? []),
             'generatedAt' => $row['generated_at'],
             'generatedBy' => $row['generated_by'],
             'importStatus' => $row['import_status'],

@@ -61,6 +61,14 @@ interface Overlap {
 
 type ImportStatus = 'GENERATED' | 'CA_CONFIRMED_IMPORTED';
 
+/** An invoice the Tally agent already posted into Tally (IN_TALLY) or has queued to post (QUEUED). */
+interface TallyAgentInvoice {
+  invoiceId: string;
+  invoiceNumber: string;
+  state: 'IN_TALLY' | 'QUEUED';
+  at: string | null;
+}
+
 interface PreviewResponse {
   profile: Profile;
   summary: {
@@ -77,6 +85,8 @@ interface PreviewResponse {
   issues: Issue[];
   excluded: Excluded[];
   overlaps: Overlap[];
+  /** Absent from a backend older than the Tally agent — then there is nothing to warn about. */
+  tallyAgent?: TallyAgentInvoice[];
   notices: { key: string; message: string }[];
 }
 
@@ -94,6 +104,7 @@ export interface ExportBatch {
   fileSha256: string;
   excluded: Excluded[];
   overlapCount: number;
+  tallyAgentCount?: number;
   generatedAt: string;
   generatedBy: string | null;
   importStatus: ImportStatus;
@@ -151,6 +162,7 @@ export function CaTallyExportPage() {
   const [retailerId, setRetailerId] = React.useState('');
   const [excludeBlocked, setExcludeBlocked] = React.useState(false);
   const [acknowledgeOverlap, setAcknowledgeOverlap] = React.useState(false);
+  const [acknowledgeTallyAgent, setAcknowledgeTallyAgent] = React.useState(false);
   const [showMapping, setShowMapping] = React.useState(false);
 
   const retailers = useOptions('/retailers');
@@ -174,10 +186,11 @@ export function CaTallyExportPage() {
   React.useEffect(() => {
     setExcludeBlocked(false);
     setAcknowledgeOverlap(false);
+    setAcknowledgeTallyAgent(false);
   }, [from, to, retailerId]);
 
   const generate = useMutation({
-    mutationFn: () => apiPost<ExportBatch>('/ca-export/sales/batches', { ...filters, excludeBlocked, acknowledgeOverlap }),
+    mutationFn: () => apiPost<ExportBatch>('/ca-export/sales/batches', { ...filters, excludeBlocked, acknowledgeOverlap, acknowledgeTallyAgent }),
     onSuccess: async (batch) => {
       toast.success(`Batch ${batch.batchLabel} generated — ${batch.invoiceCount} invoices.`);
       await queryClient.invalidateQueries({ queryKey: ['ca-export-batches'] });
@@ -188,7 +201,11 @@ export function CaTallyExportPage() {
         toast.error(error instanceof Error ? error.message : 'Could not download the Excel file.');
       }
     },
-    onError: (error) => toast.error(parseApiError(error).message),
+    onError: async (error) => {
+      toast.error(parseApiError(error).message);
+      // The Tally agent keeps posting while this page is open: refresh, so a newly posted invoice gets its warning.
+      await queryClient.invalidateQueries({ queryKey: ['ca-export-preview'] });
+    },
   });
 
   const confirmImport = useMutation({
@@ -205,8 +222,10 @@ export function CaTallyExportPage() {
   const summary = data?.summary;
   const blocked = summary?.blockedInvoiceCount ?? 0;
   const overlapInvoices = new Set((data?.overlaps ?? []).map((o) => o.invoiceId)).size;
+  const inTally = data?.tallyAgent ?? [];
   const exportable = (summary?.invoiceCount ?? 0) - (excludeBlocked ? blocked : 0);
-  const canGenerate = !!data && exportable > 0 && (blocked === 0 || excludeBlocked) && (overlapInvoices === 0 || acknowledgeOverlap);
+  const canGenerate = !!data && exportable > 0 && (blocked === 0 || excludeBlocked) && (overlapInvoices === 0 || acknowledgeOverlap)
+    && (inTally.length === 0 || acknowledgeTallyAgent);
 
   const issueColumns: Column<Issue>[] = [
     { key: 'invoice', header: 'Invoice No', render: (i) => <span className="font-mono text-xs">{i.invoiceNumber}</span> },
@@ -238,6 +257,7 @@ export function CaTallyExportPage() {
           <p>{formatDateTime(b.generatedAt)}</p>
           <p className="text-muted-foreground">{b.generatedBy ?? '—'}</p>
           {b.overlapCount > 0 && <p className="text-warning">{b.overlapCount} invoice(s) also in an earlier batch</p>}
+          {(b.tallyAgentCount ?? 0) > 0 && <p className="text-warning">{b.tallyAgentCount} invoice(s) already in Tally via the Tally agent</p>}
           {b.excluded.length > 0 && <p className="text-muted-foreground">{b.excluded.length} left out</p>}
         </div>
       ),
@@ -366,6 +386,28 @@ export function CaTallyExportPage() {
                 <label className="flex items-start gap-2">
                   <input type="checkbox" className="mt-1" checked={acknowledgeOverlap} onChange={(e) => setAcknowledgeOverlap(e.target.checked)} />
                   <span>I understand these invoices will be in this file again. Downloading does not stop them being imported into Tally twice.</span>
+                </label>
+              </div>
+            )}
+
+            {inTally.length > 0 && (
+              <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm" role="alert">
+                <p className="font-medium">{inTally.length} invoice(s) are already in Tally through the Tally agent, or queued for it:</p>
+                <ul className="my-2 max-h-32 overflow-auto text-xs">
+                  {inTally.map((t) => (
+                    <li key={t.invoiceId}>
+                      <span className="font-mono">{t.invoiceNumber}</span> —{' '}
+                      {t.state === 'IN_TALLY'
+                        ? `posted to Tally by the agent on ${formatDateTime(t.at)}`
+                        : 'queued for the Tally agent, which will post it unless it is skipped on the Tally Sync screen'}
+                    </li>
+                  ))}
+                </ul>
+                <label className="flex items-start gap-2">
+                  <input type="checkbox" className="mt-1" checked={acknowledgeTallyAgent} onChange={(e) => setAcknowledgeTallyAgent(e.target.checked)} />
+                  <span>
+                    I understand these invoices will also be in this file. The CA must not import them from it, or Tally will have them twice.
+                  </span>
                 </label>
               </div>
             )}

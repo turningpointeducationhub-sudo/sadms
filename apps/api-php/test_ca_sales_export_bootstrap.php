@@ -137,6 +137,9 @@ function caxSeed(): array
     $root->exec((string) file_get_contents(__DIR__ . '/test_ca_sales_export_schema.sql'));
     $root->exec((string) file_get_contents(__DIR__ . '/database/migrations/2026_10_04_ca_sales_export_batches.sql'));
     $root->exec((string) file_get_contents(__DIR__ . '/database/migrations/2026_10_05_invoice_issue_snapshots.sql'));
+    // The Tally agent's queue: the export warns about invoices the agent posted or queued (test_ca_sales_export.php
+    // drops these tables at the end to prove the export is unchanged without them).
+    $root->exec((string) file_get_contents(__DIR__ . '/database/migrations/2026_11_21_tally_sync.sql'));
 
     Database::insert('tenants', ['id' => CAX_TENANT_A, 'name' => 'SAMPLE Distributor A', 'state_code' => '27']);
     Database::insert('tenants', ['id' => CAX_TENANT_B, 'name' => 'SAMPLE Distributor B', 'state_code' => '27']);
