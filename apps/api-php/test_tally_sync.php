@@ -510,6 +510,21 @@ check('tenant B with "create masters" off: masters skipped, its invoice syncs ag
     }
     tsSetAdmin();
 });
+check('"create masters" switched off after a party was queued: the party is not sent; the invoice posts to the existing ledger', function () use ($agent, $tally) {
+    $r5 = tsUuid('retailer-5');
+    Database::insert('retailers', ['id' => $r5, 'tenant_id' => TS_TENANT_A, 'code' => 'R005', 'shop_name' => 'SAMPLE NEW PARTY', 'gstin' => null]);
+    $n = tsInvoice(TS_TENANT_A, 'INV-9', $r5, null, '2026-11-13 06:00:00', false,
+        [['product' => 'ITEMD', 'quantity' => '1.000', 'unit_price' => '40.00', 'tax_rate' => '5.00', 'taxable_amount' => '40.00', 'cgst_amount' => '1.00', 'sgst_amount' => '1.00']]);
+    TallySyncQueue::planNow(TS_TENANT_A, TallySyncSettings::forTenant(TS_TENANT_A));
+    same('PENDING', jobFor('PARTY', $r5)['status'], 'queued while on');
+    tsSettings(['createMasters' => false]);
+    $tally->ledgers['sample new party'] = 'SAMPLE NEW PARTY'; // the CA keeps this party in Tally already
+    $sent = tsDrain($agent, $tally);
+    same(['SALES_INVOICE'], array_column($sent, 'type'), 'only the invoice is sent');
+    same('SKIPPED', jobFor('PARTY', $r5)['status'], 'party not sent');
+    same('SYNCED', jobFor('SALES_INVOICE', $n['invoiceId'])['status'], 'invoice synced');
+    tsSettings(['createMasters' => true]);
+});
 check('tenant isolation: a tenant B admin cannot see, retry or skip a tenant A job', function () use ($inv) {
     $id = jobFor('SALES_INVOICE', $inv['INV-2']['invoiceId'])['id'];
     throwsHttp(fn () => TallySyncQueue::detail(TS_TENANT_B, $id, null), 404);

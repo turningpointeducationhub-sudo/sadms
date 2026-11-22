@@ -118,6 +118,11 @@ final class TallySyncQueue
             if (count($out) >= $capacity) {
                 break;
             }
+            if (in_array($job['entity_type'], TallySyncPlanner::MASTER_TYPES, true) && $settings['createMasters'] !== true) {
+                // Queued while "create masters" was on, switched off since: honour the setting now, never send it.
+                self::finish($job, 'SKIPPED', 'Not created by SADMS (setting "create masters" is off): it must already exist in Tally with exactly this name.', null, null, null);
+                continue;
+            }
             if (!in_array($job['entity_type'], TallySyncPlanner::MASTER_TYPES, true)) {
                 $deps = TallySyncPlanner::requirements($job, $settings);
                 TallySyncPlanner::setDeps((string) $job['id'], $deps);
