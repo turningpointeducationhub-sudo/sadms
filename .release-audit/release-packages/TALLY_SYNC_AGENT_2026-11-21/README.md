@@ -66,8 +66,8 @@ Tally Sync screen, `check-setup.cmd`, `install-autostart.cmd`). Hashes in `agent
 Windows line endings. No credentials inside — the token is created after deployment.
 
 ### Also included
-- `tools/backup_before_release.sh`, `tools/apply_migration.sh` (+ `tools/dbconf.php`), `tools/install_frontend.sh`: server
-  helpers. Database credentials are read from the app's `.env` by the app's own `Config` class into a mode-600 temporary option
+- `tools/backup_before_release.sh`, `tools/apply_migration.sh` (+ `tools/dbconf.php`), `tools/install_backend.sh`,
+  `tools/install_frontend.sh`: server helpers, each stopping on anything unexpected. Database credentials are read from the app's `.env` by the app's own `Config` class into a mode-600 temporary option
   file, deleted on exit; never printed. Exercised end to end locally (§7).
 - `checks/DEPLOY_CHECKS.sql`: manual SQL equivalents of the deploy check, the ledger insert (B3), and the go-live /
   rollback queries. The primary check is `scripts/tally_sync_deploy_check.php`.
@@ -97,8 +97,10 @@ Copy the package to the server, e.g. `~/release_staging/TALLY_SYNC_AGENT_2026-11
    if its checksum differs).
 6. **Schema check:** step 2 again with `--phase=post` — all tables, columns, keys, collations and foreign keys PASS; then record
    the ledger: `checks/DEPLOY_CHECKS.sql` section **B3**. (Stopping here is safe: the old code ignores the new tables.)
-7. **Backend:** stage the 14 files, check `sha256sum -c` against `backend/DEPLOY_FILES.sha256` and `php -l` each; install in the
-   §2 order; put `scripts/tally_sync_deploy_check.php` under `~/domains/sadms.shop/scripts/`. **Record the time (UTC).**
+7. **Backend:** `bash tools/install_backend.sh` — refuses, changing nothing, unless the 3 files it replaces are the expected baseline
+   and the 11 new ones are absent; installs each as a staged copy (sha256, `php -l` with the server's PHP) renamed into place, in
+   the §2 order, `routes.php` last, 5 s apart; prints the UTC time of each file — **record them**. Safe to re-run after an
+   interruption (files already in place are left as they are).
 8. **Frontend**, three commands, each stopping on anything unexpected:
    - `bash tools/install_frontend.sh assets` — refuses if any of the 127 names already exists or any of the 26 is missing;
      copies the 127 with mode 644 (never `rsync -a`: it would copy the staging folder's permissions onto live directories);
@@ -165,6 +167,8 @@ Vouchers already posted stay in Tally (a code rollback cannot undo that). Before
 | Route table, old vs new (reflection) | 208 existing routes identical (order, roles, capabilities); 14 added, all `/tally-agent` and `/tally-sync` |
 | Deploy check on production's schema (rebuilt from `prod_schema_structure_2026-09-21.sql` + 13 later migrations) | pre: all PASS (every column the sync reads, in 18 tables); migration applies; post: all PASS |
 | `backup_before_release.sh` / `apply_migration.sh` on a scratch app root (database password containing `'` `"` `#` `\` `;` and a space) | backup: dump restores (64/64 tables), checks and manifest OK, mode 700, no option file left, no credential printed; a wrong password stops it with mysqldump's error / migration: applies, re-run changes nothing, refuses another file and a modified copy |
+| `install_backend.sh` on a copy of production's code (`a7c1a7b`) | 14 files in the §2 order, `routes.php` last; the result is byte-identical to the release source; a re-run changes nothing; refuses a changed baseline file or an unexpected new file, changing nothing |
+| `install_frontend.sh` on a scratch web root holding the 26 expected names | `assets` copies 127 (mode 644 even under umask 077), a re-run copies 0, an interrupted copy resumes; refuses a file with other bytes or a missing expected file; `verify-https` (local web server) passes 81 files and catches a corrupted one; `index` refuses a different live `index.html` or a missing asset, otherwise switches atomically |
 | Other existing backend suites | Need the pre-provisioned throwaway databases (absent here; they fail identically on the original code) — **run on the PHP 8.2 + MariaDB 11.8 rehearsal stack before release** |
 
 **Not yet tested against a real TallyPrime** — only the simulator. The CA's scratch-company test (§3 step 10) is the first real test,
