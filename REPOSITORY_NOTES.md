@@ -69,7 +69,8 @@ not included.
 * **Tally sync agent (local build 2026-11-21): not deployed, not yet run against a real TallyPrime.** Posts invoices,
   credit notes, receipts and refunds into the CA's TallyPrime company through an agent on the office PC
   (`tools/tally-agent`), replacing manual entry. Additive migration `2026_11_21_tally_sync.sql`, new `Tally*` backend
-  classes, 14 new routes, the `/tally-sync` screen. No existing write path changed. Design, go-live checklist and deploy
+  classes, 14 new routes, the `/tally-sync` screen; the CA export now warns about invoices the agent posted or queued
+  (separate acknowledgement, no column change). No existing write path changed. Design, go-live checklist and deploy
   order: `docs/TALLY_SYNC.md`.
 * Known workflow limitations documented in `HANDOVER/SADMS_Client_Visual_Guide_Hindi/evidence/EVIDENCE_AND_LIMITATIONS.md`
   are **not** fixed in this source.

@@ -123,9 +123,17 @@ choose the start date (the day after the last invoice the CA already has in Tall
 
 ## Living with the CA export
 
-Once the agent is live for a date range, **stop sending CA Excel files for the same dates** — the CA export does not
-know about the agent (a separate follow-up could add that warning there). The agent already skips invoices that were
-in an earlier CA batch.
+The two channels guard against each other, so an invoice does not reach Tally twice:
+
+- **Agent side:** an invoice already in a CA Excel batch is not sent by the agent (setting, on by default; "Send
+  anyway" per invoice if the CA never imported that file).
+- **CA export side:** the preview lists every invoice in the selection that the agent has already posted into Tally,
+  or has queued to post (waiting, being sent, or refused and waiting for a retry), and generating a file that contains
+  them needs its own explicit acknowledgement — never silently allowed, never blocked, exactly like the existing
+  warning about earlier batches. The batch history and the audit log record how many there were. If the CA should
+  enter a queued invoice from the Excel instead, mark it *Skip* on the Tally Sync screen first.
+
+Once the agent is live for a date range, **stop sending CA Excel files for the same dates.**
 
 ## Deploy (when authorised)
 
@@ -135,8 +143,11 @@ frontend; the agent last, on the office PC.
 1. Apply `2026_11_21_tally_sync.sql` (additive, re-runnable) and record it in the ledger.
 2. Backend: new files `src/Domain/Tally{Blocked,Documents,Entries,Xml,SyncSettings,SyncPlanner,SyncQueue,AgentTokens}.php`,
    `src/Http/Controllers/Tally{Agent,Sync}Controller.php`; changed `src/routes.php` (+14 routes, nothing else — verified
-   by diffing the registered route tables: 208 existing routes identical, same order, roles and capabilities).
-3. Frontend build with `/tally-sync`.
+   by diffing the registered route tables: 208 existing routes identical, same order, roles and capabilities);
+   changed `src/Domain/CaSalesExportService.php` and `src/Http/Controllers/CaSalesExportController.php` (the CA export's
+   agent warning; no column or profile change — `ca-sales-v2` stays). Check their live baselines first: both were
+   deployed in the CA / Tally export release.
+3. Frontend build with `/tally-sync` and the CA export page's agent warning (`CaTallyExportPage.tsx`).
 4. Read-only checks: `POST /api/v1/tally-agent/poll` without a token → 401 `AGENT_TOKEN_INVALID`; `/tally-sync/status`
    anonymous → 401, non-admin → 403.
 5. Sync is **off** until an admin fills in the settings and turns it on — deploying sends nothing.
@@ -175,6 +186,12 @@ Tally (with the exact XML and answer); without it a re-release would post everyt
 - `test_tally_sync_agent_e2e.php` — 6 checks: the real `public_html/index.php`, the real agent under Node.js and the
   simulator over HTTP: `--check`, a full sync, heartbeat, log hygiene, a cancellation after sync, token revocation.
 - Agent: 11 `node:test` cases (`tools/tally-agent`, `npm test`).
-- Frontend: 17 new tests; full suite 84 files / 920 tests; `tsc` clean; production build OK.
-- Existing backend suites: `test_ca_sales_export.php` 42/42 unchanged. The other suites need the pre-provisioned
-  throwaway databases (not available in this environment); `routes.php` was verified separately as above.
+- Frontend: 21 new tests (17 Tally Sync screen, 4 CA export warning — including a generate refused because the agent
+  posted an invoice after the preview loaded, which refreshes the preview so the warning appears; negative control
+  confirmed); full suite 84 files / 924 tests; `tsc` clean; production build OK.
+- `test_ca_sales_export.php`: the original 42 checks pass unchanged, with and without the agent's tables; 4 new checks
+  (agent invoices listed — posted or queued, never skipped, cancelled-in-Tally or another tenant's; a separate
+  acknowledgement, recorded with the batch and audit log; the same over real HTTP; unchanged behaviour once the agent
+  tables are dropped). Negative control: removing the acknowledgement guard fails 2 of them.
+- The other existing backend suites need the pre-provisioned throwaway databases (not available in this environment);
+  `routes.php` was verified separately as above.
