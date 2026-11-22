@@ -106,5 +106,7 @@ echo "== checksums and archives"
 [ "$WRITE" = "--write-record" ] && cp "$OUT/SHA256SUMS" "$REC/SHA256SUMS"
 cmp -s "$OUT/SHA256SUMS" "$REC/SHA256SUMS" || { echo "SHA256SUMS differs from the committed record." >&2; exit 1; }
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime='2026-11-22 00:00:00Z' -czf "$OUT_BASE/$NAME.tar.gz" -C "$OUT_BASE" "$NAME"
-( cd "$OUT/agent" && zip -qrX "$OUT_BASE/SADMS-Tally-Agent-1.0.0.zip" sadms-tally-agent )
+# The zip is reproducible too: fixed file times (zip stores local time, so TZ=UTC) and a sorted entry list.
+( cd "$OUT/agent" && find sadms-tally-agent -exec touch -d '2026-11-22T00:00:00Z' {} + \
+    && find sadms-tally-agent | sort | TZ=UTC zip -qX -@ "$OUT_BASE/SADMS-Tally-Agent-1.0.0.zip" )
 echo "Done: $OUT_BASE/$NAME.tar.gz ($(du -h "$OUT_BASE/$NAME.tar.gz" | cut -f1)), $OUT_BASE/SADMS-Tally-Agent-1.0.0.zip; index.html $INDEX_SHA"
