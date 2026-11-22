@@ -1,0 +1,12 @@
+diff --git a/apps/api-php/src/Http/Controllers/CaSalesExportController.php b/apps/api-php/src/Http/Controllers/CaSalesExportController.php
+index ab8607e..8298735 100644
+--- a/apps/api-php/src/Http/Controllers/CaSalesExportController.php
++++ b/apps/api-php/src/Http/Controllers/CaSalesExportController.php
+@@ -37,6 +37,7 @@ final class CaSalesExportController
+             $from, $to, $retailerId,
+             $request->input('excludeBlocked') === true,
+             $request->input('acknowledgeOverlap') === true,
++            $request->input('acknowledgeTallyAgent') === true,
+         ));
+     }
+ 

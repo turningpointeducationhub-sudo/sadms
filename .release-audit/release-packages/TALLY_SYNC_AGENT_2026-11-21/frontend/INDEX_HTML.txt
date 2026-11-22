@@ -1,0 +1,2 @@
+release index.html  a1097e160b775731810388ba29b77390d105f8d0cedd50866e3176d6926cfbb8
+expected live index.html before this release (CA / Tally export, 2026-10-04)  67e03b42dd85f440074f52addb4c5d72ce2b102912ea0302324c4545752cb0c7
