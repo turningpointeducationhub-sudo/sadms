@@ -45,10 +45,13 @@ copying the whole files is safe **for that baseline only**. The 11 new files mus
 
 ### Frontend: full build in `frontend/dist/` (154 files; all hashes in `frontend/DIST_FILES.sha256`)
 - **`index.html` `a1097e160b775731810388ba29b77390d105f8d0cedd50866e3176d6926cfbb8`** — replaces live **`67e03b42…`** (CA release).
-- **Upload: 133 files** (`frontend/UPLOAD_LIST_new_assets.txt`), then `index.html` last. **20 expected already on the
-  server**, byte-identical (`frontend/EXPECTED_ON_SERVER_not_uploaded.txt`: fonts, vendor libraries, shared CSS). Upload the
-  whole `assets/` folder with `--ignore-existing` — nothing on the server is ever overwritten — and the lists are the
-  expectation to compare with.
+- **Upload: 127 new assets** (`frontend/UPLOAD_LIST_new_assets.txt`), then `index.html` last. **26 asset names are already
+  on the server** (`frontend/EXPECTED_ON_SERVER_not_uploaded.txt`), taken from the CA release's own record of every file it
+  deployed (its `SHA256SUMS`): 17 JS/CSS/font files byte-identical to this build, and 9 source maps
+  (`frontend/EXPECTED_ON_SERVER_bytes_differ.txt`) with the same names but other bytes — maps embed build paths and are read
+  only by browser developer tools. Nothing on the server is overwritten (as in the CA and P21 releases).
+  `tools/install_frontend.sh` does the copy, the checks and the switch (§3 step 8). All three lists are derived by
+  `build_package.sh`.
 - Built with `VITE_API_URL=https://sadms.shop/api/v1`; no development API address in any JS/HTML (checked by the build).
 - **Includes the sign-in placeholder change** already in the repository (`LoginPage.tsx` `9b22c21d…`, "Enter your email or
   mobile number"), which replaces the live placeholder showing a phone number of a deleted record (`REPOSITORY_NOTES.md`).
@@ -63,9 +66,9 @@ Tally Sync screen, `check-setup.cmd`, `install-autostart.cmd`). Hashes in `agent
 Windows line endings. No credentials inside — the token is created after deployment.
 
 ### Also included
-- `tools/backup_before_release.sh`, `tools/apply_migration.sh` (+ `tools/dbconf.php`): server helpers. Credentials are read
-  from the app's `.env` by the app's own `Config` class into a mode-600 temporary option file, deleted on exit; never printed.
-  Exercised end to end on local MariaDB (§7).
+- `tools/backup_before_release.sh`, `tools/apply_migration.sh` (+ `tools/dbconf.php`), `tools/install_frontend.sh`: server
+  helpers. Database credentials are read from the app's `.env` by the app's own `Config` class into a mode-600 temporary option
+  file, deleted on exit; never printed. Exercised end to end locally (§7).
 - `checks/DEPLOY_CHECKS.sql`: manual SQL equivalents of the deploy check, the ledger insert (B3), and the go-live /
   rollback queries. The primary check is `scripts/tally_sync_deploy_check.php`.
 
@@ -96,10 +99,14 @@ Copy the package to the server, e.g. `~/release_staging/TALLY_SYNC_AGENT_2026-11
    the ledger: `checks/DEPLOY_CHECKS.sql` section **B3**. (Stopping here is safe: the old code ignores the new tables.)
 7. **Backend:** stage the 14 files, check `sha256sum -c` against `backend/DEPLOY_FILES.sha256` and `php -l` each; install in the
    §2 order; put `scripts/tally_sync_deploy_check.php` under `~/domains/sadms.shop/scripts/`. **Record the time (UTC).**
-8. **Frontend:** from `frontend/dist/`, `rsync -a --ignore-existing assets/ <server>:…/public_html/assets/` (never `--delete`);
-   compare what was uploaded with `UPLOAD_LIST_new_assets.txt`; check each file of the new `index.html`'s dependency graph over
-   the public URL (HTTP 200, JS/CSS type, sha256 = `DIST_FILES.sha256`); then upload `index.html` as `index.html.new_tallysync`,
-   check its sha256, and `mv -f` it over `index.html`.
+8. **Frontend**, three commands, each stopping on anything unexpected:
+   - `bash tools/install_frontend.sh assets` — refuses if any of the 127 names already exists or any of the 26 is missing;
+     copies the 127 with mode 644 (never `rsync -a`: it would copy the staging folder's permissions onto live directories);
+     verifies them and the 17 identical ones by sha256. Nothing is overwritten or deleted.
+   - `bash tools/install_frontend.sh verify-https` — every JS/CSS/font of this build served from `https://sadms.shop` with
+     HTTP 200, the right type and the right bytes.
+   - `bash tools/install_frontend.sh index` — only if every asset is in place and the live `index.html` is still `67e03b42…`:
+     staged copy, sha256 check, atomic `mv`. **Record the time (UTC).**
 9. **Post-deployment checks:** §4.
 10. **CA scratch-company test (sync stays OFF):** on the Tally Sync screen set the **scratch** company name, the start date and
     the ledger names; save; click *Check for new documents* (queues only); download the two test files; the CA imports them in a
@@ -140,8 +147,9 @@ Vouchers already posted stay in Tally (a code rollback cannot undo that). Before
    live `67e03b42…`: the repository's `LoginPage.tsx` (`9b22c21d…`) differs from the deployed one (`aa38bfb7…`, not in the repository).
 2. **That difference is the only one, and explains the cascade.** Rebuilding `a7c1a7b` with *only* the sign-in placeholder text changed
    renamed exactly the chunks that embed the entry chunk's hashed name (the entry imports the LoginPage chunk by its hashed name) and
-   `index.html`; the 27 files independent of the entry stayed byte-identical. The release's 20 "expected on server" files are those
-   independent files that are also unchanged in the release; the other 133 are new names on the server either way.
+   `index.html`; the 27 files independent of the entry stayed byte-identical. So most chunk names are new whichever placeholder ships.
+   What is on the server is read from the CA release's record of its deployed build, not inferred: 26 of this build's asset names are
+   there — 17 byte-identical, 9 source maps with other bytes (build paths) — and the other 127 are new.
 3. **Release** = `a7c1a7b` + the 4 source files in `frontend/release_source_vs_baseline_source.diff`, built twice with identical output
    (`build_package.sh` refuses any drift from `DIST_FILES.sha256`).
 4. Release tree: `tsc --noEmit` clean; vitest **84 files / 924 tests** passed.

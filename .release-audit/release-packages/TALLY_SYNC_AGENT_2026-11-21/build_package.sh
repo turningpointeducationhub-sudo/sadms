@@ -15,10 +15,13 @@
 # Without --write-record the derived record files committed in this folder (hash lists, diffs, frontend lists) are
 # regenerated and must match exactly — the build refuses if anything drifted. --write-record (re)writes them.
 set -euo pipefail
+export LC_ALL=C   # byte order for every sorted list, on any machine
 
 NAME="TALLY_SYNC_AGENT_2026-11-21"
 BASELINE="a7c1a7b"
 EXPECTED_LIVE_INDEX="67e03b42dd85f440074f52addb4c5d72ce2b102912ea0302324c4545752cb0c7"
+# The last deployment's own record of every file of its frontend build: what public_html/assets holds now.
+CA_SUMS=".release-audit/release-packages/CA_TALLY_EXPORT_RELEASE_2026-10-05/SHA256SUMS"
 REC=".release-audit/release-packages/$NAME"
 [ -d "$REC" ] && [ -d apps/api-php ] || { echo "Run from the repository root." >&2; exit 1; }
 [ -z "$(git status --porcelain)" ] || { echo "Working tree not clean — commit or stash first." >&2; exit 1; }
@@ -65,6 +68,14 @@ mkdir -p "$DERIVED/frontend"
 INDEX_SHA="$(sha256sum "$OUT/frontend/dist/index.html" | cut -d' ' -f1)"
 printf 'release index.html  %s\nexpected live index.html before this release (CA / Tally export, 2026-10-04)  %s\n' "$INDEX_SHA" "$EXPECTED_LIVE_INDEX" > "$DERIVED/frontend/INDEX_HTML.txt"
 git diff "$BASELINE" HEAD -- apps/web/src > "$DERIVED/frontend/release_source_vs_baseline_source.diff"
+# Upload = asset names the CA release did not deploy (rsync --ignore-existing uploads exactly those). Names it did deploy
+# stay as they are; "bytes differ" lists the ones whose bytes are not this build's (source maps embed build paths).
+: > "$DERIVED/frontend/EXPECTED_ON_SERVER_bytes_differ.txt"   # always present, possibly empty
+awk -v ON="$DERIVED/frontend/EXPECTED_ON_SERVER_not_uploaded.txt" -v DIFF="$DERIVED/frontend/EXPECTED_ON_SERVER_bytes_differ.txt" \
+    -v UP="$DERIVED/frontend/UPLOAD_LIST_new_assets.txt" '
+  NR == FNR { if (sub(/^\.\/frontend\/dist\//, "", $2)) ca[$2] = $1; next }
+  $2 ~ /^assets\// { if ($2 in ca) { print $2 > ON; if (ca[$2] != $1) print $2 > DIFF } else print $2 > UP }
+' "$CA_SUMS" "$DERIVED/frontend/DIST_FILES.sha256"
 
 echo "== agent (office PC)"
 AG="$OUT/agent/sadms-tally-agent"
