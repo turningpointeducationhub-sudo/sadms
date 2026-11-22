@@ -32,7 +32,7 @@ and drops nothing. Verified against a database rebuilt from production's structu
 | `src/Domain/TallyAgentTokens.php` | new | `7e56992fe2a242cb1e7c711dd3319f73a15b227272550bfa206156d9297f9b75` |
 | `src/Http/Controllers/TallyAgentController.php` | new | `4b373c31391125e00c76b5a12a64b474ea86d3f52953580a638d829a2f4dc22d` |
 | `src/Http/Controllers/TallySyncController.php` | new | `1b870060ab719eb1154eb3bed923b1d72b88aef458f5f22e7741df71a352b6f9` |
-| `scripts/tally_sync_deploy_check.php` | new (read-only tool, outside `public_html`) | `5f0a6dc05fed368748e92493c8883f7bade9574fee59012c19998eb9fda656df` |
+| `scripts/tally_sync_deploy_check.php` | new (read-only tool, outside `public_html`) | `cf2d00c4991dbaf3f7ea570e2d9c7bf44e217e6a988ad1529eeb19762dad0025` |
 | `src/Domain/CaSalesExportService.php` | changed (+57 −5) | `b97236b98429e6b6b65d815234d55f8d2f46766c3177767f6d74598f42588052` |
 | `src/Http/Controllers/CaSalesExportController.php` | changed (+1) | `946037291043da7378a695bdefa494d615d3ccd9b839a027bd34baa6478e1cc0` |
 | `src/routes.php` | changed (+25: 2 `use` lines, 14 routes, comments) | `7c4af0835f5bf7809900fd31cbb02d3bda3e65f565e6abdbfe885d10edb07b6b` |
@@ -165,7 +165,7 @@ Vouchers already posted stay in Tally (a code rollback cannot undo that). Before
 | Agent `npm test` | 11 / 11 (the runner reports 12: it also counts `test/mocks.mjs`) |
 | Frontend vitest / `tsc` / build | 84 files, 924 tests / clean / OK |
 | Route table, old vs new (reflection) | 208 existing routes identical (order, roles, capabilities); 14 added, all `/tally-agent` and `/tally-sync` |
-| Deploy check on production's schema (rebuilt from `prod_schema_structure_2026-09-21.sql` + 13 later migrations) | pre: all PASS (every column the sync reads, in 18 tables); migration applies; post: all PASS |
+| Deploy check on production's schema (rebuilt from `prod_schema_structure_2026-09-21.sql` + 13 later migrations) | pre: 26 PASS (every column the sync reads, in 18 tables); migration applies; post: 43 PASS after the ledger row (before it: one WARN naming B3); an altered enum or column type is reported as FAIL |
 | `backup_before_release.sh` / `apply_migration.sh` on a scratch app root (database password containing `'` `"` `#` `\` `;` and a space) | backup: dump restores (64/64 tables), checks and manifest OK, mode 700, no option file left, no credential printed; a wrong password stops it with mysqldump's error / migration: applies, re-run changes nothing, refuses another file and a modified copy |
 | `install_backend.sh` on a copy of production's code (`a7c1a7b`) | 14 files in the §2 order, `routes.php` last; the result is byte-identical to the release source; a re-run changes nothing; refuses a changed baseline file or an unexpected new file, changing nothing |
 | `install_frontend.sh` on a scratch web root holding the 26 expected names | `assets` copies 127 (mode 644 even under umask 077), a re-run copies 0, an interrupted copy resumes; refuses a file with other bytes or a missing expected file; `verify-https` (local web server) passes 81 files and catches a corrupted one; `index` refuses a different live `index.html` or a missing asset, otherwise switches atomically |

@@ -134,8 +134,10 @@ if ($phase === 'pre' && $present === []) {
         $have = cols($table);
         $wrong = [];
         foreach ($columns as $c => $type) {
-            // MariaDB reports int(11) / smallint(6); the display width is irrelevant.
-            $got = isset($have[$c]) ? preg_replace('/^(int|smallint)\(\d+\)/', '$1', strtolower((string) $have[$c]['t'])) : null;
+            // Type names compared in lower case, enum values exactly as written; MariaDB's int(11) / smallint(6) display
+            // width is irrelevant.
+            $got = isset($have[$c]) ? preg_replace('/^(int|smallint)\(\d+\)/', '$1',
+                (string) preg_replace_callback('/^[a-z]+/i', static fn (array $m): string => strtolower($m[0]), (string) $have[$c]['t'])) : null;
             if ($got !== $type) {
                 $wrong[] = "$c=" . ($got ?? 'missing') . " (want $type)";
             }
