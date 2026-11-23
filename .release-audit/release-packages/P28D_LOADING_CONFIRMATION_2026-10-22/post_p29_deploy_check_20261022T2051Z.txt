@@ -1,0 +1,77 @@
+2026-10-22 20:51:19 UTC
+FAIL  installed backend files = package (8)
+FAIL  whole live src/ = expected after P28d (102 files; differences: 4)
+PASS  installed files readable by the web server (mode o+r; unreadable: 0)
+PASS  no staging leftovers (*.p28d.tmp: 0)
+PASS  public_html/index.php unchanged (52bb17d4…)
+FAIL  live index.html = P28d a8335be9e7b9ebef…
+PASS  no previously deployed public_html file removed (0)
+PASS  orders                       before 2194, now 2194 (may only grow through normal use)
+PASS  invoices                     before 1973, now 1973 (may only grow through normal use)
+PASS  order_items                  before 5538, now 5538 (may only grow through normal use)
+PASS  payments                     before 5, now 5 (may only grow through normal use)
+PASS  credit_notes                 before 0, now 0 (may only grow through normal use)
+PASS  stock_movements              before 5500, now 5500 (may only grow through normal use)
+PASS  delivery_rejection_returns   before 0, now 0 (may only grow through normal use)
+PASS  trip_return_expectations     before 0, now 0 (may only grow through normal use)
+PASS  vehicle_plans                before 20, now 20 (may only grow through normal use)
+PASS  schema_migrations            before 32, now 33 (must be before + 1 (M14))
+PASS  M14 present: 3 tables, 7 columns, LOADED_CONFIRMED basis, ledger row
+PASS  loading gate is live (go-live 2026-10-22 19:19:15.725 UTC; latest control-log entry records it)
+PASS  database-level loading gate in place: trg_vp_loading_gate + trg_orders_loading_gate
+PASS  no emergency bypass window exists (the deployment never enables it)
+PASS  P28b/P28c control values unchanged (2026-10-18 04:40:03.111 / ACTIVE / DISABLED)
+PASS  existing plans unchanged by the deployment (20 of 20); none dispatched before go-live has loading evidence (no backfill)
+FAIL  HTTP GET / -> 200, body = index.html a8335be9e7b9ebef…
+PASS  HTTP GET of entry files + every new asset (65): 200 with the package's bytes (failures: 0)
+PASS  HTTP new P28d route without sign-in -> 401 (registered, protected) [401]
+PASS  HTTP dispatch without sign-in -> 401 [401]
+SERVER CHECK: FAILED — see RECOVERY.md (tools/9_rollback.sh only while no P28d record exists)
+--- live src vs P28d expected (per file):
+join: /dev/fd/63: No such file or directory
+join: /dev/fd/63: No such file or directory
+matching P28d hashes: 0
+97b00049dde9889f
+database time (UTC): 2026-10-22 20:51:23.095
+loading gate:        live since 2026-10-22 19:19:15.725 UTC
+emergency bypass:    OFF
+windows ever: 0 · dispatches that used a window: 0
+--- per-file comparison (bash) 20:51:42Z
+DIFF src/Domain/ShopOrderReportService.php live=99783de9 p28d=MISSING
+DIFF src/Http/Controllers/ShopOrderReportController.php live=7b55a36f p28d=MISSING
+DIFF src/routes.php live=05dd55a2 p28d=6f0b080e
+files matching P28d hashes: 101 of 102 · live PHP files: 104
+P28d's 8 deployed files:
+  src/Domain/OrderService.php live=8973eccf p28d=8973eccf SAME
+  src/Domain/TripLoadingService.php live=292eaa57 p28d=292eaa57 SAME
+  src/Domain/TripStockReconciliationService.php live=a2c9e548 p28d=a2c9e548 SAME
+  src/Domain/VehiclePlanService.php live=1d83bc62 p28d=1d83bc62 SAME
+  src/Http/Controllers/TripLoadingController.php live=02c84b5b p28d=02c84b5b SAME
+  src/Http/Controllers/TripStockReconciliationController.php live=74ea1148 p28d=74ea1148 SAME
+  src/Http/Controllers/VehiclePlanController.php live=84e1586b p28d=84e1586b SAME
+  src/routes.php live=05dd55a2 p28d=6f0b080e CHANGED
+--- routes.php: P28d package -> live (diff)
+43a44
+> use App\Http\Controllers\ShopOrderReportController;
+430a432,441
+> 
+> // ---- Shop-wise Order Report (P29) --------------------------------------
+> // SUPER_ADMIN only (re-checked in ShopOrderReportController and ShopOrderReportService); tenant from the session
+> // only, a shop of another company is "not found". Entirely read-only: no table is written, not even an audit row.
+> // Screen and both downloads read through ShopOrderReportService, so their figures cannot differ.
+> $shopOrders = new ShopOrderReportController();
+> $router->get('/reports/shop-orders/shops', [$shopOrders, 'shops'], ['SUPER_ADMIN']);
+> $router->get('/reports/shop-orders', [$shopOrders, 'report'], ['SUPER_ADMIN']);
+> $router->get('/reports/shop-orders/summary.xlsx', [$shopOrders, 'summaryExport'], ['SUPER_ADMIN']);
+> $router->get('/reports/shop-orders/details.xlsx', [$shopOrders, 'detailsExport'], ['SUPER_ADMIN']);
+diff exit=1
+P28d routes in live routes.php:
+159:$router->post('/vehicle-plans/{id}/dispatch', [$vehiclePlans, 'dispatch'], ['SUPER_ADMIN']);
+163:$router->get('/vehicle-plans/{id}/loading-checks', [new TripLoadingController(), 'show'], ['SUPER_ADMIN']);
+164:$router->post('/vehicle-plans/{id}/loading-checks', [new TripLoadingController(), 'record'], ['SUPER_ADMIN']);
+--- P28d tools/9_rollback.sh guard lines:
+3:# dispatch, no expected return recorded on confirmed loading); no override. Switches the loading gate off (logged), then
+14:[ "$recs" = 0 ] || { echo "REFUSED: P28d records exist (loading checks, bypass windows or confirmed dispatches). Keep P28d and fix forward (RECOVERY.md)." >&2; exit 4; }
+15:(cd "$BK" && sha256sum -c --quiet BACKUP_SHA256SUMS) || { echo "REFUSED: backup checksum mismatch" >&2; exit 2; }
+16:is_old_index "$(h16 "$BK/index.html.bak_before_p28d")" || { echo "REFUSED: backup index is neither the P28c nor the P28c1 build" >&2; exit 2; }
+29:n=$(src_diff "$PKG/backend/EXPECTED_PRODUCTION_SRC.sha256"); [ "$n" = 0 ] || { echo "FAILED: src/ is not the P28c state ($n differences)" >&2; exit 5; }

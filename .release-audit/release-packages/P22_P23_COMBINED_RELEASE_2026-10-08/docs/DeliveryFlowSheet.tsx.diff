@@ -1,0 +1,50 @@
+--- baseline/apps/web/src/components/driver/DeliveryFlowSheet.tsx	2026-10-02 09:29:37
++++ tree/apps/web/src/components/driver/DeliveryFlowSheet.tsx	2026-10-07 22:32:36
+@@ -1,8 +1,9 @@
+ import { formatCurrency } from '@sfa/shared';
+ import { useMutation } from '@tanstack/react-query';
+-import { ArrowLeft, Banknote, CheckCircle2, ClipboardList, Landmark, PackageCheck, PackageMinus, PackageX, Smartphone, Wallet } from 'lucide-react';
++import { ArrowLeft, Banknote, CheckCircle2, ClipboardList, Landmark, LifeBuoy, PackageCheck, PackageMinus, PackageX, Smartphone, Wallet } from 'lucide-react';
+ import * as React from 'react';
+ import { toast } from 'sonner';
++import { AskSadmsPanel } from '@/components/assistant/AskSadms';
+ import { Badge, Button, Field, Input, Select } from '@/components/ui';
+ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+ import { DeliveryPhotoCapture, type CapturedPhoto } from '@/components/driver/DeliveryPhotoCapture';
+@@ -71,6 +72,9 @@
+ }
+ 
+ export function DeliveryFlowSheet({ planId, order, retailerName, open, onOpenChange, onCompleted }: DeliveryFlowSheetProps) {
++  // P22 — SADMS Help Assistant as a layer over this sheet: the sheet stays mounted, so quantities, reason, payment and
++  // proof entries are kept exactly as they were when help is closed.
++  const [helpOpen, setHelpOpen] = React.useState(false);
+   const [step, setStep] = React.useState<Step>('choose');
+   const [history, setHistory] = React.useState<Step[]>([]);
+   const [outcome, setOutcome] = React.useState<DeliveryOutcome | null>(null);
+@@ -406,6 +410,8 @@
+         size="md"
+         aria-describedby={undefined}
+         onInteractOutside={(e) => e.preventDefault()}
++        // Escape closes the help layer first, never the delivery behind it.
++        onEscapeKeyDown={(e) => { if (helpOpen) { e.preventDefault(); setHelpOpen(false); } }}
+         className={cn(
+           // Phones: a full-height sheet below any notification band (P20). Wider screens: the normal centred dialog.
+           'max-sm:left-0 max-sm:right-0 max-sm:bottom-0 max-sm:top-[var(--toast-reserve,0px)] max-sm:w-full max-sm:max-w-none',
+@@ -423,6 +429,9 @@
+             <DialogTitle className="truncate text-base">{titles[step]}</DialogTitle>
+             <DialogDescription className="truncate text-xs">{order.orderNumber} · {retailerName}</DialogDescription>
+           </div>
++          <Button variant="ghost" size="sm" className="ml-auto h-11 shrink-0 gap-1.5 px-2" onClick={() => setHelpOpen(true)} aria-label="SADMS Help Assistant" data-testid="delivery-help">
++            <LifeBuoy className="size-5" /> <span className="max-[380px]:sr-only">Help</span>
++          </Button>
+         </div>
+ 
+         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4">
+@@ -662,6 +671,7 @@
+         </div>
+ 
+         {footer && <div className="shrink-0 border-t border-border bg-card px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">{footer}</div>}
++        <AskSadmsPanel open={helpOpen} onClose={() => setHelpOpen(false)} embedded={{ route: `/my-deliveries/${planId}`, orderId: order.orderId }} />
+       </DialogContent>
+     </Dialog>
+   );

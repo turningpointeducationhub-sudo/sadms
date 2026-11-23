@@ -1,0 +1,21 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P29_shop_order_report/tree/apps/api-php/src/Http/Controllers/ShopOrderReportController.php	2026-10-23 00:51:00
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P29a_shop_selector_all_retailers/tree/apps/api-php/src/Http/Controllers/ShopOrderReportController.php	2026-10-23 09:21:30
+@@ -36,7 +36,18 @@
+         Auth::requireRole('SUPER_ADMIN');
+         $search = $request->query('search');
+         $shopId = $request->query('shopId');
++        $page = $request->query('page');
+ 
++        // P29a: with ?page= the selector gets one alphabetical page of ALL the company's shops plus the total. Without it,
++        // the earlier contract (an array: up to 20 matches, or the one shop for ?shopId=) is kept for the P29 screen.
++        if (is_string($page) && $page !== '' && !(is_string($shopId) && $shopId !== '')) {
++            if (!ctype_digit($page)) {
++                throw \App\Core\HttpException::validation(['page' => ['Invalid page.']]);
++            }
++            $perPage = $request->query('perPage');
++            Response::json(Report::shopsPage(is_string($search) ? $search : '', (int) $page, is_string($perPage) && ctype_digit($perPage) ? (int) $perPage : 50));
++        }
++
+         Response::json(Report::searchShops(is_string($search) ? $search : '', 20, is_string($shopId) && $shopId !== '' ? $shopId : null));
+     }
+ 

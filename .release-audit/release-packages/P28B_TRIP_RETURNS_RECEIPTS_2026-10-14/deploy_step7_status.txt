@@ -1,0 +1,6 @@
+go-live (UTC): 2026-10-18 04:40:03.111
+writes:        ACTIVE
+legacy cancellation exception: DISABLED
+changed:       2026-10-18 04:40:03.111
+  log 2026-10-18 04:40:03.111  go_live_at: - -> 2026-10-18 04:40:03.111000  "P28b backend installed"  (tools/4_install_backend.sh by u339720665)
+exit=0

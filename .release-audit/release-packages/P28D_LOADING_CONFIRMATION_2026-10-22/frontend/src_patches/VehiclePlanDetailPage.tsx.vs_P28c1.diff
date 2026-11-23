@@ -1,0 +1,128 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28c1_return_dialog_wording/tree/apps/web/src/pages/VehiclePlanDetailPage.tsx	2026-10-13 15:25:33
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28d_loading_confirmation/tree/apps/web/src/pages/VehiclePlanDetailPage.tsx	2026-10-22 23:38:00
+@@ -12,8 +12,9 @@
+ import { DeliveryProgressSummary } from '@/components/vehiclePlans/DeliveryProgressSummary';
+ import { DeliveryRouteSection } from '@/components/vehiclePlans/DeliveryRouteSection';
+ import { EligibleOrdersPicker } from '@/components/vehiclePlans/EligibleOrdersPicker';
++import { ageText, BypassWarning, LoadingCheckCard, loadingQueryKey, useLoadingState } from '@/components/vehiclePlans/LoadingCheckSection';
+ import { PodEvidenceViewer, PodStatusBadge } from '@/components/vehiclePlans/PodEvidenceViewer';
+-import { TripStockReconciliationSection } from '@/components/vehiclePlans/TripStockReconciliationSection';
++import { formatUtcAsIst, TripStockReconciliationSection } from '@/components/vehiclePlans/TripStockReconciliationSection';
+ import {
+   Badge, Button, Card, CardContent, CardHeader, CardTitle, Column, DataTable, EmptyState,
+   ErrorState, LoadingBlock, PageHeader, StatCard,
+@@ -75,6 +76,9 @@
+   const [cancelReason, setCancelReason] = React.useState('');
+   const [completePlanOpen, setCompletePlanOpen] = React.useState(false);
+ 
++  // P28d — one retry key per opening of the dispatch dialog: a resent request is answered, never executed twice.
++  const dispatchKeyRef = React.useRef<string>(crypto.randomUUID());
++
+   const detail = useQuery({
+     queryKey: ['vehicle-plans', id],
+     queryFn: () => apiGet<VehiclePlanDetail>(`/vehicle-plans/${id}`),
+@@ -142,8 +146,17 @@
+     onError: (error) => { toast.error(parseApiError(error).message); setPlanConfirmOpen(false); },
+   });
+ 
++  // P28d — loading state (null from a backend without loading confirmation: dispatch then works exactly as before).
++  const planStatus = detail.data?.status;
++  const loading = useLoadingState(id, planStatus === 'PLANNED' || planStatus === 'DISPATCHED' || planStatus === 'COMPLETED');
++  const loadingState = loading.data ?? null;
++
+   const dispatch = useMutation({
+-    mutationFn: () => apiPost(`/vehicle-plans/${id}/dispatch`),
++    mutationFn: (opts: { emergencyBypass?: boolean } = {}) => (loadingState ? apiPost(`/vehicle-plans/${id}/dispatch`, {
++      idempotencyKey: dispatchKeyRef.current,
++      loadingCheckId: opts.emergencyBypass ? undefined : (loadingState.activeCheck?.id ?? undefined),
++      emergencyBypass: opts.emergencyBypass ? true : undefined,
++    }) : apiPost(`/vehicle-plans/${id}/dispatch`)),
+     onSuccess: async () => {
+       toast.success('Vehicle dispatched.');
+       await invalidate();
+@@ -153,9 +166,14 @@
+       // the ['orders', ...] cache, which nothing above touches, so it would
+       // otherwise keep showing pre-dispatch data until a manual reload.
+       await queryClient.invalidateQueries({ queryKey: ['orders'] });
++      await queryClient.invalidateQueries({ queryKey: loadingQueryKey(id) });
+       setDispatchConfirmOpen(false);
+     },
+-    onError: (error) => { toast.error(parseApiError(error).message); setDispatchConfirmOpen(false); },
++    onError: async (error) => {
++      toast.error(parseApiError(error).message);
++      setDispatchConfirmOpen(false);
++      await queryClient.invalidateQueries({ queryKey: loadingQueryKey(id) });
++    },
+   });
+ 
+   const reopen = useMutation({
+@@ -186,6 +204,11 @@
+   const isDispatched = plan.status === 'DISPATCHED';
+   const isCompleted = plan.status === 'COMPLETED';
+   const canCancel = isDraft || isPlanned;
++  // P28d — after the loading gate's go-live, Dispatch needs the current Matched check (or the emergency bypass in force).
++  const dispatchBlocked = Boolean(loadingState?.dispatchRequiresCheck && !loadingState.dispatchable && !loadingState.bypass);
++  const activeCheck = loadingState?.activeCheck ?? null;
++  const checkApplies = Boolean(activeCheck && activeCheck.applies);
++  const openDispatch = () => { dispatchKeyRef.current = crypto.randomUUID(); setDispatchConfirmOpen(true); };
+ 
+   function moveOrder(index: number, direction: -1 | 1) {
+     const orderIds = plan!.orders.map((o) => o.orderId);
+@@ -329,7 +352,8 @@
+             {isPlanned && (
+               <>
+                 <Button variant="outline" onClick={() => setReopenConfirmOpen(true)}>Reopen to Draft</Button>
+-                <Button onClick={() => setDispatchConfirmOpen(true)} disabled={dispatch.isPending}>Dispatch Vehicle</Button>
++                <Button onClick={openDispatch} disabled={dispatch.isPending || dispatchBlocked}
++                  title={dispatchBlocked ? (loadingState?.dispatchBlockedReason ?? undefined) : undefined}>Dispatch Vehicle</Button>
+               </>
+             )}
+             {isDispatched && (
+@@ -351,6 +375,9 @@
+ 
+       {isCompleted && <CompletedPlanSummary plan={plan} />}
+ 
++      {/* P28d — loading check before dispatch; after dispatch, what was recorded about loading. */}
++      {loadingState && (isPlanned || isDispatched || isCompleted) && <div className="mb-4"><LoadingCheckCard planId={plan.id} state={loadingState} /></div>}
++
+       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+         <Card className="lg:col-span-2">
+           <CardHeader><CardTitle>Plan Details</CardTitle></CardHeader>
+@@ -530,13 +557,34 @@
+             {plan.capacity.volumeOverCapacity && <p className="font-medium text-destructive">⚠ Volume capacity exceeded</p>}
+             {plan.summary.orderCount > 30 && (
+               <p className="font-medium text-amber-600">Large vehicle plan. Dispatch may take longer to complete.</p>
++            )}
++            {loadingState && loadingState.dispatchRequiresCheck && (
++              <div className="mt-2 space-y-1.5 border-t border-border pt-2">
++                {activeCheck && checkApplies ? (
++                  <>
++                    <div><span className="text-muted-foreground">Loading check: </span>{activeCheck.label} · matched · {activeCheck.lineCount} line(s)</div>
++                    <div><span className="text-muted-foreground">Confirmed by: </span>{activeCheck.checkedByName ?? '—'}, {formatUtcAsIst(activeCheck.checkedAt)}</div>
++                    <div><span className="text-muted-foreground">Age: </span>checked {ageText(activeCheck.checkedAt)}</div>
++                    <p className="text-xs text-muted-foreground">If the plan or any quantity changed since {activeCheck.label}, dispatch is refused and you are asked to check loading again.</p>
++                  </>
++                ) : (
++                  <p className="font-medium text-destructive">{loadingState.dispatchBlockedReason ?? 'No current Matched loading check.'}</p>
++                )}
++                {loadingState.bypass && !checkApplies && <BypassWarning bypass={loadingState.bypass} />}
++              </div>
+             )}
+           </DialogBody>
+           <DialogFooter>
+             <Button variant="outline" onClick={() => setDispatchConfirmOpen(false)} disabled={dispatch.isPending}>Cancel</Button>
+-            <Button loading={dispatch.isPending} disabled={dispatch.isPending} onClick={() => dispatch.mutate()}>
+-              Dispatch Vehicle
+-            </Button>
++            {loadingState?.bypass && loadingState.dispatchRequiresCheck && !checkApplies ? (
++              <Button variant="destructive" loading={dispatch.isPending} disabled={dispatch.isPending} onClick={() => dispatch.mutate({ emergencyBypass: true })}>
++                Dispatch under emergency bypass
++              </Button>
++            ) : (
++              <Button loading={dispatch.isPending} disabled={dispatch.isPending || dispatchBlocked} onClick={() => dispatch.mutate({})}>
++                Dispatch Vehicle
++              </Button>
++            )}
+           </DialogFooter>
+         </DialogContent>
+       </Dialog>

@@ -77,6 +77,15 @@ function drSeedBase(): void
     foreach (($returnTablesExist ? ['delivery_return_reconsumptions', 'delivery_rejection_returns'] : []) as $table) {
         Database::run("DELETE FROM `$table`");
     }
+    // P28b — trip_return_expectations (written by Complete Plan) references vehicle_plan_orders/orders/order_items,
+    // all deleted below; cleared right after the return records that reference it. Guarded like the tables above.
+    if ((int) Database::scalar("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'trip_return_expectations'") > 0) {
+        Database::run('DELETE FROM trip_return_expectations');
+        // P28b control row back to a fresh M12 (go-live not recorded, writes active, legacy exception disabled).
+        if ((int) Database::scalar("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'trip_reconciliation_control'") > 0) {
+            Database::run('REPLACE INTO trip_reconciliation_control (id) VALUES (1)');
+        }
+    }
 
     foreach ([
         // Vehicle Planning Phase 7E2C — deleted first, same RESTRICT-FK

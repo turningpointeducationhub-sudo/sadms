@@ -1,0 +1,22 @@
+started 2026-10-15T06:26:09Z
+BACKUP=/home/u339720665/sadms_release_backups/pre_p28a_20261015_062609Z
+ 
+1007 BACKUP_SHA256SUMS
+159 business_counts_before.tsv
+5654382 db_full.sql.gz
+1192 index.html.bak_before_p28a
+492515 public_html_sha256_before.txt
+4096 replaced_files
+0 return_records_before.tsv
+603166 src.tar.gz
+backup checksums ok
+orders	1876
+invoices	1636
+order_items	4777
+payments	5
+credit_notes	0
+stock_movements	4620
+delivery_rejection_returns	0
+delivery_events	14
+schema_migrations	30
+exit 0

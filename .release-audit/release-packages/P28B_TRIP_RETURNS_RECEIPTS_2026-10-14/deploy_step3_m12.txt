@@ -1,0 +1,11 @@
+applying M12 (5dce559529c442ba…) to u339720665_sadms
+table trip_return_expectations: 1
+new columns: 5
+unique key uq_drr_idem_source columns: 4
+trigger trg_drr_source_id: 1
+records with source_id filled: 0 of 0
+control row: go-live not recorded, writes ACTIVE, legacy exception DISABLED
+ledger total: 31
+EXPECTED: table 1 · new columns 5 · unique key columns 4 · trigger 1 · every record filled · control row: go-live not recorded, writes ACTIVE, legacy exception DISABLED · ledger total 31
+exit=0
+04:39:50

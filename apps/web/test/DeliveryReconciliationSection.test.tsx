@@ -1084,7 +1084,7 @@ describe('DeliveryReconciliationSection — Receive Rejected Return (Vehicle Pla
     await user.type(qtyInputs[0], '2');
     await user.selectOptions(dispositionSelects[0], 'RESTOCK');
     await user.type(qtyInputs[1], '1');
-    await user.selectOptions(dispositionSelects[1], 'WRITTEN_OFF');
+    await user.selectOptions(dispositionSelects[1], 'DAMAGED_RECEIVED');
     await user.type(screen.getByPlaceholderText(returnReasonPlaceholder), 'Both events resolved');
     await user.click(screen.getByRole('button', { name: /^receive rejected return$/i }));
     await new Promise((r) => setTimeout(r, 0));
@@ -1093,7 +1093,7 @@ describe('DeliveryReconciliationSection — Receive Rejected Return (Vehicle Pla
     const payload = apiPost.mock.calls[0][1];
     expect(payload.items).toEqual(expect.arrayContaining([
       { deliveryEventItemId: 'dei-A', returnQty: '2', disposition: 'RESTOCK' },
-      { deliveryEventItemId: 'dei-B', returnQty: '1', disposition: 'WRITTEN_OFF' },
+      { deliveryEventItemId: 'dei-B', returnQty: '1', disposition: 'DAMAGED_RECEIVED' },
     ]));
     expect(payload.items).toHaveLength(2);
   });
@@ -1120,24 +1120,30 @@ describe('DeliveryReconciliationSection — Receive Rejected Return (Vehicle Pla
     );
   });
 
-  it('71. TEST — WRITEOFF: qty 2, WRITTEN_OFF — payload exact', async () => {
+  it('71. TEST — P28c: Write Off is no longer offered; the dialog points to Declare Shortage on the trip', async () => {
     const user = userEvent.setup();
     apiGet.mockResolvedValue(returnableFixture());
-    apiPost.mockResolvedValue({});
     setup();
 
     await openReturnDialog(user);
-    await user.type(await screen.findByLabelText(/receive quantity for आटा/i), '2');
-    await user.selectOptions(screen.getByLabelText(/disposition for आटा/i), 'WRITTEN_OFF');
-    await user.type(screen.getByPlaceholderText(returnReasonPlaceholder), 'Damaged beyond resale');
-    await user.click(screen.getByRole('button', { name: /^receive rejected return$/i }));
-    await new Promise((r) => setTimeout(r, 0));
-
-    const payload = apiPost.mock.calls[0][1];
-    expect(payload.items).toEqual([{ deliveryEventItemId: 'dei1', returnQty: '2', disposition: 'WRITTEN_OFF' }]);
+    const select = await screen.findByLabelText(/disposition for आटा/i) as HTMLSelectElement;
+    expect([...select.options].map((o) => o.value)).toEqual(['', 'RESTOCK', 'DAMAGED_RECEIVED']);
+    expect(screen.getByText(/Goods not back\?/).textContent).toMatch(/Declare a shortage.*Trip Stock Reconciliation/);
   });
 
-  it('72. TEST — MIXED REQUEST: one row RESTOCK, another WRITTEN_OFF — one POST, one idempotency key', async () => {
+  it('71b. TEST — P28c1: the dialog introduction no longer offers resolving goods by writing them off', async () => {
+    const user = userEvent.setup();
+    apiGet.mockResolvedValue(returnableFixture());
+    setup();
+
+    await openReturnDialog(user);
+    const intro = screen.getByText(/Record rejected goods that have physically returned/).textContent ?? '';
+    expect(intro).toMatch(/restocked, or held as damaged/);
+    expect(intro).toMatch(/Goods that have not come back are not recorded here/);
+    expect(intro).not.toMatch(/written off|without returning/i);
+  });
+
+  it('72. TEST — MIXED REQUEST: one row RESTOCK, another DAMAGED_RECEIVED (P28c: no Write Off) — one POST, one idempotency key', async () => {
     const user = userEvent.setup();
     apiGet.mockResolvedValue(twoEventFixture());
     apiPost.mockResolvedValue({});
@@ -1149,7 +1155,7 @@ describe('DeliveryReconciliationSection — Receive Rejected Return (Vehicle Pla
     await user.type(qtyInputs[0], '2');
     await user.selectOptions(dispositionSelects[0], 'RESTOCK');
     await user.type(qtyInputs[1], '1');
-    await user.selectOptions(dispositionSelects[1], 'WRITTEN_OFF');
+    await user.selectOptions(dispositionSelects[1], 'DAMAGED_RECEIVED');
     await user.type(screen.getByPlaceholderText(returnReasonPlaceholder), 'Mixed resolution');
     await user.click(screen.getByRole('button', { name: /^receive rejected return$/i }));
     await new Promise((r) => setTimeout(r, 0));
@@ -1305,7 +1311,7 @@ describe('DeliveryReconciliationSection — Receive Rejected Return (Vehicle Pla
     const key1 = apiPost.mock.calls[0][1].idempotencyKey;
     const uuidCallsBeforeEdit = uuidSpy.mock.calls.length;
 
-    await user.selectOptions(dispositionSelect, 'WRITTEN_OFF');
+    await user.selectOptions(dispositionSelect, 'DAMAGED_RECEIVED');
     expect(uuidSpy.mock.calls.length).toBe(uuidCallsBeforeEdit + 1);
 
     apiPost.mockResolvedValueOnce({});
@@ -1314,7 +1320,7 @@ describe('DeliveryReconciliationSection — Receive Rejected Return (Vehicle Pla
 
     const key2 = apiPost.mock.calls[1][1].idempotencyKey;
     expect(key2).not.toBe(key1);
-    expect(apiPost.mock.calls[1][1].items[0].disposition).toBe('WRITTEN_OFF');
+    expect(apiPost.mock.calls[1][1].items[0].disposition).toBe('DAMAGED_RECEIVED');
     uuidSpy.mockRestore();
   });
 
@@ -1720,5 +1726,237 @@ describe('DeliveryReconciliationSection — Receive Rejected Return (Vehicle Pla
     apiGet.mockResolvedValue(capOrder(undefined));
     setup();
     expect(await screen.findByRole('button', { name: 'Close Remaining Quantity' })).toBeInTheDocument();
+  });
+});
+
+describe('DeliveryReconciliationSection — P26 remediation (findings G2 and L-02)', () => {
+  beforeEach(() => {
+    apiGet.mockReset();
+    apiPost.mockReset();
+    fetchAdminPodEvidenceByOrder.mockReset();
+    fetchEvidenceImageUrl.mockReset();
+    fetchEvidenceImageUrl.mockResolvedValue('blob:mock-url');
+  });
+
+  // First-trip "Cancel Delivery": order still DISPATCHED, nothing delivered (OPEN), everything pending return,
+  // one FAILED attempt recorded, trip COMPLETED.
+  const firstTripCancelled = (overrides: Partial<DeliveryReconciliation> = {}) => reconciliation({
+    orderStatus: 'DISPATCHED', deliveryProgress: 'OPEN', resolutionState: 'OPEN',
+    deliveredQtyTotal: 0, remainingQtyTotal: 10,
+    items: [{
+      orderItemId: 'item1', productName: 'आटा', sku: 'SKU-1', unit: 'KG',
+      orderedQty: 10, cumulativeDeliveredQty: 0, cumulativeRejectedQty: 10,
+      activeClosedQty: 0, remainingQty: 10, unresolvedPendingReturnQty: 10, dataInconsistent: false,
+    }],
+    attempts: [{
+      eventId: 'ev1', eventType: 'FAILED', occurredAt: '2026-10-12T10:00:00.000Z',
+      driverName: 'Suresh Kumar', driverCode: 'DRV-1', vehiclePlanId: 'vpA', vehiclePlanNumber: 'VP/2026-27/00001',
+      recipientName: null, notes: null, failureReason: 'SHOP_CLOSED',
+      items: [{
+        deliveryEventItemId: 'dei1', orderItemId: 'item1', productName: 'आटा', deliveredQty: 0, rejectedQty: 10,
+        rejectionReason: 'Shop closed', returnStatus: 'PENDING_RETURN', pendingReturnQty: 10,
+      }],
+    }],
+    activeVehiclePlanId: 'vpA', activeVehiclePlanNumber: 'VP/2026-27/00001', activeVehiclePlanStatus: 'COMPLETED',
+    ...overrides,
+  });
+
+  it('P26-L02a. first-trip Cancel Delivery, trip COMPLETED: Close and Release are both offered', async () => {
+    apiGet.mockResolvedValue(firstTripCancelled());
+    setup();
+
+    expect(await screen.findByRole('button', { name: /^close remaining quantity$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /release remaining for re-planning/i })).toBeInTheDocument();
+  });
+
+  it('P26-L02b. same order while its trip is still DISPATCHED: neither is offered', async () => {
+    apiGet.mockResolvedValue(firstTripCancelled({ activeVehiclePlanStatus: 'DISPATCHED' }));
+    setup();
+
+    await screen.findByText('Delivery Reconciliation');
+    expect(screen.queryByRole('button', { name: /^close remaining quantity$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /release remaining for re-planning/i })).not.toBeInTheDocument();
+  });
+
+  it('P26-L02c. a DISPATCHED order with no recorded attempt: neither is offered (unchanged)', async () => {
+    apiGet.mockResolvedValue(firstTripCancelled({ attempts: [] }));
+    setup();
+
+    await screen.findByText('Delivery Reconciliation');
+    expect(screen.queryByRole('button', { name: /^close remaining quantity$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /release remaining for re-planning/i })).not.toBeInTheDocument();
+  });
+
+  it('P26-G2a. a CANCELLED order with goods pending return: no Receive Rejected Return button, and the reason is shown', async () => {
+    apiGet.mockResolvedValue(firstTripCancelled({ orderStatus: 'CANCELLED' }));
+    setup();
+
+    expect(await screen.findByText(/full quantity was already returned to stock/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^receive rejected return$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^close remaining quantity$/i })).not.toBeInTheDocument();
+  });
+
+  it('P26-G2b. the same goods on a still-DISPATCHED order keep the Receive Rejected Return button', async () => {
+    apiGet.mockResolvedValue(firstTripCancelled());
+    setup();
+
+    expect(await screen.findByRole('button', { name: /^receive rejected return$/i })).toBeInTheDocument();
+    expect(screen.queryByText(/full quantity was already returned to stock/i)).not.toBeInTheDocument();
+  });
+});
+
+describe('DeliveryReconciliationSection — P28a whole-unit rule and units on Receive Rejected Return', () => {
+  beforeEach(() => {
+    apiGet.mockReset();
+    apiPost.mockReset();
+    fetchAdminPodEvidenceByOrder.mockReset();
+    fetchEvidenceImageUrl.mockReset();
+    fetchEvidenceImageUrl.mockResolvedValue('blob:mock-url');
+  });
+
+  const bagFixture = (pending = 3) => reconciliation({
+    items: [{
+      orderItemId: 'item1', productName: 'Atta 25 KG', sku: 'SKU-B', unit: 'BAG', unitDecimals: 0,
+      orderedQty: 4, cumulativeDeliveredQty: 1, cumulativeRejectedQty: 3,
+      activeClosedQty: 0, remainingQty: 3, unresolvedPendingReturnQty: pending, dataInconsistent: false,
+    }],
+    attempts: [{
+      eventId: 'ev1', eventType: 'DELIVERED', occurredAt: '2026-09-08T10:00:00.000Z',
+      driverName: 'Suresh Kumar', driverCode: 'DRV-1', vehiclePlanId: 'vp1', vehiclePlanNumber: 'VP/2026-27/00007',
+      recipientName: null, notes: null, failureReason: null,
+      items: [{
+        deliveryEventItemId: 'dei1', orderItemId: 'item1', productName: 'Atta 25 KG', deliveredQty: 1, rejectedQty: 3,
+        rejectionReason: 'Customer refused', returnStatus: 'PENDING_RETURN', pendingReturnQty: pending,
+      }],
+    }],
+  });
+
+  async function enter(user: ReturnType<typeof userEvent.setup>, qty: string) {
+    await user.click(await screen.findByRole('button', { name: /^receive rejected return$/i }));
+    await user.type(await screen.findByLabelText(/receive quantity for atta 25 kg/i), qty);
+    await user.selectOptions(screen.getByLabelText(/disposition for atta 25 kg/i), 'RESTOCK');
+    await user.type(screen.getByPlaceholderText(/returned to warehouse in good condition/i), 'Counted');
+  }
+
+  it('P28a-1. 0.5 BAG is refused in the dialog with "whole numbers only"; Confirm disabled, nothing posted', async () => {
+    const user = userEvent.setup();
+    apiGet.mockResolvedValue(bagFixture());
+    setup();
+    await enter(user, '0.5');
+
+    expect(screen.getByText('BAG: whole numbers only')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^receive rejected return$/i, hidden: false })).toBeDisabled();
+    expect(apiPost).not.toHaveBeenCalled();
+  });
+
+  it('P28a-2. 2 BAG is accepted and posted as entered', async () => {
+    const user = userEvent.setup();
+    apiGet.mockResolvedValue(bagFixture());
+    apiPost.mockResolvedValue({});
+    setup();
+    await enter(user, '2');
+    const buttons = screen.getAllByRole('button', { name: /^receive rejected return$/i });
+    await user.click(buttons[buttons.length - 1]);
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(apiPost.mock.calls[0][1].items).toEqual([{ deliveryEventItemId: 'dei1', returnQty: '2', disposition: 'RESTOCK' }]);
+  });
+
+  it('P28a-3. a pending figure left fractional by history (1.5 BAG): the exact remainder is accepted', async () => {
+    const user = userEvent.setup();
+    apiGet.mockResolvedValue(bagFixture(1.5));
+    apiPost.mockResolvedValue({});
+    setup();
+    await enter(user, '1.5');
+
+    expect(screen.queryByText('BAG: whole numbers only')).not.toBeInTheDocument();
+  });
+
+  it('P28a-4. the pending column shows the unit', async () => {
+    const user = userEvent.setup();
+    apiGet.mockResolvedValue(bagFixture());
+    setup();
+    await user.click(await screen.findByRole('button', { name: /^receive rejected return$/i }));
+    const dialog = await screen.findByRole('dialog');
+
+    expect(within(dialog).getAllByText('BAG').length).toBeGreaterThan(0);
+  });
+
+  it('P28a-5. a historical fractional return is shown as recorded with an explanatory note', async () => {
+    apiGet.mockResolvedValue(reconciliation({
+      ...bagFixture(2.5),
+      returnHistory: [{
+        id: 'r1', deliveryEventItemId: 'dei1', orderItemId: 'item1', productId: 'p1', returnedQty: 0.5, disposition: 'RESTOCK',
+        reason: 'Older entry', receivedByUserName: 'Admin', createdAt: '2026-09-09T10:00:00.000Z', reversedAt: null,
+        stockMovementId: 'm1', reconsumedQty: 0, unconsumedQty: 0.5, breaksWholeUnitRule: true,
+      }],
+    }));
+    setup();
+
+    expect(await screen.findByText(/Recorded before whole-unit checking was added/)).toBeInTheDocument();
+    expect(screen.getByText(/Qty 0\.500 BAG/)).toBeInTheDocument();
+  });
+});
+
+describe('DeliveryReconciliationSection — P28b expected returns and damaged goods', () => {
+  beforeEach(() => {
+    apiGet.mockReset();
+    apiPost.mockReset();
+    fetchAdminPodEvidenceByOrder.mockReset();
+    fetchEvidenceImageUrl.mockReset();
+    fetchEvidenceImageUrl.mockResolvedValue('blob:mock-url');
+  });
+
+  const unattempted = () => reconciliation({
+    orderStatus: 'DISPATCHED', resolutionState: 'OPEN', deliveryProgress: 'PENDING', deliveredQtyTotal: 0, remainingQtyTotal: 10,
+    items: [{
+      orderItemId: 'item1', productName: 'आटा', sku: 'SKU-1', unit: 'KG', unitDecimals: 3,
+      orderedQty: 10, cumulativeDeliveredQty: 0, cumulativeRejectedQty: 0,
+      activeClosedQty: 0, remainingQty: 10, unresolvedPendingReturnQty: 10, dataInconsistent: false,
+    }],
+    attempts: [],
+    activeVehiclePlanStatus: 'COMPLETED',
+    expectedReturns: [{ tripReturnExpectationId: 'tre-1', orderItemId: 'item1', vehiclePlanId: 'vp1', vehiclePlanNumber: 'VP/2026-27/00007',
+      expectedQty: 10, pendingReturnQty: 10, recordedAt: '2026-10-13 14:10:00.000', basis: 'PLANNED_LOADING_NOT_RECORDED' }],
+  });
+
+  it('P28b-1. a never-attempted expected return is receivable from the order card and posts tripReturnExpectationId', async () => {
+    const user = userEvent.setup();
+    apiGet.mockResolvedValue(unattempted());
+    apiPost.mockResolvedValue({});
+    setup();
+    await user.click(await screen.findByRole('button', { name: /^receive rejected return$/i }));
+    expect((await screen.findAllByText(/never attempted/)).length).toBeGreaterThan(0);
+    await user.type(screen.getByLabelText(/receive quantity for आटा/i), '7');
+    await user.selectOptions(screen.getByLabelText(/disposition for आटा/i), 'DAMAGED_RECEIVED');
+    expect(screen.getByText(/held outside saleable stock/)).toBeInTheDocument();
+    await user.type(screen.getByPlaceholderText(/returned to warehouse in good condition/i), 'Counted');
+    const buttons = screen.getAllByRole('button', { name: /^receive rejected return$/i });
+    await user.click(buttons[buttons.length - 1]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(apiPost.mock.calls[0][1].items).toEqual([{ tripReturnExpectationId: 'tre-1', returnQty: '7', disposition: 'DAMAGED_RECEIVED' }]);
+  });
+
+  it('P28b-2. an unattempted DISPATCHED order with an expected return offers Close Remaining Quantity (trip completed)', async () => {
+    apiGet.mockResolvedValue(unattempted());
+    setup();
+    expect(await screen.findByRole('button', { name: 'Close Remaining Quantity' })).toBeInTheDocument();
+  });
+
+  it('P28b-3. damaged history rows read "Damaged — held"', async () => {
+    apiGet.mockResolvedValue(reconciliation({
+      returnHistory: [{ id: 'r1', deliveryEventItemId: null, tripReturnExpectationId: 'tre-1', orderItemId: 'item1', productId: 'p1', returnedQty: 1,
+        disposition: 'DAMAGED_RECEIVED', reason: 'Wet', receivedByUserName: 'Admin', createdAt: '2026-10-14T04:00:00.000Z', reversedAt: null,
+        stockMovementId: null, reconsumedQty: 0, unconsumedQty: 1 }],
+    }));
+    setup();
+    expect(await screen.findByText('Damaged — held')).toBeInTheDocument();
+  });
+
+  it('P28b-4. recovery mode: Receive Rejected Return is disabled with the pause message; the expected return stays visible', async () => {
+    apiGet.mockResolvedValue({ ...unattempted(), receiptsPausedMessage: 'Receiving goods is paused while trip stock reconciliation is checked.' });
+    setup();
+    expect(await screen.findByText(/Receiving goods is paused/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Receive Rejected Return' })).toBeDisabled();
   });
 });

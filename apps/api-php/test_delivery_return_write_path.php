@@ -128,7 +128,7 @@ check('38. partial return — RESTOCK 1.5 of 4 rejected: stock +1.5, pending 2.5
     assertSame('PENDING_RETURN', $eventItem['return_status'], 'roll-up stays PENDING_RETURN');
 });
 
-check('39. mixed disposition — RESTOCK 2 then WRITTEN_OFF 2: stock +2 total only, pending 0, RETURN_CONFIRMED', function () {
+check('39. mixed disposition — RESTOCK 2 then DAMAGED_RECEIVED 2 (P28c: no direct write-off): stock +2 total only, pending 0, RETURN_CONFIRMED', function () {
     drcSeedBase();
     $f = drrBaseFixture('t39');
     $stockBefore = stockQty($f['productId']);
@@ -137,7 +137,7 @@ check('39. mixed disposition — RESTOCK 2 then WRITTEN_OFF 2: stock +2 total on
         ['deliveryEventItemId' => $f['eventItemId'], 'returnQty' => '2', 'disposition' => 'RESTOCK'],
     ], Uuid::v4());
     $result = DeliveryReturnService::receiveReturn($f['orderId'], 'Second batch damaged', [
-        ['deliveryEventItemId' => $f['eventItemId'], 'returnQty' => '2', 'disposition' => 'WRITTEN_OFF'],
+        ['deliveryEventItemId' => $f['eventItemId'], 'returnQty' => '2', 'disposition' => 'DAMAGED_RECEIVED'],
     ], Uuid::v4());
 
     assertSame(0.0, $result['pendingReturnQtyTotal'], 'fully resolved');
@@ -150,21 +150,23 @@ check('39. mixed disposition — RESTOCK 2 then WRITTEN_OFF 2: stock +2 total on
     assertSame(2, count($history), 'both facts shown separately in history');
 });
 
-check('40. written-off only — stock unchanged, pending 0, WRITTEN_OFF', function () {
+check('40. P28c — a direct WRITTEN_OFF is refused (Declare Shortage → Approve Loss replaces it): nothing recorded, stock unchanged, still pending', function () {
     drcSeedBase();
     $f = drrBaseFixture('t40', '10.000', '8.000', '2.000');
     $stockBefore = stockQty($f['productId']);
 
-    $result = DeliveryReturnService::receiveReturn($f['orderId'], 'Damaged beyond resale', [
-        ['deliveryEventItemId' => $f['eventItemId'], 'returnQty' => '2', 'disposition' => 'WRITTEN_OFF'],
-    ], Uuid::v4());
-
-    assertSame(0.0, $result['pendingReturnQtyTotal'], 'fully resolved');
+    $threw = false;
+    try {
+        DeliveryReturnService::receiveReturn($f['orderId'], 'Damaged beyond resale', [
+            ['deliveryEventItemId' => $f['eventItemId'], 'returnQty' => '2', 'disposition' => 'WRITTEN_OFF'],
+        ], Uuid::v4());
+    } catch (\App\Core\HttpException $e) {
+        $threw = $e->getCode() === 422 || str_contains($e->getMessage(), 'Write Off has been replaced');
+    }
+    assertTrue($threw, 'refused');
+    assertSame(0, (int) Database::scalar('SELECT COUNT(*) FROM delivery_rejection_returns WHERE delivery_event_item_id = :i', ['i' => $f['eventItemId']]), 'nothing recorded');
     assertSame($stockBefore, stockQty($f['productId']), 'stock unchanged');
-    assertSame(null, $result['returnedItems'][0]['stockMovementId'], 'no stock movement id');
-
-    $eventItem = Database::selectOne('SELECT return_status FROM delivery_event_items WHERE id = :id', ['id' => $f['eventItemId']]);
-    assertSame('WRITTEN_OFF', $eventItem['return_status']);
+    assertSame('2.000', \App\Support\Money::weight(DeliveryReturnService::pendingTotalForOrder($f['orderId'], D6A_TENANT_A)), 'still pending');
 });
 
 // =====================================================================
@@ -510,7 +512,7 @@ check('86. concurrent SAME key, identical payload: both succeed (one write + one
 // 7-9. Phase 7F2 verification gaps — multi-request return-status roll-up
 // =====================================================================
 
-check('7. multi-request roll-up — RESTOCK 1, then WRITTEN_OFF 1, then WRITTEN_OFF 2 (separate requests): final RETURN_CONFIRMED because an EARLIER request'."'".'s active RESTOCK fact still counts, even though the resolving request itself was WRITTEN_OFF', function () {
+check('7. multi-request roll-up — RESTOCK 1, then DAMAGED_RECEIVED 1, then DAMAGED_RECEIVED 2 (separate requests; P28c: no direct write-off): final RETURN_CONFIRMED because an EARLIER request'."'".'s active RESTOCK fact still counts, even though the resolving request itself was WRITTEN_OFF', function () {
     drcSeedBase();
     $f = drrBaseFixture('t7a');
 
@@ -522,7 +524,7 @@ check('7. multi-request roll-up — RESTOCK 1, then WRITTEN_OFF 1, then WRITTEN_
     assertSame('PENDING_RETURN', $status1['return_status'], 'still pending after request 1');
 
     $r2 = DeliveryReturnService::receiveReturn($f['orderId'], 'Second: write off a bit', [
-        ['deliveryEventItemId' => $f['eventItemId'], 'returnQty' => '1', 'disposition' => 'WRITTEN_OFF'],
+        ['deliveryEventItemId' => $f['eventItemId'], 'returnQty' => '1', 'disposition' => 'DAMAGED_RECEIVED'],
     ], Uuid::v4());
     assertSame(2.0, $r2['pendingReturnQtyTotal'], 'pending 3 - 1 = 2 after request 2');
     $status2 = Database::selectOne('SELECT return_status FROM delivery_event_items WHERE id = :id', ['id' => $f['eventItemId']]);
@@ -534,7 +536,7 @@ check('7. multi-request roll-up — RESTOCK 1, then WRITTEN_OFF 1, then WRITTEN_
     // ALL historical active facts for this event-item, not just this
     // request's own item, to correctly land on RETURN_CONFIRMED here.
     $r3 = DeliveryReturnService::receiveReturn($f['orderId'], 'Third: write off the remainder', [
-        ['deliveryEventItemId' => $f['eventItemId'], 'returnQty' => '2', 'disposition' => 'WRITTEN_OFF'],
+        ['deliveryEventItemId' => $f['eventItemId'], 'returnQty' => '2', 'disposition' => 'DAMAGED_RECEIVED'],
     ], Uuid::v4());
     assertSame(0.0, $r3['pendingReturnQtyTotal'], 'fully resolved after request 3');
     $status3 = Database::selectOne('SELECT return_status FROM delivery_event_items WHERE id = :id', ['id' => $f['eventItemId']]);
@@ -544,26 +546,22 @@ check('7. multi-request roll-up — RESTOCK 1, then WRITTEN_OFF 1, then WRITTEN_
     assertSame(3, count($history), 'all three separate requests visible as three separate history rows');
 });
 
-check('8. multi-request roll-up — WRITTEN_OFF 1 then WRITTEN_OFF 3 across two separate requests, no RESTOCK ever: final WRITTEN_OFF', function () {
+check('8. P28c — write-off requests are refused across separate requests: nothing recorded, pending stays 4, roll-up stays PENDING_RETURN', function () {
     drcSeedBase();
     $f = drrBaseFixture('t8b');
-
-    $r1 = DeliveryReturnService::receiveReturn($f['orderId'], 'First write-off', [
-        ['deliveryEventItemId' => $f['eventItemId'], 'returnQty' => '1', 'disposition' => 'WRITTEN_OFF'],
-    ], Uuid::v4());
-    assertSame(3.0, $r1['pendingReturnQtyTotal'], 'pending 4 - 1 = 3');
-    $status1 = Database::selectOne('SELECT return_status FROM delivery_event_items WHERE id = :id', ['id' => $f['eventItemId']]);
-    assertSame('PENDING_RETURN', $status1['return_status']);
-
-    $r2 = DeliveryReturnService::receiveReturn($f['orderId'], 'Second write-off, the rest', [
-        ['deliveryEventItemId' => $f['eventItemId'], 'returnQty' => '3', 'disposition' => 'WRITTEN_OFF'],
-    ], Uuid::v4());
-    assertSame(0.0, $r2['pendingReturnQtyTotal'], 'fully resolved');
-    $status2 = Database::selectOne('SELECT return_status FROM delivery_event_items WHERE id = :id', ['id' => $f['eventItemId']]);
-    assertSame('WRITTEN_OFF', $status2['return_status'], 'WRITTEN_OFF because no active RESTOCK fact was ever written across either request');
+    foreach (['1', '3'] as $q) {
+        $threw = false;
+        try {
+            DeliveryReturnService::receiveReturn($f['orderId'], 'Write-off attempt', [['deliveryEventItemId' => $f['eventItemId'], 'returnQty' => $q, 'disposition' => 'WRITTEN_OFF']], Uuid::v4());
+        } catch (\App\Core\HttpException $e) { $threw = true; }
+        assertTrue($threw, "write-off of $q refused");
+    }
+    assertSame('4.000', \App\Support\Money::weight(DeliveryReturnService::pendingTotalForOrder($f['orderId'], D6A_TENANT_A)), 'pending unchanged');
+    $status = Database::selectOne('SELECT return_status FROM delivery_event_items WHERE id = :id', ['id' => $f['eventItemId']]);
+    assertSame('PENDING_RETURN', $status['return_status']);
 });
 
-check('9. reversed-fact safety — a REVERSED RESTOCK must not force RETURN_CONFIRMED when the only currently-active fact is WRITTEN_OFF', function () {
+check('9. reversed-fact safety — a REVERSED RESTOCK no longer counts: its quantity is pending again and a new request resolves it alone', function () {
     drcSeedBase();
     $f = drrBaseFixture('t9c', '10.000', '8.000', '2.000');
 
@@ -596,13 +594,13 @@ check('9. reversed-fact safety — a REVERSED RESTOCK must not force RETURN_CONF
     // and this request resolves it entirely via WRITTEN_OFF. The roll-up
     // must NOT look at the reversed RESTOCK fact and must land on
     // WRITTEN_OFF, not RETURN_CONFIRMED.
-    $r2 = DeliveryReturnService::receiveReturn($f['orderId'], 'Actually damaged, writing off the reissued pending amount', [
-        ['deliveryEventItemId' => $f['eventItemId'], 'returnQty' => '2', 'disposition' => 'WRITTEN_OFF'],
+    // P28c: the reversed RESTOCK no longer counts, so the full 2 is pending again (a direct write-off is refused; a
+    // loss is approved on Trip Stock Reconciliation, whose status roll-up also counts active facts only).
+    assertSame('2.000', \App\Support\Money::weight(DeliveryReturnService::pendingTotalForOrder($f['orderId'], D6A_TENANT_A)), 'the reversed RESTOCK fact does not count as active');
+    $r2 = DeliveryReturnService::receiveReturn($f['orderId'], 'Actually damaged, held', [
+        ['deliveryEventItemId' => $f['eventItemId'], 'returnQty' => '2', 'disposition' => 'DAMAGED_RECEIVED'],
     ], Uuid::v4());
     assertSame(0.0, $r2['pendingReturnQtyTotal'], 'fully resolved by request 2 alone, since the RESTOCK fact no longer counts as active');
-
-    $status = Database::selectOne('SELECT return_status FROM delivery_event_items WHERE id = :id', ['id' => $f['eventItemId']]);
-    assertSame('WRITTEN_OFF', $status['return_status'], 'WRITTEN_OFF, not RETURN_CONFIRMED — the reversed RESTOCK fact must not count as an active fact');
 });
 
 echo "\n$pass passed, $fail failed\n";

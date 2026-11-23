@@ -1,0 +1,13 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28b1_trip_product_status_label/tree/apps/api-php/test_delivery_reconciliation_bootstrap.php	2026-09-25 02:18:11
++++ test_delivery_reconciliation_bootstrap.php	2026-10-19 10:27:20
+@@ -222,7 +222,10 @@
+         'request_fingerprint' => hash('sha256', Uuid::v4()),
+     ], $overrides);
+ 
++    // P28c: a seeded WRITTEN_OFF stands for a historical (pre-P28c) write-off — the M13 trigger's test-fixture switch.
++    Database::run('SET @sadms_fixture_historical_write_off = 1');
+     Database::insert('delivery_rejection_returns', $row);
++    Database::run('SET @sadms_fixture_historical_write_off = 0');
+ 
+     return $row;
+ }

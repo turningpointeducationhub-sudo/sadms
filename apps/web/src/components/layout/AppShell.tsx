@@ -1,16 +1,20 @@
 import type { UserRole } from '@sfa/shared';
 import {
-  Plus, Boxes, Building2, CalendarDays, ChevronDown, FileSpreadsheet, Home, LayoutDashboard, LogOut, MapPin,
-  BarChart3, Coins, Menu, Moon, Package, PieChart, Percent, Phone, Receipt, RefreshCw, Route, Ruler, ShoppingCart, Store, Sun, Tags, Target, Truck, User, Users, Warehouse, X,
+  Plus, Boxes, Building2, Languages, CalendarDays, ChevronDown, ClipboardList, FileSpreadsheet, Home, LayoutDashboard, LogOut, MapPin,
+  BarChart3, Coins, Menu, Moon, Package, PieChart, Percent, Phone, Receipt, Route, Ruler, ShoppingCart, Store, Sun, Tags, Target, Truck, User, Users, Warehouse, X,
 } from 'lucide-react';
 import * as React from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
+import { ASSISTANT_ROLES, AskSadmsBarButton, AskSadmsButton, AskSadmsPanel } from '@/components/assistant/AskSadms';
 import { BeatChangeSheet } from '@/components/beat/BeatChangeSheet';
 import { NotificationBell } from '@/components/layout/NotificationBell';
+import { LanguageSwitcher } from '@/components/layout/LanguageSwitcher';
+import { TranslationWarning } from '@/components/layout/TranslationWarning';
 import { ToastDock } from '@/components/layout/ToastDock';
 import { Badge, Button } from '@/components/ui';
 import { useMyBeatToday, useRequestBeatChange } from '@/hooks/useMyBeatToday';
 import { useRealtime } from '@/hooks/useRealtime';
+import { type MessageKey, useLanguage, useT } from '@/i18n';
 import { resolveImageUrl } from '@/lib/api';
 import { cn, initials } from '@/lib/utils';
 import { useAuth } from '@/store/auth';
@@ -26,6 +30,8 @@ import { useAuth } from '@/store/auth';
 interface NavItem {
   to: string;
   label: string;
+  /** P30 — translated label (every item a Sales Executive sees has one); `label` is the English fallback. */
+  labelKey?: MessageKey;
   icon: React.ComponentType<{ className?: string }>;
   roles: UserRole[];
   end?: boolean;
@@ -33,6 +39,7 @@ interface NavItem {
 
 interface NavSection {
   heading?: string;
+  headingKey?: MessageKey;
   items: NavItem[];
 }
 
@@ -52,24 +59,25 @@ const NON_SALES_EXEC: UserRole[] = ['SUPER_ADMIN', 'RETAILER'];
 const NAVIGATION: NavSection[] = [
   {
     items: [
-      { to: '/', label: 'Dashboard', icon: LayoutDashboard, roles: ALL, end: true },
+      { to: '/', label: 'Dashboard', icon: LayoutDashboard, roles: ALL, end: true, labelKey: 'nav.dashboard' },
       // Vehicle Planning Phase 5D. DRIVER's landing route is actually `/`
       // (DashboardPage redirects to /driver internally), but the nav link
       // itself points straight at /driver so it stays highlighted while a
       // driver is anywhere in the portal, matching every other role's item
       // pointing directly at its own landing page.
       { to: '/driver', label: 'My Deliveries', icon: Truck, roles: DRIVER_ONLY, end: true },
-      { to: '/attendance', label: 'Attendance', icon: Phone, roles: STAFF, end: true },
-      { to: '/my-beat', label: 'My Beat Today', icon: CalendarDays, roles: SALES_EXEC, end: true },
-      { to: '/orders', label: 'Order History', icon: ShoppingCart, roles: SALES_EXEC },
-      { to: '/orders', label: 'Orders', icon: ShoppingCart, roles: NON_SALES_EXEC },
+      { to: '/attendance', label: 'Attendance', icon: Phone, roles: STAFF, end: true, labelKey: 'nav.attendance' },
+      { to: '/my-beat', label: 'My Beat Today', icon: CalendarDays, roles: SALES_EXEC, end: true, labelKey: 'nav.myBeat' },
+      { to: '/orders', label: 'Order History', icon: ShoppingCart, roles: SALES_EXEC, labelKey: 'nav.orderHistory' },
+      { to: '/orders', label: 'Orders', icon: ShoppingCart, roles: NON_SALES_EXEC, labelKey: 'nav.orders' },
     ],
   },
   {
     heading: 'Masters',
+    headingKey: 'nav.masters',
     items: [
-      { to: '/products', label: 'Products', icon: Package, roles: ALL },
-      { to: '/retailers', label: 'Retailers', icon: Store, roles: STAFF },
+      { to: '/products', label: 'Products', icon: Package, roles: ALL, labelKey: 'nav.products' },
+      { to: '/retailers', label: 'Retailers', icon: Store, roles: STAFF, labelKey: 'nav.retailers' },
       { to: '/sales-executives', label: 'Sales Executives', icon: Users, roles: ADMIN },
       { to: '/vehicles', label: 'Vehicles', icon: Truck, roles: ADMIN },
       { to: '/drivers', label: 'Drivers', icon: User, roles: ADMIN },
@@ -105,14 +113,15 @@ const NAVIGATION: NavSection[] = [
   },
   {
     heading: 'Performance',
+    headingKey: 'nav.performance',
     items: [
-      { to: '/reports', label: 'Sales Reports', icon: BarChart3, roles: STAFF },
+      { to: '/reports', label: 'Sales Reports', icon: BarChart3, roles: STAFF, labelKey: 'nav.salesReports' },
       { to: '/order-summary', label: 'Order Summary', icon: PieChart, roles: ADMIN },
+      { to: '/shop-order-report', label: 'Shop-wise Order Report', icon: ClipboardList, roles: ADMIN },
       { to: '/ca-tally-export', label: 'CA / Tally Export', icon: FileSpreadsheet, roles: ADMIN },
-      { to: '/tally-sync', label: 'Tally Sync', icon: RefreshCw, roles: ADMIN },
-      { to: '/payment-summary', label: 'Payment / Collection Summary', icon: Receipt, roles: STAFF },
-      { to: '/targets', label: 'Targets', icon: Target, roles: STAFF },
-      { to: '/incentives', label: 'Incentives', icon: Coins, roles: STAFF },
+      { to: '/payment-summary', label: 'Payment / Collection Summary', icon: Receipt, roles: STAFF, labelKey: 'nav.paymentSummary' },
+      { to: '/targets', label: 'Targets', icon: Target, roles: STAFF, labelKey: 'nav.targets' },
+      { to: '/incentives', label: 'Incentives', icon: Coins, roles: STAFF, labelKey: 'nav.incentives' },
     ],
   },
 ];
@@ -129,6 +138,9 @@ const NAVIGATION: NavSection[] = [
  * My Beat Today already enforces.
  */
 function BeatTopBar() {
+  const t = useT();
+  // P30 — Hindi/Marathi hints are longer: let the message wrap instead of ending in an ellipsis (the beat name stays truncated)
+  const wrapHint = useLanguage((s) => s.lang) !== 'en';
   const query = useMyBeatToday();
   const [sheetOpen, setSheetOpen] = React.useState(false);
   const requestChange = useRequestBeatChange(() => setSheetOpen(false));
@@ -151,12 +163,12 @@ function BeatTopBar() {
     <>
       <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/30 px-4 py-2 lg:hidden">
         <span className="shrink-0 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-          Today's beat
+          {t('beat.today')}
         </span>
 
         {data.pendingRequest ? (
           <Badge tone="warning" className="min-w-0 truncate">
-            Pending: {data.pendingRequest.requestedRouteName}
+            {t('beat.pending', { name: data.pendingRequest.requestedRouteName })}
           </Badge>
         ) : data.activeBeat && canRequestChange ? (
           <button
@@ -168,8 +180,8 @@ function BeatTopBar() {
             <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
           </button>
         ) : (
-          <span className="truncate text-sm text-muted-foreground">
-            {data.activeBeat?.name ?? (data.punchedIn ? 'No active beat' : 'Punch in first')}
+          <span className={`${wrapHint && !data.activeBeat ? 'min-w-0' : 'truncate'} text-sm text-muted-foreground`}>
+            {data.activeBeat?.name ?? (data.punchedIn ? t('beat.noActive') : t('beat.punchInFirst'))}
           </span>
         )}
       </div>
@@ -185,6 +197,16 @@ function BeatTopBar() {
       )}
     </>
   );
+}
+
+/** P30 — the role as words in the interface language (was the raw enum, lower-cased). */
+function roleLabel(t: ReturnType<typeof useT>, role: UserRole): string {
+  const keys: Partial<Record<UserRole, MessageKey>> = {
+    SUPER_ADMIN: 'role.superAdmin', SALES_EXECUTIVE: 'role.salesExecutive', RETAILER: 'role.retailer', DRIVER: 'role.driver',
+  };
+  const key = keys[role];
+
+  return key ? t(key) : role.replace(/_/g, ' ').toLowerCase();
 }
 
 function useTheme() {
@@ -204,6 +226,7 @@ function useTheme() {
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
+  const t = useT();
   const user = useAuth((state) => state.user);
   const logout = useAuth((state) => state.logout);
   const { isDark, toggle } = useTheme();
@@ -214,11 +237,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const [menuOpen, setMenuOpen] = React.useState(false);
+  // P30 — the bottom bar's Language button (phones): the three choices one tap away from any screen.
+  const [langOpen, setLangOpen] = React.useState(false);
+  // P22 — Ask SADMS stays open across navigation (it is help for the page the user moves to).
+  const [assistantOpen, setAssistantOpen] = React.useState(false);
+  const showAssistant = !!user && (ASSISTANT_ROLES as readonly string[]).includes(user.role);
 
   // Close the mobile drawer on navigation, or it covers the page just opened.
   React.useEffect(() => {
     setMobileOpen(false);
     setMenuOpen(false);
+    setLangOpen(false);
   }, [location.pathname]);
 
   const sections = React.useMemo(
@@ -255,14 +284,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="flex h-14 shrink-0 items-center justify-between border-b border-white/10 px-4">
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold text-white">Distribution SFA</p>
-            <p className="truncate text-[11px] text-sidebar-muted">Order Management</p>
+            <p className="truncate text-[11px] text-sidebar-muted">{t('shell.subtitle')}</p>
           </div>
           <Button
             variant="ghost"
             size="icon"
             className="text-sidebar-foreground hover:bg-white/10 lg:hidden"
             onClick={() => setMobileOpen(false)}
-            aria-label="Close menu"
+            aria-label={t('shell.closeMenu')}
           >
             <X />
           </Button>
@@ -273,7 +302,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div key={section.heading ?? index} className="mb-1">
               {section.heading && (
                 <p className="eyebrow px-3 pb-1.5 pt-4 text-[10px] text-sidebar-muted">
-                  {section.heading}
+                  {section.headingKey ? t(section.headingKey) : section.heading}
                 </p>
               )}
               {section.items.map((item) => (
@@ -291,28 +320,29 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   }
                 >
                   <item.icon className="size-4 shrink-0" />
-                  <span className="truncate">{item.label}</span>
+                  <span className="truncate">{item.labelKey ? t(item.labelKey) : item.label}</span>
                 </NavLink>
               ))}
             </div>
           ))}
         </nav>
 
-        <div className="shrink-0 border-t border-white/10 p-3">
+        <div className="shrink-0 space-y-2 border-t border-white/10 p-3">
+          <LanguageSwitcher tone="sidebar" />
           <p className="text-[11px] text-sidebar-muted">
-            Signed in as <span className="font-medium text-white">{user?.name}</span>
+            {t('shell.signedInAs')} <span className="font-medium text-white">{user?.name}</span>
           </p>
         </div>
       </aside>
 
-      <div className="flex min-w-0 flex-1 flex-col lg:pl-64">
+      <div className={cn('flex min-w-0 flex-1 flex-col lg:pl-64', showAssistant && assistantOpen && 'lg:pr-[400px]')}>
         <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border bg-card/95 px-4 backdrop-blur">
           <Button
             variant="ghost"
             size="icon"
             className="lg:hidden"
             onClick={() => setMobileOpen(true)}
-            aria-label="Open menu"
+            aria-label={t('shell.openMenu')}
           >
             <Menu />
           </Button>
@@ -327,15 +357,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               size="sm"
               className="lg:hidden h-11 shrink-0 gap-1.5 rounded-full px-3 text-sm font-semibold"
               onClick={() => navigate('/orders/new')}
-              aria-label="New order"
+              aria-label={t('shell.newOrder')}
             >
               <Plus className="size-4 shrink-0" />
-              <span>New Order</span>
+              <span>{t('shell.newOrder')}</span>
             </Button>
           )}
 
           <div className="ml-auto flex items-center gap-1.5">
-            <Button variant="ghost" size="icon" onClick={toggle} aria-label="Toggle theme">
+            {showAssistant && (
+              <AskSadmsButton open={assistantOpen} onClick={() => setAssistantOpen((o) => !o)} desktopOnly={showMobileHome} />
+            )}
+
+            <Button variant="ghost" size="icon" onClick={toggle} aria-label={t('shell.toggleTheme')}>
               {isDark ? <Sun /> : <Moon />}
             </Button>
 
@@ -369,7 +403,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <span className="hidden min-w-0 sm:block">
                   <span className="block truncate text-sm font-medium leading-tight">{user?.name}</span>
                   <span className="block truncate text-[11px] leading-tight text-muted-foreground">
-                    {user?.role.replace('_', ' ').toLowerCase()}
+                    {user ? roleLabel(t, user.role) : ''}
                   </span>
                 </span>
                 <ChevronDown className="size-4 text-muted-foreground" />
@@ -386,9 +420,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       <p className="truncate text-sm font-medium">{user?.name}</p>
                       <p className="truncate text-xs text-muted-foreground">{user?.email}</p>
                       <Badge tone="info" className="mt-1.5">
-                        {user?.role.replace(/_/g, ' ')}
+                        {user ? roleLabel(t, user.role) : ''}
                       </Badge>
                     </div>
+                    <LanguageSwitcher className="border-b border-border px-3 py-2" />
                     <button
                       type="button"
                       role="menuitem"
@@ -396,7 +431,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       className="mt-1 flex w-full items-center gap-2 rounded-sm px-3 py-2 text-sm text-destructive transition-colors hover:bg-destructive/10"
                     >
                       <LogOut className="size-4" />
-                      Sign out
+                      {t('shell.signOut')}
                     </button>
                   </div>
                 </>
@@ -404,6 +439,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           </div>
         </header>
+
+        {/* P30 — only while a browser translates SADMS anyway: how to stop it, and SADMS's own language buttons. */}
+        <TranslationWarning />
 
         {/* Space the notifications occupy while they show — see ToastDock. */}
         <ToastDock />
@@ -429,6 +467,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </main>
       </div>
 
+      {showAssistant && (
+        <AskSadmsPanel open={assistantOpen} onClose={() => setAssistantOpen(false)} hasMobileHomeBar={showMobileHome} />
+      )}
+
       {/*
         Persistent mobile Home — Admin + Sales Executive (Retailer has its
         own separate portal). One thumb-reach back to the dashboard from
@@ -440,21 +482,46 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <nav
           className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card/95 backdrop-blur lg:hidden"
           style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
-          aria-label="Return to dashboard"
+          aria-label={t('shell.returnToDashboard')}
         >
-          <NavLink
-            to="/"
-            end
-            className={({ isActive }) =>
-              cn(
-                'flex h-14 w-full items-center justify-center gap-2 text-sm font-medium transition-colors active:bg-accent',
-                isActive ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
-              )
-            }
-          >
-            <Home className="size-5 shrink-0" />
-            Home
-          </NavLink>
+          {langOpen && (
+            <div className="border-b border-border px-4 py-3">
+              <LanguageSwitcher className="justify-center" />
+            </div>
+          )}
+          <div className="flex">
+            <NavLink
+              to="/"
+              end
+              className={({ isActive }) =>
+                cn(
+                  'flex h-14 flex-1 items-center justify-center gap-2 text-sm font-medium transition-colors active:bg-accent',
+                  isActive ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
+                )
+              }
+            >
+              <Home className="size-5 shrink-0" />
+              {t('shell.home')}
+            </NavLink>
+            <button
+              type="button"
+              onClick={() => setLangOpen((open) => !open)}
+              aria-expanded={langOpen}
+              className={cn(
+                'flex h-14 flex-1 items-center justify-center gap-2 text-sm font-medium transition-colors active:bg-accent',
+                langOpen ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
+              )}
+              data-testid="bottom-language"
+            >
+              <Languages className="size-5 shrink-0" />
+              {/* Always says "Language" in the current language and in English, so it can be found from any language. */}
+              {t('lang.label') === 'Language' ? 'Language' : `${t('lang.label')} · Language`}
+            </button>
+            {/* P22 — Ask SADMS for Admin/SE phones: the header has no room left at 360 px. */}
+            {showAssistant && (
+              <AskSadmsBarButton open={assistantOpen} onClick={() => setAssistantOpen((o) => !o)} />
+            )}
+          </div>
         </nav>
       )}
     </div>

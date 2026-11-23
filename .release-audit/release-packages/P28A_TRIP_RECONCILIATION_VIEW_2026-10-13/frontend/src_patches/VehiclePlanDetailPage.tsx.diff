@@ -1,0 +1,20 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28_trip_stock_reconciliation_design/baseline_tree/apps/web/src/pages/VehiclePlanDetailPage.tsx	2026-09-16 18:27:48
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/web/src/pages/VehiclePlanDetailPage.tsx	2026-10-13 15:25:33
+@@ -13,6 +13,7 @@
+ import { DeliveryRouteSection } from '@/components/vehiclePlans/DeliveryRouteSection';
+ import { EligibleOrdersPicker } from '@/components/vehiclePlans/EligibleOrdersPicker';
+ import { PodEvidenceViewer, PodStatusBadge } from '@/components/vehiclePlans/PodEvidenceViewer';
++import { TripStockReconciliationSection } from '@/components/vehiclePlans/TripStockReconciliationSection';
+ import {
+   Badge, Button, Card, CardContent, CardHeader, CardTitle, Column, DataTable, EmptyState,
+   ErrorState, LoadingBlock, PageHeader, StatCard,
+@@ -403,6 +404,9 @@
+       </Card>
+ 
+       <DeliveryEventHistory planId={plan.id} history={plan.deliveryEvents} />
++
++      {/* P28a — read-only trip-wise stock reconciliation, once goods have left on this trip. */}
++      {(isDispatched || isCompleted) && <TripStockReconciliationSection planId={plan.id} />}
+ 
+       <Card>
+         <CardHeader><CardTitle>Product Loading Summary</CardTitle></CardHeader>

@@ -143,7 +143,7 @@ const ORDER_TENANT_B = 'e0000000-0000-0000-0000-00000000e0b1';
 // ELIGIBILITY
 // ==================================================================
 
-check('1-2. APPROVED and PACKED orders are eligible', function () {
+check('1-2. PACKED orders are eligible; APPROVED (not packed yet) is not (P35)', function () {
     vpSeedBase();
     vpSeedOrder(ORDER_1, ['status' => 'APPROVED']);
     vpSeedOrder(ORDER_2, ['status' => 'PACKED', 'order_number' => 'SO/TEST/E002']);
@@ -151,7 +151,7 @@ check('1-2. APPROVED and PACKED orders are eligible', function () {
     $res = vpHttp('GET', '/vehicle-plans/eligible-orders');
     assertSame(200, $res['status'], 'status');
     $ids = array_column($res['body']['data'], 'orderId');
-    assertTrue(in_array(ORDER_1, $ids, true), 'APPROVED order present');
+    assertTrue(!in_array(ORDER_1, $ids, true), 'APPROVED order not listed');
     assertTrue(in_array(ORDER_2, $ids, true), 'PACKED order present');
 });
 
@@ -359,7 +359,7 @@ check('24. an order in another tenant is unaffected by this tenant\'s assignment
     Database::insert('retailers', ['id' => 'c0000000-0000-0000-0000-00000000c0b1', 'tenant_id' => VP_TENANT_B, 'shop_name' => 'Tenant B Shop', 'code' => 'TBSHOP']);
     Database::insert('orders', [
         'id' => ORDER_TENANT_B, 'tenant_id' => VP_TENANT_B, 'retailer_id' => 'c0000000-0000-0000-0000-00000000c0b1',
-        'order_number' => 'SO/TENANTB/001', 'status' => 'APPROVED', 'order_date' => '2026-09-01 10:00:00',
+        'order_number' => 'SO/TENANTB/001', 'status' => 'PACKED', 'order_date' => '2026-09-01 10:00:00',
         'total_amount' => '500.00', 'total_quantity' => '5.000', 'total_weight_kg' => '10.000', 'total_volume_ltr' => '5.000',
     ]);
 
@@ -397,7 +397,7 @@ check('27. an order with an invalid status is rejected', function () {
 
 check('28. the whole creation rolls back if one order is invalid', function () {
     vpSeedBase();
-    vpSeedOrder(ORDER_1, ['status' => 'APPROVED']);
+    vpSeedOrder(ORDER_1, ['status' => 'PACKED']);
     vpSeedOrder(ORDER_2, ['status' => 'PENDING', 'order_number' => 'SO/TEST/E002']);
 
     $res = vpCreatePlan(['orderIds' => [ORDER_1, ORDER_2]]);
@@ -608,7 +608,7 @@ check('42. at least one active order is required to plan', function () {
 check('43. PLANNED freezes content — add order blocked too', function () {
     vpSeedBase();
     vpSeedOrder(ORDER_1);
-    vpSeedOrder(ORDER_2, ['status' => 'APPROVED', 'order_number' => 'SO/TEST/E002']);
+    vpSeedOrder(ORDER_2, ['status' => 'PACKED', 'order_number' => 'SO/TEST/E002']);
     $created = vpCreatePlan(['orderIds' => [ORDER_1]]);
     $planId = $created['body']['data']['id'];
     vpHttp('POST', "/vehicle-plans/$planId/plan");

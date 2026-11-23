@@ -56,10 +56,10 @@ const VehiclePlanDetailPage = React.lazy(() =>
   import('@/pages/VehiclePlanDetailPage').then((m) => ({ default: m.VehiclePlanDetailPage })));
 const VehiclePlanSummaryPage = React.lazy(() =>
   import('@/pages/VehiclePlanSummaryPage').then((m) => ({ default: m.VehiclePlanSummaryPage })));
+const ShopOrderReportPage = React.lazy(() =>
+  import('@/pages/ShopOrderReportPage').then((m) => ({ default: m.ShopOrderReportPage })));
 const CaTallyExportPage = React.lazy(() =>
   import('@/pages/CaTallyExportPage').then((m) => ({ default: m.CaTallyExportPage })));
-const TallySyncPage = React.lazy(() =>
-  import('@/pages/TallySyncPage').then((m) => ({ default: m.TallySyncPage })));
 const DriversPage = React.lazy(() => import('@/pages/DriversPage').then((m) => ({ default: m.DriversPage })));
 const CompanySettingsPage = React.lazy(() => import('@/pages/CompanySettingsPage').then((m) => ({ default: m.CompanySettingsPage })));
 const GodownsPage = React.lazy(() => import('@/pages/GodownsPage').then((m) => ({ default: m.GodownsPage })));
@@ -419,22 +419,22 @@ export function AppRoutes() {
         }
       />
 
+      {/* P29 Shop-wise Order Report. SUPER_ADMIN only; every /reports/shop-orders API route enforces the same. */}
+      <Route
+        path="/shop-order-report"
+        element={
+          <RequireAuth roles={['SUPER_ADMIN']}>
+            <ShopOrderReportPage />
+          </RequireAuth>
+        }
+      />
+
       {/* CA / Tally sales export (local build 2026-10-04). SUPER_ADMIN only; the API enforces the same. */}
       <Route
         path="/ca-tally-export"
         element={
           <RequireAuth roles={['SUPER_ADMIN']}>
             <CaTallyExportPage />
-          </RequireAuth>
-        }
-      />
-
-      {/* Tally sync agent (local build 2026-11-21). SUPER_ADMIN only; the API enforces the same. */}
-      <Route
-        path="/tally-sync"
-        element={
-          <RequireAuth roles={['SUPER_ADMIN']}>
-            <TallySyncPage />
           </RequireAuth>
         }
       />

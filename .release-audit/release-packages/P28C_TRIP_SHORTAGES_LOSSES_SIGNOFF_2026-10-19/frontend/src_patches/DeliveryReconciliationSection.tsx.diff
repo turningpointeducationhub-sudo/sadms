@@ -1,0 +1,20 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28b1_trip_product_status_label/tree/apps/web/src/components/orders/DeliveryReconciliationSection.tsx	2026-10-14 16:17:33
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28c_shortage_loss_signoff/tree/apps/web/src/components/orders/DeliveryReconciliationSection.tsx	2026-10-19 10:22:05
+@@ -1169,7 +1169,8 @@
+                               <option value="">Select…</option>
+                               <option value="RESTOCK">{DISPOSITION_LABEL.RESTOCK}</option>
+                               <option value="DAMAGED_RECEIVED">{DISPOSITION_LABEL.DAMAGED_RECEIVED}</option>
+-                              <option value="WRITTEN_OFF">{DISPOSITION_LABEL.WRITTEN_OFF}</option>
++                              {/* P28c (O1): no direct Write Off — goods that did not come back are declared as a shortage and the
++                                  loss approved on Trip Stock Reconciliation (the server refuses WRITTEN_OFF here too). */}
+                             </Select>
+                             {disposition !== '' && (
+                               <p className="mt-1 text-xs text-muted-foreground">{DISPOSITION_HELP[disposition]}</p>
+@@ -1180,6 +1181,7 @@
+                     })}
+                   </tbody>
+                 </table>
++                <p className="mt-2 text-xs text-muted-foreground">Goods not back? <b>Declare a shortage</b> on the trip’s Trip Stock Reconciliation — a loss can only be approved there. Earlier write-offs stay as recorded.</p>
+               </div>
+             )}
+ 

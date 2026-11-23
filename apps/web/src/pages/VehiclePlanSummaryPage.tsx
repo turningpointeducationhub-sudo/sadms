@@ -8,6 +8,7 @@ import {
 } from '@/components/ui';
 import { OrderDetailsResponse, VehiclePlanOrderDetails } from '@/components/vehiclePlans/VehiclePlanOrderDetails';
 import { useListParams } from '@/hooks/useListParams';
+import { useT } from '@/i18n';
 import { useOptions } from '@/hooks/useOptions';
 import { apiGet, getAccessToken, parseApiError } from '@/lib/api';
 
@@ -36,6 +37,8 @@ const STATUSES = ['DRAFT', 'PLANNED', 'DISPATCHED', 'COMPLETED', 'CANCELLED'];
 
 interface SummaryRow {
   planId: string;
+  /** P37 — which vehicle the plan is on (groups the per-vehicle downloads). */
+  vehicleId?: string;
   planNumber: string;
   planDate: string;
   status: string;
@@ -97,6 +100,7 @@ function formatDateTime(value: string | null): string {
 
 export function VehiclePlanSummaryPage() {
   const params = useListParams();
+  const t = useT();
   const today = istDateString();
 
   const from = params.filters.from ?? today;
@@ -104,6 +108,7 @@ export function VehiclePlanSummaryPage() {
   const status = params.filters.status ?? '';
   const vehicleId = params.filters.vehicleId ?? '';
   const driverId = params.filters.driverId ?? '';
+  const planId = params.filters.planId ?? '';
 
   const vehicles = useOptions('/vehicles');
   const drivers = useOptions('/drivers');
@@ -112,6 +117,14 @@ export function VehiclePlanSummaryPage() {
   if (status) queryFilters.status = status;
   if (vehicleId) queryFilters.vehicleId = vehicleId;
   if (driverId) queryFilters.driverId = driverId;
+  if (vehicleId && planId) queryFilters.planId = planId;
+
+  // P37 — the plans of the chosen vehicle in the period (without the plan narrowing), to offer "narrow to one plan".
+  const vehiclePlanOptions = useQuery({
+    queryKey: ['vehicle-plan-summary', 'vehicle-plans', { from, to, status, vehicleId }],
+    queryFn: () => apiGet<SummaryResponse>('/reports/vehicle-plan-summary', { from, to, ...(status ? { status } : {}), vehicleId }),
+    enabled: vehicleId !== '',
+  });
 
   const report = useQuery({
     queryKey: ['vehicle-plan-summary', queryFilters],
@@ -128,17 +141,17 @@ export function VehiclePlanSummaryPage() {
     placeholderData: (previous) => previous,
   });
 
-  const [exporting, setExporting] = React.useState<'summary' | 'client' | null>(null);
+  const [exporting, setExporting] = React.useState<string | null>(null);
 
   const rangeSuffix = from === to ? from : `${from}_to_${to}`;
   const downloadExcel = () => downloadWorkbook('summary', 'export.xlsx', `vehicle-plan-summary_${rangeSuffix}.xlsx`);
   const downloadClientExcel = () => downloadWorkbook('client', 'client-report.xlsx', `vehicle-plan-client-report_${rangeSuffix}.xlsx`);
 
   /** Same authenticated-fetch-to-blob approach as OrderSummaryPage.tsx/ReportsPage.tsx — the access token lives in memory, not a cookie. */
-  async function downloadWorkbook(kind: 'summary' | 'client', file: string, filename: string) {
+  async function downloadWorkbook(kind: string, file: string, filename: string, extra?: Record<string, string>) {
     setExporting(kind);
     try {
-      const query = new URLSearchParams(queryFilters);
+      const query = new URLSearchParams(extra ?? queryFilters);
       const url = `${import.meta.env.VITE_API_URL}/reports/vehicle-plan-summary/${file}?${query}`;
       const response = await fetch(url, {
         headers: { Authorization: `Bearer ${getAccessToken() ?? ''}` },
@@ -154,7 +167,9 @@ export function VehiclePlanSummaryPage() {
       const objectUrl = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = objectUrl;
-      link.download = filename;
+      // The server names the file (vehicle + period); our own name is only the fallback.
+      const served = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') ?? '')?.[1];
+      link.download = served ?? filename;
       link.click();
       URL.revokeObjectURL(objectUrl);
     } catch (error) {
@@ -162,6 +177,27 @@ export function VehiclePlanSummaryPage() {
     } finally {
       setExporting(null);
     }
+  }
+
+  /** P37 — one group per vehicle in the current view, each with its own download (all matching plans, not a page). */
+  const vehicleGroups = React.useMemo(() => {
+    const groups = new Map<string, { vehicleId: string; registration: string; vehicleType: string | null; rows: SummaryRow[] }>();
+    for (const row of data?.rows ?? []) {
+      const key = row.vehicleId ?? row.vehicleRegistrationNumber;
+      const g = groups.get(key) ?? { vehicleId: row.vehicleId ?? '', registration: row.vehicleRegistrationNumber, vehicleType: row.vehicleType, rows: [] };
+      g.rows.push(row);
+      groups.set(key, g);
+    }
+    return [...groups.values()];
+  }, [data]);
+
+  function downloadVehicle(group: { vehicleId: string; registration: string }) {
+    const extra: Record<string, string> = { from, to, vehicleId: group.vehicleId };
+    if (status) extra.status = status;
+    // When a single plan is chosen for this vehicle the file is narrowed to it as well.
+    if (planId && vehicleId === group.vehicleId) extra.planId = planId;
+    const safe = group.registration.replace(/[^A-Za-z0-9._-]+/g, '-');
+    void downloadWorkbook(`vehicle:${group.vehicleId}`, 'vehicle-export.xlsx', `vehicle-plan-summary_${safe}_${rangeSuffix}.xlsx`, extra);
   }
 
   const columns: Column<SummaryRow>[] = [
@@ -244,7 +280,7 @@ export function VehiclePlanSummaryPage() {
             </div>
           </Field>
 
-          <Field label="From" htmlFor="from" className="w-auto">
+          <Field label={`${t('vsum.planTripDate')} — From`} htmlFor="from" className="w-auto">
             <Input id="from" type="date" value={from} onChange={(e) => params.update({ from: e.target.value })} />
           </Field>
           <Field label="To" htmlFor="to" className="w-auto">
@@ -261,13 +297,24 @@ export function VehiclePlanSummaryPage() {
           </Field>
 
           <Field label="Vehicle" htmlFor="vehicleId" className="min-w-[170px]">
-            <Select id="vehicleId" value={vehicleId} onChange={(e) => params.update({ vehicleId: e.target.value })}>
+            <Select id="vehicleId" value={vehicleId} onChange={(e) => params.update({ vehicleId: e.target.value, planId: '' })}>
               <option value="">All vehicles</option>
               {vehicles.asSelect().map((o) => (
                 <option key={o.value} value={o.value}>{o.label}</option>
               ))}
             </Select>
           </Field>
+
+          {vehicleId !== '' && (
+            <Field label={t('vsum.plan')} htmlFor="planId" className="min-w-[200px]">
+              <Select id="planId" value={planId} onChange={(e) => params.update({ planId: e.target.value })}>
+                <option value="">{t('vsum.allPlans')}</option>
+                {(vehiclePlanOptions.data?.rows ?? []).map((p) => (
+                  <option key={p.planId} value={p.planId}>{p.planNumber} · {p.planDate}</option>
+                ))}
+              </Select>
+            </Field>
+          )}
 
           <Field label="Driver" htmlFor="driverId" className="min-w-[170px]">
             <Select id="driverId" value={driverId} onChange={(e) => params.update({ driverId: e.target.value })}>
@@ -281,6 +328,30 @@ export function VehiclePlanSummaryPage() {
           <Button variant="outline" onClick={() => params.reset()}>Reset</Button>
         </CardContent>
       </Card>
+
+      {vehicleId === '' && vehicleGroups.length > 1 && (
+        <p className="mb-2 text-xs text-muted-foreground">{t('vsum.pickVehicleHint')}</p>
+      )}
+
+      {vehicleGroups.length > 0 && (
+        <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3" data-testid="vehicle-groups">
+          {vehicleGroups.map((g) => (
+            <Card key={g.vehicleId || g.registration}>
+              <CardContent className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="truncate font-semibold">{g.registration}{g.vehicleType ? <span className="font-normal text-muted-foreground"> · {g.vehicleType}</span> : null}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {t('vsum.plansInPeriod', { n: g.rows.length })} · {g.rows.map((x) => x.planNumber).join(', ')}
+                  </p>
+                </div>
+                <Button size="sm" variant="outline" disabled={!g.vehicleId || exporting === `vehicle:${g.vehicleId}`} onClick={() => downloadVehicle(g)}>
+                  <Download /> {exporting === `vehicle:${g.vehicleId}` ? 'Preparing…' : t('vsum.downloadVehicle')}
+                </Button>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
 
       <Card>
         <DataTable

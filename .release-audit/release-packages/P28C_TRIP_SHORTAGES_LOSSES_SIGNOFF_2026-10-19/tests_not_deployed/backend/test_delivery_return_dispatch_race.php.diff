@@ -1,0 +1,37 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28b1_trip_product_status_label/tree/apps/api-php/test_delivery_return_dispatch_race.php	2026-09-17 22:55:58
++++ test_delivery_return_dispatch_race.php	2026-10-19 10:38:11
+@@ -213,7 +213,7 @@
+     try {
+         $returnKey = Uuid::v4();
+         $hReturn = vrdReturnHandle($f['orderId'], [
+-            ['deliveryEventItemId' => $eventItem2Id, 'returnQty' => '2', 'disposition' => 'WRITTEN_OFF'],
++            ['deliveryEventItemId' => $eventItem2Id, 'returnQty' => '2', 'disposition' => 'DAMAGED_RECEIVED'], // P28c: no direct write-off; damaged (held) also moves no stock
+         ], 'Item 2 written off, racing dispatch', $returnKey);
+         $hDispatch = vrdDispatchHandle($planB['id']);
+ 
+@@ -254,7 +254,7 @@
+ 
+         // No duplicate stock movements: exactly one new movement for item
+         // 1's REPLAN reconsumption (RETURN_REDISPATCH), zero for item 2
+-        // (WRITTEN_OFF never touches stock).
++        // (DAMAGED_RECEIVED never touches stock).
+         $movementsAfter = Database::select(
+             'SELECT type, quantity FROM stock_movements WHERE product_id = :p ORDER BY created_at DESC LIMIT :n',
+             ['p' => $product1Id, 'n' => 1]
+@@ -287,13 +287,13 @@
+         assertSame(1, (int) Database::scalar("SELECT COUNT(*) FROM audit_logs WHERE action = 'dispatched' AND entity_id = :p", ['p' => $planB['id']]), 'exactly one plan-level dispatched audit row');
+         assertSame(1, (int) Database::scalar("SELECT COUNT(*) FROM audit_logs WHERE action = 'redispatched_for_replan' AND entity_id = :o", ['o' => $f['orderId']]), 'exactly one redispatched_for_replan audit row');
+ 
+-        // No impossible return_status: item 2 resolved to WRITTEN_OFF
+-        // (no active RESTOCK fact was ever written for it); item 1 remains
++        // No impossible return_status: item 2 resolved as damaged (held) —
++        // physically back, so RETURN_CONFIRMED; item 1 remains
+         // RETURN_CONFIRMED from before the race, untouched by the dispatch.
+         $status1 = Database::selectOne('SELECT return_status FROM delivery_event_items WHERE id = :id', ['id' => $eventItem1Id])['return_status'];
+         $status2 = Database::selectOne('SELECT return_status FROM delivery_event_items WHERE id = :id', ['id' => $eventItem2Id])['return_status'];
+         assertSame('RETURN_CONFIRMED', $status1, 'item 1 still RETURN_CONFIRMED (dispatch does not touch return_status)');
+-        assertSame('WRITTEN_OFF', $status2, 'item 2 resolved to WRITTEN_OFF by the racing return, not RETURN_CONFIRMED (no active RESTOCK fact)');
++        assertSame('RETURN_CONFIRMED', $status2, 'item 2 resolved by the racing damaged-held return (physically back)');
+ 
+         // No partial plan state: Plan B is fully DISPATCHED, never left half-way.
+         $planStatus = Database::selectOne('SELECT status FROM vehicle_plans WHERE id = :id', ['id' => $planB['id']])['status'];

@@ -260,7 +260,7 @@ check('F. Order with no issued invoice shows "—" in INVOICE NO.', function () 
 
     $export = vpsBuildExport(['from' => $today, 'to' => $today]);
     $sheet = $export['spreadsheet']->getSheetByName('Order Details');
-    assertSame('—', $sheet->getCell('E6')->getValue(), 'no invoice issued -> em dash, not blank/null/0');
+    assertSame('Not generated', $sheet->getCell('E6')->getValue(), 'no invoice issued -> "Not generated" (P37; was an em dash), not blank/null/0');
 });
 
 // =====================================================================

@@ -1,0 +1,27 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P29a_shop_selector_all_retailers/tree/apps/web/src/components/forms/ResourceForm.tsx	2026-09-01 11:36:38
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P29b_mobile_submission_safety/tree/apps/web/src/components/forms/ResourceForm.tsx	2026-10-23 16:07:31
+@@ -126,6 +126,15 @@
+   renderExtra?: (values: FormValues) => React.ReactNode;
+ }
+ 
++/**
++ * P29b — the server's message for a field. Nested fields (`address.city`) are validated by the server as their own
++ * object, so their errors arrive under the last part of the name (`city`); without this fallback a missing city was
++ * reported only as "Please correct the highlighted fields." with nothing highlighted.
++ */
++function serverError(fieldErrors: FieldErrors, name: string): string | undefined {
++  return fieldErrors[name]?.[0] ?? (name.includes('.') ? fieldErrors[name.slice(name.lastIndexOf('.') + 1)]?.[0] : undefined);
++}
++
+ export function ResourceForm({
+   open,
+   onOpenChange,
+@@ -269,7 +278,7 @@
+                       key={field.name}
+                       field={field}
+                       value={values[field.name]}
+-                      error={clientErrors[field.name] ?? fieldErrors[field.name]?.[0]}
++                      error={clientErrors[field.name] ?? serverError(fieldErrors, field.name)}
+                       onChange={(value) => setValue(field.name, value)}
+                     />
+                   ))}

@@ -491,7 +491,7 @@ check('client workbook: dynamic columns in the JSON order, invoice numbers, tota
     assertSame(['CASH', 'ONLINE'], [$s->getCell('N5')->getValue(), $s->getCell('O5')->getValue()], 'RECEIVED sub-headings');
     assertTrue(isset($s->getMergeCells()['N4:O4']), 'RECEIVED merged over CASH/ONLINE');
 
-    assertSame(['—', 'INV/2026-27/00102', 'INV/2026-27/00101', 'INV/2026-27/00100 †'],
+    assertSame(['Not generated', 'INV/2026-27/00102', 'INV/2026-27/00101', 'INV/2026-27/00100 †'],
         [$s->getCell('C6')->getValue(), $s->getCell('C7')->getValue(), $s->getCell('C8')->getValue(), $s->getCell('C9')->getValue()], 'INVOICE NO. column');
 
     $colOf = array_flip(array_column($day1['productColumns'], 'key'));

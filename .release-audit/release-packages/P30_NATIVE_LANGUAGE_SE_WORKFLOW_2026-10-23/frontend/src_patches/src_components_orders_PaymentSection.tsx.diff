@@ -1,0 +1,70 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P32_today_bookings_cards/tree/apps/web/src/components/orders/PaymentSection.tsx	2026-09-26 22:52:19
++++ src/components/orders/PaymentSection.tsx	2026-10-25 18:51:44
+@@ -11,6 +11,7 @@
+ } from '@/components/ui/dialog';
+ import { AddPaymentDialog } from '@/components/orders/AddPaymentDialog';
+ import { apiGet, apiPost, parseApiError } from '@/lib/api';
++import { translate, translateOr } from '@/i18n';
+ import { useAuth } from '@/store/auth';
+ import { type PaymentStatus, paymentStatusLabel, paymentStatusTone } from '@/lib/paymentStatus';
+ 
+@@ -83,8 +84,8 @@
+   if (query.isLoading) {
+     return (
+       <Card>
+-        <CardHeader><CardTitle>Payment summary</CardTitle></CardHeader>
+-        <CardContent><LoadingBlock label="Loading payments…" /></CardContent>
++        <CardHeader><CardTitle>{translate('pay.summary')}</CardTitle></CardHeader>
++        <CardContent><LoadingBlock label={translate('pay.loading')} /></CardContent>
+       </Card>
+     );
+   }
+@@ -107,7 +108,7 @@
+     <>
+       <Card>
+         <CardHeader className="flex-row items-center justify-between gap-2 space-y-0">
+-          <CardTitle>Payment summary</CardTitle>
++          <CardTitle>{translate('pay.summary')}</CardTitle>
+           {canShowAdd && (
+             <Button size="sm" onClick={() => setAddOpen(true)} className="w-full sm:w-auto">
+               <IndianRupee className="size-3.5" /> Add payment
+@@ -116,32 +117,32 @@
+         </CardHeader>
+         <CardContent className="space-y-1.5 text-sm">
+           <div className="flex justify-between">
+-            <span className="text-muted-foreground">Final order amount</span>
++            <span className="text-muted-foreground">{translate('pay.finalAmount')}</span>
+             <span className="tabular">{formatCurrency(data.orderTotal)}</span>
+           </div>
+           {showInvoiceAmount && (
+             <div className="flex justify-between">
+-              <span className="text-muted-foreground">Invoice amount (billed)</span>
++              <span className="text-muted-foreground">{translate('pay.invoiceAmount')}</span>
+               <span className="tabular">{formatCurrency(data.billingTotal as number)}</span>
+             </div>
+           )}
+           <div className="flex justify-between">
+-            <span className="text-muted-foreground">Received</span>
++            <span className="text-muted-foreground">{translate('pay.received')}</span>
+             <span className="tabular">{formatCurrency(data.received)}</span>
+           </div>
+           <div className="flex justify-between border-t border-border pt-1.5 text-base font-semibold">
+-            <span>Balance</span>
++            <span>{translate('pay.balance')}</span>
+             <span className="tabular">{formatCurrency(balance)}</span>
+           </div>
+           {refundDue > 0 && (
+             <div className="flex justify-between font-medium text-destructive">
+-              <span>Refund due to retailer</span>
++              <span>{translate('pay.refundDue')}</span>
+               <span className="tabular">{formatCurrency(refundDue)}</span>
+             </div>
+           )}
+           <div className="mt-2 flex items-center justify-between">
+-            <span className="text-muted-foreground">Status</span>
+-            <Badge tone={paymentStatusTone(data.paymentStatus)}>{paymentStatusLabel(data.paymentStatus)}</Badge>
++            <span className="text-muted-foreground">{translate('rl.status')}</span>
++            <Badge tone={paymentStatusTone(data.paymentStatus)}>{translateOr(`paystatus.${data.paymentStatus}`, paymentStatusLabel(data.paymentStatus))}</Badge>
+           </div>
+         </CardContent>
+ 

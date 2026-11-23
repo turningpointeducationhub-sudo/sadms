@@ -1,0 +1,28 @@
+--- release-packages/P34_SALES_REPORT_FILTERS_2026-10-28/backend/baseline/src/routes.php	2026-10-25 18:51:33
++++ release-packages/P34_SALES_REPORT_FILTERS_2026-10-28/backend/files/src/routes.php	2026-10-27 23:34:57
+@@ -41,6 +41,7 @@
+ use App\Http\Controllers\ReportController;
+ use App\Http\Controllers\RetailerController;
+ use App\Http\Controllers\SalesExecutiveController;
++use App\Http\Controllers\SalesReportController;
+ use App\Http\Controllers\ShopOrderReportController;
+ use App\Http\Controllers\TripStockReconciliationController;
+ use App\Http\Controllers\TripLoadingController;
+@@ -409,6 +410,17 @@
+ $router->get('/reports/dimensions', [$reports, 'dimensions'], $orderReaders);
+ $router->get('/reports/sales', [$reports, 'sales'], $orderReaders);
+ $router->get('/reports/sales/export.csv', [$reports, 'exportCsv'], ['SUPER_ADMIN', 'SALES_EXECUTIVE']);
++
++// ---- Sales Reports page with filters (P34) ----------------------------
++// The /reports page's own endpoints: separate retailer/product/category/brand/area/route/salesperson/shop-type/state
++// filters, IST periods, CSV + Excel of every matching group. Same roles as the page; SalesReportService re-checks the
++// role, takes the company from the session and limits a salesperson to their own orders and option lists. Read-only.
++// /reports/sales above is left exactly as it was (Order Summary still reads it).
++$salesReport = new SalesReportController();
++$router->get('/reports/sales-report', [$salesReport, 'report'], ['SUPER_ADMIN', 'SALES_EXECUTIVE']);
++$router->get('/reports/sales-report/options', [$salesReport, 'options'], ['SUPER_ADMIN', 'SALES_EXECUTIVE']);
++$router->get('/reports/sales-report/export.csv', [$salesReport, 'exportCsv'], ['SUPER_ADMIN', 'SALES_EXECUTIVE']);
++$router->get('/reports/sales-report/export.xlsx', [$salesReport, 'exportXlsx'], ['SUPER_ADMIN', 'SALES_EXECUTIVE']);
+ 
+ // A flat, one-row-per-order report — deliberately not a thirteenth
+ // ReportController dimension (see PaymentReportController's own docblock).

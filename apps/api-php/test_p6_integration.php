@@ -12,6 +12,7 @@
  */
 
 require __DIR__ . '/test_vehicle_plan_release_bootstrap.php';
+require_once __DIR__ . '/test_p28b_receive_helper.php';
 require_once __DIR__ . '/src/Domain/OrderFinancialPosition.php';
 require_once __DIR__ . '/src/Domain/PaymentService.php';
 require_once __DIR__ . '/src/Domain/DeliveryCollectionService.php'; // P21b: PaymentService::create() reserves pending driver cheques.
@@ -79,6 +80,7 @@ function p6Fixture(string $suffix, string $delivered, string $rejected, ?string 
     drcDeliverAttempt($dispatch['planId'], $f['orderId'], [$itemId => ['delivered' => $delivered, 'rejected' => $rejected, 'reason' => 'Shop refused']]);
     drcSetAdmin();
     rfrCompletePlan($dispatch['planId']);
+    p28bMarkCompletedBeforeGoLive($dispatch['planId']); // P28b: this suite tests the legacy (pre-go-live) untouched-remainder path
 
     return [
         'orderId' => $f['orderId'], 'itemId' => $itemId, 'planId' => $dispatch['planId'], 'retailerId' => $f['retailerId'],

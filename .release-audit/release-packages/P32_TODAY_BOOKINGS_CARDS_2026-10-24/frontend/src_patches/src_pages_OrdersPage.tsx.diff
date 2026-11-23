@@ -1,0 +1,146 @@
+--- P29b/src/pages/OrdersPage.tsx
++++ P32/src/pages/OrdersPage.tsx
+@@ -2,7 +2,7 @@
+   formatCurrency, formatNumber, ORDER_STATUS_LABELS, ORDER_STATUS_TONE, type OrderStatus,
+ } from '@sfa/shared';
+ import { useQuery } from '@tanstack/react-query';
+-import { Download, Plus, Search, ShoppingCart } from 'lucide-react';
++import { CalendarCheck, Download, Plus, Search, ShoppingCart, X } from 'lucide-react';
+ import * as React from 'react';
+ import { useNavigate } from 'react-router-dom';
+ import { toast } from 'sonner';
+@@ -38,6 +38,8 @@
+   balance: number;
+   retailer: { id: string; code: string; shopName: string };
+   salesExecutive: { id: string; employeeCode: string; user: { name: string } } | null;
++  /** Who created the order (placed_by_user_id) — P32 shows it as the salesperson of a salesperson booking. */
++  placedBy?: { id: string | null; name: string };
+   invoice: { invoiceNumber: string } | null;
+   /** Computed server-side (OrderController.php) — never truncated the way a
+    *  client-side cross-reference against a capped request list would be. */
+@@ -48,6 +50,28 @@
+   podStatus?: PodStatus;
+ }
+ 
++/**
++ * order_date arrives as the stored UTC value without a zone ("2026-10-24 00:30:00.000"); `new Date()` on that string
++ * reads it as the browser's local time. Parsed as UTC and shown in India time, so a 00:30 IST booking shows on its
++ * own day (P32).
++ */
++function bookingDateTime(utc: string): string {
++  const d = new Date(utc.includes('T') || utc.endsWith('Z') ? utc : `${utc.replace(' ', 'T')}Z`);
++  if (Number.isNaN(d.getTime())) return utc;
++  return d.toLocaleString('en-IN', {
++    timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit',
++  });
++}
++
++/** "2026-10-24" -> "24 Oct 2026" (a calendar date, no time zone involved). */
++function bookingDayLabel(date: string): string {
++  const [y, m, d] = date.split('-').map(Number);
++  if (!y || !m || !d) return date;
++  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-IN', {
++    timeZone: 'UTC', day: '2-digit', month: 'short', year: 'numeric',
++  });
++}
++
+ const STATUSES: OrderStatus[] = [
+   'PENDING', 'APPROVED', 'PACKED', 'DISPATCHED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED', 'REJECTED',
+ ];
+@@ -109,6 +133,17 @@
+     placeholderData: (previous) => previous,
+   });
+ 
++  /*
++   * P32 — the dashboard's "Today's Bookings" cards open this list with ?bookedOn=<IST date>&bookedBy=SALES_EXECUTIVE
++   * (orders a salesperson booked that day, any status — the same rule the cards count). The server returns the
++   * count and the combined saved order value of EVERY matching order (meta.total / meta.totalAmount), not just this
++   * page, so the banner always equals the card. Other filters, when someone adds them, narrow both figures alike.
++   */
++  const bookedOn = params.filters.bookedOn;
++  const bySalesperson = params.filters.bookedBy === 'SALES_EXECUTIVE';
++  const meta = orders.data?.meta as (NonNullable<typeof orders.data>['meta'] & { totalAmount?: number }) | undefined;
++  const narrowed = ['status', 'salesExecutiveId', 'from', 'to'].some((key) => !!params.filters[key]) || !!params.search;
++
+   const columns: Column<OrderRow>[] = [
+     {
+       key: 'orderNumber',
+@@ -117,11 +152,7 @@
+       render: (row) => (
+         <div className="min-w-0">
+           <p className="truncate font-mono text-xs font-medium">{row.orderNumber}</p>
+-          <p className="truncate text-xs text-muted-foreground">
+-            {new Date(row.orderDate).toLocaleDateString('en-IN', {
+-              day: '2-digit', month: 'short', year: 'numeric',
+-            })}
+-          </p>
++          <p className="truncate text-xs text-muted-foreground">{bookingDateTime(row.orderDate)}</p>
+         </div>
+       ),
+     },
+@@ -138,8 +169,12 @@
+     {
+       key: 'executive',
+       header: 'Salesperson',
++      // A salesperson booking shows the salesperson who booked it (the creator), which stays right even if the
++      // order's assigned executive is later changed or cleared.
+       render: (row) => (
+-        <span className="text-sm">{row.salesExecutive?.user.name ?? <span className="text-muted-foreground">—</span>}</span>
++        <span className="text-sm">
++          {(bySalesperson ? row.placedBy?.name : null) ?? row.salesExecutive?.user.name ?? <span className="text-muted-foreground">—</span>}
++        </span>
+       ),
+     },
+     {
+@@ -364,6 +399,51 @@
+ 
+           <Button variant="outline" onClick={params.reset}>Reset</Button>
+         </div>
++
++        {bookedOn && (
++          <div
++            className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-primary/5 px-4 py-3"
++            role="status"
++            aria-live="polite"
++          >
++            <div className="flex min-w-0 items-start gap-2.5">
++              <CalendarCheck className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
++              <div className="min-w-0">
++                <p className="text-sm font-medium">
++                  Booked on {bookingDayLabel(bookedOn)} <span className="font-normal text-muted-foreground">(India time)</span>
++                </p>
++                <p className="text-xs text-muted-foreground">
++                  {narrowed
++                    ? 'Other filters applied — totals cover the filtered orders'
++                    : bySalesperson ? 'All sales personnel · All statuses' : 'All bookings (any creator) · All statuses'}
++                </p>
++              </div>
++            </div>
++            <div className="flex items-center gap-4">
++              {orders.isError ? (
++                <p className="text-sm text-destructive">Totals unavailable</p>
++              ) : (
++                <dl className="flex items-baseline gap-4 text-right">
++                  <div>
++                    <dt className="eyebrow text-muted-foreground">Bookings</dt>
++                    <dd className="metric text-lg" data-testid="booked-total-count">
++                      {meta ? formatNumber(meta.total) : '…'}
++                    </dd>
++                  </div>
++                  <div>
++                    <dt className="eyebrow text-muted-foreground">Booking amount</dt>
++                    <dd className="metric text-lg" data-testid="booked-total-amount">
++                      {meta && typeof meta.totalAmount === 'number' ? formatCurrency(meta.totalAmount) : '…'}
++                    </dd>
++                  </div>
++                </dl>
++              )}
++              <Button variant="ghost" size="sm" onClick={() => params.update({ bookedOn: '', bookedBy: '' })} aria-label="Clear booking date filter">
++                <X /> Clear
++              </Button>
++            </div>
++          </div>
++        )}
+ 
+         <DataTable
+           columns={columns}

@@ -1,0 +1,183 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P32_today_bookings_cards/tree/apps/web/src/components/retailers/RetailerCreateDialog.tsx	2026-10-23 14:23:17
++++ src/components/retailers/RetailerCreateDialog.tsx	2026-10-25 21:16:28
+@@ -1,13 +1,19 @@
+ import * as React from 'react';
++import { toast } from 'sonner';
+ import { ImageUpload } from '@/components/forms/ImageUpload';
+ import { LocationCapture, type CapturedLocation } from '@/components/forms/LocationCapture';
+ import { ResourceForm } from '@/components/forms/ResourceForm';
++import { clearRetailerDraft, loadRetailerDraft, saveRetailerDraft } from '@/components/retailers/retailerDraft';
+ import { buildRetailerFields } from '@/components/retailers/retailerFields';
++import { Button } from '@/components/ui';
+ import { useCrud } from '@/hooks/useCrud';
+ import { useMyBeatToday } from '@/hooks/useMyBeatToday';
+ import { useOptions } from '@/hooks/useOptions';
+ import { apiErrorCode } from '@/lib/api';
+-import { clearSubmissionKey, retailerFingerprint, submissionKeyFor } from '@/lib/submissionKey';
++import {
++  StaleSubmissionError, clearSubmissionKey, retailerFingerprint, startNewSubmission, submissionKeyFor, submissionOwner,
++} from '@/lib/submissionKey';
++import { translate, useT } from '@/i18n';
+ import { useAuth } from '@/store/auth';
+ 
+ export interface CreatedRetailer {
+@@ -44,20 +50,28 @@
+   onOpenChange: (open: boolean) => void;
+   onCreated: (retailer: CreatedRetailer) => void;
+ }) {
++  const t = useT();
+   const isExecutive = useAuth((state) => state.user?.role === 'SALES_EXECUTIVE');
++  const owner = useAuth((state) => submissionOwner(state.user));
+ 
+   const [locationDraft, setLocationDraft] = React.useState<CapturedLocation | null>(null);
+   const [imageUrlDraft, setImageUrlDraft] = React.useState('');
++  // P30 — this shop's earlier try expired unconfirmed: held here, sent only by the explicit "save as new" choice
++  const [stale, setStale] = React.useState<{ payload: Record<string, unknown>; fingerprint: string } | null>(null);
+ 
++  // P30 — a shop whose save was not confirmed, offered back when the form opens (see retailerDraft.ts).
++  const pending = React.useMemo(() => (open ? loadRetailerDraft(owner) : null), [open, owner]);
++
+   // Reset the draft-only fields on every open AND close, not just open: this
+   // component stays mounted for the life of the host page (only `open`
+   // toggles), so without the close-side reset too, a captured photo/location
+   // would sit in memory from the moment the dialog is dismissed until the
+   // next time it happens to be reopened.
+   React.useEffect(() => {
+-    setLocationDraft(null);
+-    setImageUrlDraft('');
+-  }, [open]);
++    setLocationDraft(open ? (pending?.location ?? null) : null);
++    setImageUrlDraft(open ? (pending?.imageUrl ?? '') : '');
++    setStale(null);
++  }, [open, pending]);
+ 
+   const executives = useOptions('/sales-executives', { enabled: open && !isExecutive });
+   const beats = useOptions('/masters/routes', { enabled: open && !isExecutive });
+@@ -75,11 +89,15 @@
+   const crud = useCrud<CreatedRetailer>({
+     endpoint: '/retailers',
+     queryKey: ['retailers'],
+-    label: 'Retailer',
+-    safeRetryLabel: 'Create retailer',
++    label: t('entity.retailer'),
++    safeRetryLabel: t('rf.create'),
++    listLabel: t('nav.retailers'),
++    createdMessage: t('rf.created'),
++    alreadySavedMessage: t('rf.alreadySaved'),
+   });
+ 
+   const fields = buildRetailerFields({
++    t,
+     isExecutive,
+     isCreating: true,
+     executiveOptions: executives.asSelect(true),
+@@ -87,13 +105,28 @@
+     allowedBeatOptions,
+   });
+ 
++  function send(payload: Record<string, unknown>, fingerprint: string, submissionKey: string) {
++    crud.create.mutate({ ...payload, submissionKey }, {
++      onSuccess: (created) => {
++        clearSubmissionKey('retailer', fingerprint, owner);
++        clearRetailerDraft();
++        setStale(null);
++        onCreated(created);
++      },
++      onError: (error) => {
++        if (apiErrorCode(error) === 'SUBMISSION_KEY_REUSED') clearSubmissionKey('retailer', fingerprint, owner);
++      },
++    });
++  }
++
+   return (
+     <ResourceForm
+       open={open}
+       onOpenChange={onOpenChange}
+-      title="New retailer"
+-      description="Register a shop in the distribution network."
++      title={t('rf.new')}
++      description={stale ? t('rf.staleBody', { confirm: t('rf.staleConfirm') }) : pending ? t('rf.draftNotice') : t('rf.newDescription')}
+       size="xl"
++      screenCentred
+       fields={fields}
+       initialValues={{
+         isActive: true,
+@@ -104,10 +137,11 @@
+         // Today's active beat if set, else today's default — matches
+         // RetailersPage's own create-form default exactly.
+         routeId: myBeat.data?.activeBeat?.id ?? myBeat.data?.defaultBeat?.id ?? '',
++        ...(pending?.values ?? {}),
+       }}
+       fieldErrors={crud.fieldErrors}
+       isSaving={crud.isSaving}
+-      submitLabel="Create retailer"
++      submitLabel={t('rf.create')}
+       onSubmit={(values) => {
+         const withLocation = locationDraft
+           ? { ...values, address: { ...(values.address as Record<string, unknown> ?? {}), ...locationDraft } }
+@@ -117,22 +151,45 @@
+ 
+         // P29b — the same shop submitted again (after a lost answer or a reload) reuses its key: no second shop.
+         const fingerprint = retailerFingerprint(payload);
+-
+-        crud.create.mutate({ ...payload, submissionKey: submissionKeyFor('retailer', fingerprint) }, {
+-          onSuccess: (created) => {
+-            clearSubmissionKey('retailer', fingerprint);
+-            onCreated(created);
+-          },
+-          onError: (error) => {
+-            if (apiErrorCode(error) === 'SUBMISSION_KEY_REUSED') clearSubmissionKey('retailer', fingerprint);
+-          },
+-        });
++        let submissionKey: string;
++        try {
++          submissionKey = submissionKeyFor('retailer', fingerprint, owner);
++        } catch (error) {
++          // an expired earlier try of this shop: not sent again silently as a new one (see StaleSubmissionError)
++          if (!(error instanceof StaleSubmissionError)) throw error;
++          saveRetailerDraft(owner, { values, location: locationDraft, imageUrl: imageUrlDraft });
++          setStale({ payload, fingerprint });
++          toast.error(translate('rf.staleBody', { confirm: translate('rf.staleConfirm') }));
++          return;
++        }
++        saveRetailerDraft(owner, { values, location: locationDraft, imageUrl: imageUrlDraft });
++        send(payload, fingerprint, submissionKey);
+       }}
+       renderExtra={() => (
+         <>
++          {stale && (
++            <div className="mt-6">
++              <Button
++                type="button"
++                variant="outline"
++                size="sm"
++                loading={crud.isSaving}
++                onClick={() => send(stale.payload, stale.fingerprint, startNewSubmission('retailer', stale.fingerprint, owner))}
++              >
++                {t('rf.staleConfirm')}
++              </Button>
++            </div>
++          )}
++          {pending && (
++            <div className="mt-6">
++              <Button type="button" variant="outline" size="sm" onClick={() => { clearRetailerDraft(); onOpenChange(false); }}>
++                {t('rf.draftDiscard')}
++              </Button>
++            </div>
++          )}
+           <div className="mt-6">
+             <h3 className="mb-3 border-b border-border pb-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+-              Location
++              {t('rl.location')}
+             </h3>
+             <LocationCapture value={locationDraft} onCapture={setLocationDraft} />
+           </div>
+@@ -140,7 +197,7 @@
+           {/* Photo is last, directly after Location — same ordering as RetailersPage. */}
+           <div className="mt-6">
+             <h3 className="mb-3 border-b border-border pb-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+-              Shop image
++              {t('rf.shopImage')}
+             </h3>
+             <ImageUpload
+               id="new-order-retailer-image"

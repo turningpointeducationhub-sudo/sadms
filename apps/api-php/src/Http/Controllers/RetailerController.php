@@ -15,6 +15,7 @@ use App\Core\Validator;
 use App\Domain\BeatSchedule;
 use App\Domain\RetailerExposure;
 use App\Support\Gst;
+use App\Support\Money;
 use App\Support\Uuid;
 
 final class RetailerController
@@ -129,6 +130,9 @@ final class RetailerController
 
     public function index(Request $request): never
     {
+        // P29b — tells the page this server recognises submission keys, so it may say "tapping again is safe"; a page that
+        // has not seen this header (e.g. an older server after a rollback) says only that the outcome is uncertain.
+        header('X-SADMS-Submission-Keys: 1');
         // Newest-created retailer first by default — same per-instance
         // default-order pattern OrderController already uses (ListQuery's
         // direction is decided per list, not globally; see ListQuery's own
@@ -202,6 +206,9 @@ final class RetailerController
 
     public function options(Request $request): never
     {
+        // P29b — tells the page this server recognises submission keys, so it may say "tapping again is safe"; a page that
+        // has not seen this header (e.g. an older server after a rollback) says only that the outcome is uncertain.
+        header('X-SADMS-Submission-Keys: 1');
         [$scopeSql, $scopeParams] = $this->scope();
         $tenantId = Auth::tenantId();
 
@@ -290,9 +297,54 @@ final class RetailerController
         }
     }
 
+    /**
+     * Commercial terms and portal access are the office's decision. The retailer form hides these fields from an
+     * executive; this is what enforces it, on create and on edit alike (P25, finding S1 of the business-rules guide).
+     *
+     * Refused rather than silently dropped, and the whole request with it, so a crafted request cannot half-save.
+     * A value equal to what is already stored (or, on create, to the form's own default) is not a change and is
+     * let through, so a client that echoes the unchanged values back keeps working.
+     *
+     * @param array<string,mixed>      $data     validated payload
+     * @param array<string,mixed>|null $existing current row on edit, null on create
+     */
+    private function assertTermsUnchangedByExecutive(array $data, ?array $existing): void
+    {
+        if (Auth::isAdmin()) {
+            return;
+        }
+
+        $current = [
+            'creditLimit' => Money::round((string) ($existing['credit_limit'] ?? '0')),
+            'creditDays' => (string) (int) ($existing['credit_days'] ?? 0),
+            'paymentTerms' => trim((string) ($existing['payment_terms'] ?? '')),
+            'priceListId' => (string) ($existing['price_list_id'] ?? ''),
+            'allowDirectOrdering' => (int) ($existing['allow_direct_ordering'] ?? 0) === 1 ? '1' : '0',
+        ];
+
+        foreach ($current as $field => $stored) {
+            if (!array_key_exists($field, $data)) {
+                continue;
+            }
+
+            $sent = match ($field) {
+                'creditLimit' => Money::round((string) ($data[$field] ?? '0')),
+                'creditDays' => (string) (int) ($data[$field] ?? 0),
+                'allowDirectOrdering' => $data[$field] ? '1' : '0',
+                default => trim((string) ($data[$field] ?? '')),
+            };
+
+            if ($sent !== $stored) {
+                throw HttpException::forbidden(
+                    'Only the office can set a shop\'s credit limit, credit days, payment terms, price list or portal login.');
+            }
+        }
+    }
+
     public function store(Request $request): never
     {
         $data = Validator::validate($request->all(), self::RULES);
+        $this->assertTermsUnchangedByExecutive($data, null);
         $this->assertValid($data);
         $this->assertRouteAllowedForCaller($data);
 
@@ -307,6 +359,19 @@ final class RetailerController
             $data['salesExecutiveId'] = Auth::salesExecutiveId();
         }
 
+        /*
+         * P29b — one key per intended shop, chosen by the form. A retry whose first attempt already saved the shop
+         * (the answer was lost: timeout, dropped connection, the screen failing mid-save) gets that shop back instead
+         * of registering it twice. Validated on its own, never through RULES, so update() can never write it.
+         */
+        $submissionKey = Validator::validate($request->all(), ['submissionKey' => 'nullable|uuid'])['submissionKey'] ?? null;
+        header('X-SADMS-Submission-Keys: 1');
+        $existingId = $submissionKey === null ? null : $this->findSubmission($submissionKey, $data);
+
+        if ($existingId !== null) {
+            Response::created($this->present($this->withAddresses($this->find($existingId))) + ['replayed' => true]);
+        }
+
         // Generate retailer code if not explicitly provided
         if (empty($data['code'])) {
             $data['code'] = $this->generateRetailerCode(Auth::tenantId());
@@ -318,39 +383,53 @@ final class RetailerController
         // One transaction: a shop whose address failed to save is worse than
         // no shop at all, because its code is then taken and the retry fails
         // as a duplicate.
-        Database::transaction(function () use ($id, $data, $request, $address): void {
-            $userId = null;
+        try {
+            Database::transaction(function () use ($id, $data, $request, $address, $submissionKey): void {
+                $userId = null;
 
-            if (!empty($data['allowDirectOrdering'])) {
-                $userId = Uuid::v4();
-                Database::insert('users', [
-                    'id' => $userId,
+                if (!empty($data['allowDirectOrdering'])) {
+                    $userId = Uuid::v4();
+                    Database::insert('users', [
+                        'id' => $userId,
+                        'tenant_id' => Auth::tenantId(),
+                        'name' => $data['shopName'],
+                        'email' => strtolower((string) $data['email']),
+                        'phone' => $data['phone'] ?? null,
+                        'password_hash' => password_hash((string) $request->input('portalPassword'), PASSWORD_DEFAULT),
+                        'role' => 'RETAILER',
+                        'status' => 'ACTIVE',
+                        'must_change_password' => 1,
+                    ]);
+                }
+
+                Database::insert('retailers', [
+                    'id' => $id,
                     'tenant_id' => Auth::tenantId(),
-                    'name' => $data['shopName'],
-                    'email' => strtolower((string) $data['email']),
-                    'phone' => $data['phone'] ?? null,
-                    'password_hash' => password_hash((string) $request->input('portalPassword'), PASSWORD_DEFAULT),
-                    'role' => 'RETAILER',
-                    'status' => 'ACTIVE',
-                    'must_change_password' => 1,
-                ]);
+                    'user_id' => $userId,
+                    'onboarded_on' => Clock::utc(),
+                ] + $this->columns($data) + ($submissionKey === null ? [] : ['submission_key' => $submissionKey]));
+
+                if ($address !== null) {
+                    Database::insert('retailer_addresses', [
+                        'id' => Uuid::v4(),
+                        'retailer_id' => $id,
+                        'is_default' => 1,
+                    ] + $address);
+                }
+            });
+        } catch (\PDOException $e) {
+            // Two copies of one submission arriving together: one gets in; the other answers with it. Its insert can fail
+            // on the generated shop code (both picked the same next code) before it reaches the submission key, so any
+            // duplicate-key failure is checked — and answered with the saved shop only if this key really saved one.
+            $existingId = $submissionKey !== null && str_contains($e->getMessage(), '1062')
+                ? $this->findSubmission($submissionKey, $data) : null;
+
+            if ($existingId === null) {
+                throw $e;
             }
 
-            Database::insert('retailers', [
-                'id' => $id,
-                'tenant_id' => Auth::tenantId(),
-                'user_id' => $userId,
-                'onboarded_on' => Clock::utc(),
-            ] + $this->columns($data));
-
-            if ($address !== null) {
-                Database::insert('retailer_addresses', [
-                    'id' => Uuid::v4(),
-                    'retailer_id' => $id,
-                    'is_default' => 1,
-                ] + $address);
-            }
-        });
+            Response::created($this->present($this->withAddresses($this->find($existingId))) + ['replayed' => true]);
+        }
 
         Audit::record('created', 'retailer', $id, 'Retailer ' . $data['shopName'] . ' created');
 
@@ -362,6 +441,7 @@ final class RetailerController
         $existing = $this->find($params['id']);
         $rules = array_intersect_key(self::RULES, $request->all());
         $data = Validator::validate($request->all(), $rules);
+        $this->assertTermsUnchangedByExecutive($data, $existing);
         $this->assertValid($data);
         $this->assertRouteAllowedForCaller($data);
 
@@ -371,12 +451,25 @@ final class RetailerController
             unset($data['salesExecutiveId']);
         }
 
-        if ($data !== []) {
-            Database::update('retailers', $this->columns($data), 'id = :id AND tenant_id = :tenant',
-                ['id' => $existing['id'], 'tenant' => Auth::tenantId()]);
-        }
+        $portalSwitchedOff = array_key_exists('allowDirectOrdering', $data) && !$data['allowDirectOrdering']
+            && (int) $existing['allow_direct_ordering'] === 1;
 
-        Audit::record('updated', 'retailer', $existing['id'], 'Retailer ' . $existing['shop_name'] . ' updated');
+        Database::transaction(function () use ($data, $existing, $portalSwitchedOff): void {
+            if ($data !== []) {
+                Database::update('retailers', $this->columns($data), 'id = :id AND tenant_id = :tenant',
+                    ['id' => $existing['id'], 'tenant' => Auth::tenantId()]);
+            }
+
+            // Switching the portal off ends the shop's signed-in sessions now, not when its 30-day refresh token
+            // runs out (P25, finding S3). RETAILER is a single-device role, so index.php already refuses an access
+            // token whose session has been revoked on its very next request.
+            if ($portalSwitchedOff) {
+                self::endRetailerSessions($existing['user_id']);
+            }
+        });
+
+        Audit::record('updated', 'retailer', $existing['id'], 'Retailer ' . $existing['shop_name'] . ' updated'
+            . ($portalSwitchedOff ? '; portal login switched off and its sessions ended' : ''));
 
         Response::json($this->present($this->withAddresses($this->find($existing['id']))));
     }
@@ -386,15 +479,32 @@ final class RetailerController
         Auth::requireRole('SUPER_ADMIN');
         $existing = $this->find($params['id']);
 
-        Database::update('retailers', [
-            'deleted_at' => Clock::utc(),
-            'is_active' => 0,
-            'code' => 'del:' . substr($existing['id'], 0, 8) . ':' . $existing['code'],
-        ], 'id = :id AND tenant_id = :tenant', ['id' => $existing['id'], 'tenant' => Auth::tenantId()]);
+        Database::transaction(function () use ($existing): void {
+            Database::update('retailers', [
+                'deleted_at' => Clock::utc(),
+                'is_active' => 0,
+                'code' => 'del:' . substr($existing['id'], 0, 8) . ':' . $existing['code'],
+            ], 'id = :id AND tenant_id = :tenant', ['id' => $existing['id'], 'tenant' => Auth::tenantId()]);
+
+            // A deleted shop's login stops working at once (P25, finding S3); the user row itself is left as it
+            // is, as before — sign-in is already refused for a retailer whose shop is deleted.
+            self::endRetailerSessions($existing['user_id']);
+        });
 
         Audit::record('deleted', 'retailer', $existing['id'], 'Retailer deleted');
 
         Response::noContent();
+    }
+
+    /** Revokes every live session of a shop's portal login; nothing to do for a shop without one. */
+    private static function endRetailerSessions(?string $userId): void
+    {
+        if ($userId === null || $userId === '') {
+            return;
+        }
+
+        Database::update('refresh_tokens', ['revoked_at' => Clock::utc()],
+            'user_id = :uid AND revoked_at IS NULL', ['uid' => $userId]);
     }
 
     public function addAddress(Request $request, array $params): never
@@ -486,6 +596,34 @@ final class RetailerController
         }
 
         return $rows;
+    }
+
+    /**
+     * P29b — the shop an earlier attempt of this same submission already registered, or null if none did. Honoured
+     * only for the same salesperson and the same shop name; anything else carrying the key is refused.
+     */
+    private function findSubmission(string $submissionKey, array $data): ?string
+    {
+        $row = Database::selectOne(
+            'SELECT id, sales_executive_id, shop_name FROM retailers
+              WHERE tenant_id = :t AND submission_key = :k AND deleted_at IS NULL',
+            ['t' => Auth::tenantId(), 'k' => $submissionKey]
+        );
+
+        if ($row === null) {
+            return null;
+        }
+
+        // Case and spacing ignored — the same comparison the form uses to decide that this is the same shop again.
+        $name = static fn (mixed $v): string => mb_strtolower(trim((string) preg_replace('/\s+/u', ' ', (string) $v)));
+        $sameName = $name($row['shop_name']) === $name($data['shopName'] ?? '');
+
+        if ($row['sales_executive_id'] !== ($data['salesExecutiveId'] ?? null) || !$sameName) {
+            throw new HttpException('SUBMISSION_KEY_REUSED',
+                'This retailer form was already used for a different shop. Close it and open New retailer again.', 409);
+        }
+
+        return (string) $row['id'];
     }
 
     private function find(string $id): array
@@ -592,6 +730,8 @@ final class RetailerController
     {
         $addresses = $row['addresses'] ?? null;
         unset($row['addresses']);
+
+        unset($row['submission_key']);
 
         $out = Presenter::row($row);
         $out['addresses'] = $addresses === null ? [] : Presenter::rows($addresses);

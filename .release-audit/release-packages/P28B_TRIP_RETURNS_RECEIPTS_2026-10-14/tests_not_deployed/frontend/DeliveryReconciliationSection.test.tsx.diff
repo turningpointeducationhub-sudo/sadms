@@ -1,0 +1,69 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/web/test/DeliveryReconciliationSection.test.tsx	2026-10-13 15:32:54
++++ DeliveryReconciliationSection.test.tsx	2026-10-14 16:18:38
+@@ -1891,3 +1891,66 @@
+     expect(screen.getByText(/Qty 0\.500 BAG/)).toBeInTheDocument();
+   });
+ });
++
++describe('DeliveryReconciliationSection — P28b expected returns and damaged goods', () => {
++  beforeEach(() => {
++    apiGet.mockReset();
++    apiPost.mockReset();
++    fetchAdminPodEvidenceByOrder.mockReset();
++    fetchEvidenceImageUrl.mockReset();
++    fetchEvidenceImageUrl.mockResolvedValue('blob:mock-url');
++  });
++
++  const unattempted = () => reconciliation({
++    orderStatus: 'DISPATCHED', resolutionState: 'OPEN', deliveryProgress: 'PENDING', deliveredQtyTotal: 0, remainingQtyTotal: 10,
++    items: [{
++      orderItemId: 'item1', productName: 'आटा', sku: 'SKU-1', unit: 'KG', unitDecimals: 3,
++      orderedQty: 10, cumulativeDeliveredQty: 0, cumulativeRejectedQty: 0,
++      activeClosedQty: 0, remainingQty: 10, unresolvedPendingReturnQty: 10, dataInconsistent: false,
++    }],
++    attempts: [],
++    activeVehiclePlanStatus: 'COMPLETED',
++    expectedReturns: [{ tripReturnExpectationId: 'tre-1', orderItemId: 'item1', vehiclePlanId: 'vp1', vehiclePlanNumber: 'VP/2026-27/00007',
++      expectedQty: 10, pendingReturnQty: 10, recordedAt: '2026-10-13 14:10:00.000', basis: 'PLANNED_LOADING_NOT_RECORDED' }],
++  });
++
++  it('P28b-1. a never-attempted expected return is receivable from the order card and posts tripReturnExpectationId', async () => {
++    const user = userEvent.setup();
++    apiGet.mockResolvedValue(unattempted());
++    apiPost.mockResolvedValue({});
++    setup();
++    await user.click(await screen.findByRole('button', { name: /^receive rejected return$/i }));
++    expect((await screen.findAllByText(/never attempted/)).length).toBeGreaterThan(0);
++    await user.type(screen.getByLabelText(/receive quantity for आटा/i), '7');
++    await user.selectOptions(screen.getByLabelText(/disposition for आटा/i), 'DAMAGED_RECEIVED');
++    expect(screen.getByText(/held outside saleable stock/)).toBeInTheDocument();
++    await user.type(screen.getByPlaceholderText(/returned to warehouse in good condition/i), 'Counted');
++    const buttons = screen.getAllByRole('button', { name: /^receive rejected return$/i });
++    await user.click(buttons[buttons.length - 1]);
++    await new Promise((r) => setTimeout(r, 0));
++    expect(apiPost.mock.calls[0][1].items).toEqual([{ tripReturnExpectationId: 'tre-1', returnQty: '7', disposition: 'DAMAGED_RECEIVED' }]);
++  });
++
++  it('P28b-2. an unattempted DISPATCHED order with an expected return offers Close Remaining Quantity (trip completed)', async () => {
++    apiGet.mockResolvedValue(unattempted());
++    setup();
++    expect(await screen.findByRole('button', { name: 'Close Remaining Quantity' })).toBeInTheDocument();
++  });
++
++  it('P28b-3. damaged history rows read "Damaged — held"', async () => {
++    apiGet.mockResolvedValue(reconciliation({
++      returnHistory: [{ id: 'r1', deliveryEventItemId: null, tripReturnExpectationId: 'tre-1', orderItemId: 'item1', productId: 'p1', returnedQty: 1,
++        disposition: 'DAMAGED_RECEIVED', reason: 'Wet', receivedByUserName: 'Admin', createdAt: '2026-10-14T04:00:00.000Z', reversedAt: null,
++        stockMovementId: null, reconsumedQty: 0, unconsumedQty: 1 }],
++    }));
++    setup();
++    expect(await screen.findByText('Damaged — held')).toBeInTheDocument();
++  });
++
++  it('P28b-4. recovery mode: Receive Rejected Return is disabled with the pause message; the expected return stays visible', async () => {
++    apiGet.mockResolvedValue({ ...unattempted(), receiptsPausedMessage: 'Receiving goods is paused while trip stock reconciliation is checked.' });
++    setup();
++    expect(await screen.findByText(/Receiving goods is paused/)).toBeInTheDocument();
++    expect(screen.getByRole('button', { name: 'Receive Rejected Return' })).toBeDisabled();
++  });
++});

@@ -1,0 +1,23 @@
+04:37:19 UTC
+INSTALLED  guarded tools/9_rollback.sh (ad1a30e65446bba9…); original kept as 9_rollback.sh.superseded_by_P28D1 (4a49b89bf0e14dbe…) + /home/u339720665/release_staging/_P28D1_superseded_tools
+--- guarded tool, read-only check (bash tools/9_rollback.sh <backup> --check):
+P28d records: 0
+REFUSED: release backup(s) newer than /home/u339720665/sadms_release_backups/pre_p28d_20261022_191836Z exist — a later release (e.g. P29) was deployed after P28d: /home/u339720665/sadms_release_backups/pre_p29_20261022_201917Z /home/u339720665/sadms_release_backups/pre_p29_20261022_204929Z 
+  Roll that release back with ITS OWN rollback first; only when it has been rolled back, rerun with --later-releases-rolled-back (every other check still applies).
+--- guarded check exit 7 (0 = rollback would be allowed; 7 = refused because another release is installed or was deployed later; 4 = P28d records exist)
+installer exit=0
+--- staged tools after:
+-rwx------ 1 u339720665 o1006269566 8239 Oct 23 04:37 9_rollback.sh
+-rwx------ 1 u339720665 o1006269566 3478 Oct 22 14:54 9_rollback.sh.superseded_by_P28D1
+-rw-r--r-- 1 u339720665 o1006269566  392 Oct 23 04:37 TOOLS_CHANGED_BY_P28D1.txt
+ad1a30e65446bba95215542b2905e0485b65538b006a7fffe3788a43ee06bce0  /home/u339720665/release_staging/P28D_LOADING_CONFIRMATION_2026-10-22/tools/9_rollback.sh
+4a49b89bf0e14dbe83c2a2726002da3618fc7458903910ca2376b6ff375a2e3b  /home/u339720665/release_staging/P28D_LOADING_CONFIRMATION_2026-10-22/tools/9_rollback.sh.superseded_by_P28D1
+P28D1 2026-10-23T04:37Z: tools/9_rollback.sh replaced by the guarded version ad1a30e65446bba9… (refuses, changing nothing, while P29 or any later release is installed). Original 4a49b89bf0e14dbe… kept as 9_rollback.sh.superseded_by_P28D1 (unchanged) and in /home/u339720665/release_staging/_P28D1_superseded_tools. The package SHA256SUMS still lists the original for tools/9_rollback.sh.
+--- archive:
+total 16
+drwxr-xr-x  2 u339720665 o1006269566 4096 Oct 23 04:37 .
+drwx------ 22 u339720665 o1006269566 4096 Oct 23 04:37 ..
+-rwx------  1 u339720665 o1006269566 3478 Oct 22 14:54 9_rollback.sh.original
+-rw-r--r--  1 u339720665 o1006269566   89 Oct 23 04:37 SUPERSEDED.sha256
+4a49b89bf0e14dbe83c2a2726002da3618fc7458903910ca2376b6ff375a2e3b  9_rollback.sh.original
+9_rollback.sh.original: OK

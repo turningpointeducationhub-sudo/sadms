@@ -1,0 +1,22 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28c_shortage_loss_signoff/tree/apps/api-php/src/routes.php	2026-10-19 10:10:03
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28d_loading_confirmation/tree/apps/api-php/src/routes.php	2026-10-22 19:37:31
+@@ -42,6 +42,7 @@
+ use App\Http\Controllers\RetailerController;
+ use App\Http\Controllers\SalesExecutiveController;
+ use App\Http\Controllers\TripStockReconciliationController;
++use App\Http\Controllers\TripLoadingController;
+ use App\Http\Controllers\UploadController;
+ use App\Http\Controllers\VehicleController;
+ use App\Http\Controllers\VehiclePlanController;
+@@ -155,6 +156,11 @@
+ $router->post('/vehicle-plans/{id}/reopen', [$vehiclePlans, 'reopen'], ['SUPER_ADMIN']);
+ $router->post('/vehicle-plans/{id}/cancel', [$vehiclePlans, 'cancel'], ['SUPER_ADMIN']);
+ $router->post('/vehicle-plans/{id}/dispatch', [$vehiclePlans, 'dispatch'], ['SUPER_ADMIN']);
++// P28d — loading confirmation before dispatch: read the loading state / record one physical count of a PLANNED plan.
++// SUPER_ADMIN only. Writes vehicle_plan_loading_checks + _lines and audit_logs only — never stock, orders, invoices or
++// payments (dispatch stays their only owner). Three-segment paths, so they never collide with GET /vehicle-plans/{id}.
++$router->get('/vehicle-plans/{id}/loading-checks', [new TripLoadingController(), 'show'], ['SUPER_ADMIN']);
++$router->post('/vehicle-plans/{id}/loading-checks', [new TripLoadingController(), 'record'], ['SUPER_ADMIN']);
+ // Vehicle Planning Phase 6D1 — DISPATCHED -> COMPLETED, explicit trip
+ // closure. Never touches orders/delivery_events/stock/invoices/payments/
+ // outstanding/targets — see VehiclePlanService::complete()'s own doc

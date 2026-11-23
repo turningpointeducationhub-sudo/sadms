@@ -1,0 +1,27 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28_trip_stock_reconciliation_design/baseline_tree/apps/api-php/src/Domain/VehiclePlanService.php	2026-10-12 12:26:08
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/api-php/src/Domain/VehiclePlanService.php	2026-10-13 14:47:41
+@@ -2717,6 +2717,24 @@
+         if (!$hasSnapshot) {
+             $message = 'Order ' . $orderNumber
+                 . '\'s remaining quantity changed to zero and it can no longer be added to a vehicle plan.';
++
++            // P28a — the usual reason is not "zero remaining" but goods from an earlier trip that are still not back
++            // (snapshotOrderItems() skips any item with a pending return). Same rule, clearer message. Read-only.
++            $orderId = (string) Database::scalar('SELECT order_id FROM vehicle_plan_orders WHERE id = :m', ['m' => $vehiclePlanOrderId]);
++            $items = Database::select('SELECT id, product_name, unit_code FROM order_items WHERE order_id = :o ORDER BY product_name', ['o' => $orderId]);
++            $blocked = self::orderItemsWithPendingReturn(array_column($items, 'id'), Auth::tenantId());
++            if ($blocked !== []) {
++                $names = [];
++                foreach ($items as $it) {
++                    if (isset($blocked[$it['id']])) {
++                        $names[] = $it['product_name'] . ' (' . $it['unit_code'] . ')';
++                    }
++                }
++                $message = 'Order ' . $orderNumber . ' cannot be re-planned yet: ' . implode(', ', $names)
++                    . ' from an earlier trip ' . (count($names) === 1 ? 'is' : 'are') . ' still not back. Receive '
++                    . (count($names) === 1 ? 'it' : 'them') . ' (Restock) or write off the missing quantity in Delivery '
++                    . 'Reconciliation, then add the order again.';
++            }
+ 
+             throw new HttpException('CONFLICT', $message, 409, ['orderIds' => [$message]]);
+         }

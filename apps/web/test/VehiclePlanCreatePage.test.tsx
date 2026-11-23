@@ -99,6 +99,12 @@ describe('VehiclePlanCreatePage', () => {
       if (url === '/masters/areas/options') return Promise.resolve([{ id: 'a1', label: 'North Zone' }]);
       if (url === '/masters/routes/options') return Promise.resolve([{ id: 'rt1', label: 'Route One' }]);
       if (url === '/sales-executives/options') return Promise.resolve([{ id: 'se1', label: 'Amar Patil' }]);
+      if (url === '/vehicle-plans/eligible-salespersons') return Promise.resolve([
+        { id: 'se1', label: 'Amar Patil', sublabel: 'E1', inactive: false },
+        { id: 'se2', label: 'Amar Patil', sublabel: 'E2', inactive: false },
+        { id: 'se3', label: 'Meena Shah', sublabel: 'E3', inactive: false },
+        { id: 'se4', label: 'Old Isha', sublabel: 'E4', inactive: true },
+      ]);
       if (url === '/retailers/options') return Promise.resolve([{ id: 'r1', label: 'Shop One' }]);
       return Promise.resolve([]);
     });
@@ -151,16 +157,78 @@ describe('VehiclePlanCreatePage', () => {
     });
   });
 
-  it('11. salesperson filter sends salesExecutiveId', async () => {
+  const lastFilters = () => apiList.mock.calls.filter((c) => c[0] === '/vehicle-plans/eligible-orders').at(-1)?.[1] as Record<string, string>;
+
+  it('11. salesperson multi-select sends salesExecutiveIds (by id); same-named people stay separate; none = all', async () => {
     const user = userEvent.setup();
     setup();
     await screen.findByText('SO/1');
+    expect(lastFilters().salesExecutiveIds).toBeUndefined();
 
-    await user.selectOptions(screen.getByLabelText(/salesperson/i), 'se1');
-    await vi.waitFor(() => {
-      const last = apiList.mock.calls.filter((c) => c[0] === '/vehicle-plans/eligible-orders').at(-1);
-      expect(last?.[1]).toMatchObject({ salesExecutiveId: 'se1' });
-    });
+    const box = screen.getByLabelText(/salesperson/i);
+    await user.click(box);
+    const options = within(await screen.findByRole('listbox')).getAllByRole('option');
+    expect(options.map((o) => o.textContent)).toEqual(['Amar Patil (E1)', 'Amar Patil (E2)', 'Meena Shah (E3)', 'Old Isha (E4)inactive']);
+    await user.click(options[0]!);
+    await user.click(options[1]!);
+    await vi.waitFor(() => expect(lastFilters().salesExecutiveIds).toBe('se1,se2'));
+    expect(lastFilters().salesExecutiveId).toBeUndefined();
+
+    const chips = screen.getByTestId('ep-se-chips');
+    expect(within(chips).getByText(/Amar Patil \(E1\)/)).toBeTruthy();
+    expect(within(chips).getByText(/Amar Patil \(E2\)/)).toBeTruthy();
+
+    await user.click(within(chips).getByRole('button', { name: /remove amar patil \(e1\)/i }));
+    await vi.waitFor(() => expect(lastFilters().salesExecutiveIds).toBe('se2'));
+
+    await user.click(screen.getByRole('button', { name: /clear all/i }));
+    await vi.waitFor(() => expect(lastFilters().salesExecutiveIds).toBeUndefined());
+    expect(screen.queryByTestId('ep-se-chips')).toBeNull();
+  });
+
+  it('11b. the salesperson list is searchable and an inactive salesperson can be selected', async () => {
+    const user = userEvent.setup();
+    setup();
+    await screen.findByText('SO/1');
+    await user.type(screen.getByLabelText(/salesperson/i), 'isha');
+    const options = within(await screen.findByRole('listbox')).getAllByRole('option');
+    expect(options).toHaveLength(1);
+    await user.click(options[0]!);
+    await vi.waitFor(() => expect(lastFilters().salesExecutiveIds).toBe('se4'));
+  });
+
+  it('11c. specific order dates: explicit mode, sorted, de-duplicated, removable; range values are not sent; quick filters reset', async () => {
+    const user = userEvent.setup();
+    setup();
+    await screen.findByText('SO/1');
+    expect(lastFilters().orderDateFrom).toBeTruthy();   // default Today range
+
+    await user.click(screen.getByRole('button', { name: /specific dates/i }));
+    await vi.waitFor(() => expect(lastFilters().dateMode).toBe('specific'));
+    expect(lastFilters().orderDateFrom).toBeUndefined();
+    expect(lastFilters().orderDateTo).toBeUndefined();
+    expect(lastFilters().orderDates).toBeUndefined();   // nothing picked yet = every order date
+
+    const add = async (d: string) => {
+      const input = screen.getByLabelText(/pick a date to add/i);
+      await user.clear(input);
+      await user.type(input, d);
+      await user.click(screen.getByRole('button', { name: /^add date$/i }));
+    };
+    await add('2026-11-05');
+    await add('2026-11-03');
+    await add('2026-11-05');   // duplicate
+    await vi.waitFor(() => expect(lastFilters().orderDates).toBe('2026-11-03,2026-11-05'));
+    expect(within(screen.getByTestId('ep-date-chips')).getAllByRole('button', { name: /^remove 2026/i })).toHaveLength(2);
+
+    await user.click(screen.getByRole('button', { name: /remove 2026-11-03/i }));
+    await vi.waitFor(() => expect(lastFilters().orderDates).toBe('2026-11-05'));
+
+    await user.click(screen.getByRole('button', { name: /^yesterday$/i }));
+    await vi.waitFor(() => expect(lastFilters().dateMode).toBeUndefined());
+    expect(lastFilters().orderDates).toBeUndefined();
+    expect(lastFilters().orderDateFrom).toBeTruthy();
+    expect(screen.queryByTestId('ep-date-chips')).toBeNull();
   });
 
   it('12. retailer filter sends retailerId', async () => {
@@ -202,10 +270,11 @@ describe('VehiclePlanCreatePage', () => {
     await screen.findByText('SO/1');
 
     await user.click(screen.getByLabelText('Select SO/1'));
-    expect(await screen.findByText('1 order selected')).toBeInTheDocument();
+    // P35 — the counts line shows eligible (ready) and selected orders together.
+    expect(await screen.findByText('2 ready · 1 selected')).toBeInTheDocument();
 
     await user.click(screen.getByLabelText('Select SO/2'));
-    expect(await screen.findByText('2 orders selected')).toBeInTheDocument();
+    expect(await screen.findByText('2 ready · 2 selected')).toBeInTheDocument();
   });
 
   it('15. selected summary totals are computed client-side', async () => {

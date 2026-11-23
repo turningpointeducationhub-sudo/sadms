@@ -1,0 +1,673 @@
+{
+  "version": "2026-10-07.2",
+  "verifiedAgainst": "Production source as deployed: P21_RELEASE_2026-10-02 (delivery, payments, UPI, cheque reservation) + CA_TALLY_EXPORT_RELEASE_2026-10-05. Screen labels copied from the live frontend source. Undeployed work (GST rounding release, proposals) is NOT described.",
+  "maintenance": "Edit only after checking the live screen and code. Bump `version`. Each article needs title + body in en, hi, mr; keep on-screen labels in English exactly as shown in the app. Keywords (any language, lower-case) decide typed-text matching. Run php test_assistant_knowledge.php after editing. No AI service is involved.",
+  "articles": [
+    {
+      "id": "place_order",
+      "roles": [
+        "SUPER_ADMIN",
+        "SALES_EXECUTIVE"
+      ],
+      "keywords": [
+        "place order",
+        "new order",
+        "can't order",
+        "cannot order",
+        "order blocked",
+        "credit limit",
+        "order nahi",
+        "order nahin",
+        "ऑर्डर",
+        "ऑर्डर नहीं",
+        "ऑर्डर होत नाही",
+        "क्रेडिट",
+        "credit"
+      ],
+      "screen": {
+        "route": "/orders/new",
+        "label": "New Order"
+      },
+      "body": {
+        "en": "Open New Order, pick the retailer, add products and tap Place Order. An order is refused when: the retailer is inactive; a product is inactive or below its minimum order quantity; the same product is added twice; or the order would take the retailer's current exposure above its credit limit (exposure = delivered value not yet paid, per order). Fix: collect a payment, or ask Admin to raise the credit limit in Retailers.",
+        "hi": "New Order खोलें, रिटेलर चुनें, प्रोडक्ट जोड़ें और Place Order पर टैप करें। ऑर्डर तब रुकता है जब: रिटेलर inactive हो; प्रोडक्ट inactive हो या minimum quantity से कम हो; एक ही प्रोडक्ट दो बार जोड़ा हो; या ऑर्डर से रिटेलर का बकाया (exposure) उसकी credit limit से ऊपर चला जाए। उपाय: पेमेंट लें, या Admin से Retailers में credit limit बढ़वाएँ।",
+        "mr": "New Order उघडा, रिटेलर निवडा, प्रोडक्ट जोडा आणि Place Order वर टॅप करा. ऑर्डर थांबते जेव्हा: रिटेलर inactive असेल; प्रोडक्ट inactive असेल किंवा minimum quantity पेक्षा कमी असेल; एकच प्रोडक्ट दोनदा जोडला असेल; किंवा ऑर्डरमुळे रिटेलरची थकबाकी (exposure) credit limit च्या वर जाईल. उपाय: पेमेंट घ्या, किंवा Admin कडून Retailers मध्ये credit limit वाढवून घ्या."
+      },
+      "title": {
+        "en": "How to place an order",
+        "hi": "ऑर्डर कैसे बनाएं",
+        "mr": "ऑर्डर कशी करायची"
+      }
+    },
+    {
+      "id": "order_status",
+      "roles": [
+        "SUPER_ADMIN",
+        "SALES_EXECUTIVE"
+      ],
+      "keywords": [
+        "status",
+        "pending",
+        "approved",
+        "packed",
+        "dispatched",
+        "out for delivery",
+        "cancel order",
+        "स्थिति",
+        "पेंडिंग",
+        "स्टेटस",
+        "रद्द",
+        "रद्द करा"
+      ],
+      "screen": {
+        "route": "/orders",
+        "label": "Orders"
+      },
+      "body": {
+        "en": "Order steps: Pending → Approved → Packed → Dispatched → Out for Delivery → Delivered. Pending means it is waiting for Admin approval. Dispatching (through a vehicle plan) raises the invoice and deducts stock. A Sales Executive can cancel only before dispatch and while no invoice exists; after that, ask the office.",
+        "hi": "ऑर्डर के चरण: Pending → Approved → Packed → Dispatched → Out for Delivery → Delivered. Pending का मतलब है Admin की मंज़ूरी बाकी है। Dispatch (vehicle plan से) होने पर invoice बनता है और stock घटता है। Sales Executive केवल dispatch से पहले और invoice न बना हो तब तक ऑर्डर cancel कर सकता है; उसके बाद ऑफिस से कहें।",
+        "mr": "ऑर्डरचे टप्पे: Pending → Approved → Packed → Dispatched → Out for Delivery → Delivered. Pending म्हणजे Admin ची मंजुरी बाकी आहे. Dispatch (vehicle plan मधून) झाल्यावर invoice तयार होते आणि stock कमी होतो. Sales Executive फक्त dispatch आधी आणि invoice तयार झाले नसेल तेव्हाच ऑर्डर cancel करू शकतो; नंतर ऑफिसला सांगा."
+      },
+      "title": {
+        "en": "Order statuses explained",
+        "hi": "ऑर्डर की स्थिति समझें",
+        "mr": "ऑर्डरची स्थिती समजून घ्या"
+      }
+    },
+    {
+      "id": "vehicle_plan",
+      "roles": [
+        "SUPER_ADMIN"
+      ],
+      "keywords": [
+        "vehicle plan",
+        "trip",
+        "dispatch",
+        "assign driver",
+        "complete plan",
+        "गाड़ी",
+        "ट्रिप",
+        "गाडी",
+        "डिस्पॅच"
+      ],
+      "screen": {
+        "route": "/vehicle-plans",
+        "label": "Vehicle Plans"
+      },
+      "body": {
+        "en": "Vehicle Plans → New: choose vehicle, driver and godown, then Add Order. Tap Mark as Planned, then Dispatch Vehicle (orders become Dispatched, invoices are raised, stock is deducted). After the trip, tap Complete Plan. Returns, closures and re-planning are done only after the plan is completed.",
+        "hi": "Vehicle Plans → New: गाड़ी, ड्राइवर और गोदाम चुनें, फिर Add Order. Mark as Planned, फिर Dispatch Vehicle पर टैप करें (ऑर्डर Dispatched होते हैं, invoice बनता है, stock घटता है)। ट्रिप के बाद Complete Plan पर टैप करें। Return, closure और re-planning plan पूरा होने के बाद ही होते हैं।",
+        "mr": "Vehicle Plans → New: गाडी, ड्रायव्हर आणि गोदाम निवडा, मग Add Order. Mark as Planned, मग Dispatch Vehicle वर टॅप करा (ऑर्डर Dispatched होतात, invoice तयार होते, stock कमी होतो). ट्रिपनंतर Complete Plan वर टॅप करा. Return, closure आणि re-planning plan पूर्ण झाल्यावरच होतात."
+      },
+      "title": {
+        "en": "Vehicle plans",
+        "hi": "वाहन योजना (Vehicle plans)",
+        "mr": "वाहन योजना (Vehicle plans)"
+      }
+    },
+    {
+      "id": "driver_route",
+      "roles": [
+        "DRIVER"
+      ],
+      "keywords": [
+        "my deliveries",
+        "route",
+        "trip",
+        "arrived",
+        "navigate",
+        "call retailer",
+        "डिलीवरी",
+        "रूट",
+        "पहुँच",
+        "पोहोचलो",
+        "मार्ग"
+      ],
+      "screen": {
+        "route": "/driver",
+        "label": "My Deliveries"
+      },
+      "body": {
+        "en": "Open My Deliveries → View Route. At the shop tap Arrived at This Stop. Navigate opens maps; Call Retailer dials the shop. Each order has one Delivered button.",
+        "hi": "My Deliveries → View Route खोलें। दुकान पर पहुँचकर Arrived at This Stop पर टैप करें। Navigate से नक्शा खुलता है; Call Retailer से दुकान पर कॉल होता है। हर ऑर्डर पर एक Delivered बटन है।",
+        "mr": "My Deliveries → View Route उघडा. दुकानात पोहोचल्यावर Arrived at This Stop वर टॅप करा. Navigate ने नकाशा उघडतो; Call Retailer ने दुकानाला फोन लागतो. प्रत्येक ऑर्डरवर एक Delivered बटण आहे."
+      },
+      "title": {
+        "en": "Using My Deliveries",
+        "hi": "My Deliveries कैसे इस्तेमाल करें",
+        "mr": "My Deliveries कसे वापरायचे"
+      }
+    },
+    {
+      "id": "full_delivery",
+      "roles": [
+        "DRIVER",
+        "SUPER_ADMIN"
+      ],
+      "keywords": [
+        "full delivery",
+        "everything accepted",
+        "all accepted",
+        "पूरा",
+        "सब ले लिया",
+        "पूर्ण",
+        "सगळे घेतले",
+        "full"
+      ],
+      "screen": {
+        "route": "/driver",
+        "label": "My Deliveries"
+      },
+      "body": {
+        "en": "Tap Delivered → Full Delivery. Check the products and amount, then Continue to proof of delivery (photo and signature, or a reason) → Continue to payment → choose UPI, Cash, Cheque or Balance → Review before saving → Confirm Full Delivery. Nothing is saved until the last button.",
+        "hi": "Delivered → Full Delivery पर टैप करें। प्रोडक्ट और रकम देखें, फिर Continue to proof of delivery (फोटो और साइन, या कारण) → Continue to payment → UPI, Cash, Cheque या Balance चुनें → Review before saving → Confirm Full Delivery. आखिरी बटन तक कुछ भी सेव नहीं होता।",
+        "mr": "Delivered → Full Delivery वर टॅप करा. प्रोडक्ट आणि रक्कम तपासा, मग Continue to proof of delivery (फोटो आणि सही, किंवा कारण) → Continue to payment → UPI, Cash, Cheque किंवा Balance निवडा → Review before saving → Confirm Full Delivery. शेवटच्या बटणापर्यंत काहीही सेव्ह होत नाही."
+      },
+      "title": {
+        "en": "Full delivery",
+        "hi": "पूरी डिलीवरी (Full Delivery)",
+        "mr": "पूर्ण डिलिव्हरी (Full Delivery)"
+      }
+    },
+    {
+      "id": "partial_delivery",
+      "roles": [
+        "DRIVER",
+        "SUPER_ADMIN",
+        "SALES_EXECUTIVE"
+      ],
+      "keywords": [
+        "partial",
+        "accepted only",
+        "out of",
+        "some bags",
+        "7 of 10",
+        "not accepted",
+        "kam liya",
+        "aadha",
+        "कुछ",
+        "सिर्फ",
+        "में से",
+        "आंशिक",
+        "काही",
+        "फक्त",
+        "पैकी",
+        "partial delivery"
+      ],
+      "screen": {
+        "route": "/driver",
+        "label": "My Deliveries"
+      },
+      "body": {
+        "en": "Tap Delivered → Partial Delivery. In each product card type what the customer accepted in \"Accepted now\" (e.g. 7 of 10); \"Not accepted this attempt\" fills in by itself (3). Choose the reason, tap See amounts, then proof → payment → Review before saving → Confirm Partial Delivery. The not-accepted goods go back to the godown; the office decides redelivery or closure. The invoice is not reduced on the spot.",
+        "hi": "Delivered → Partial Delivery पर टैप करें। हर प्रोडक्ट कार्ड में \"Accepted now\" में ग्राहक ने जितना लिया वह लिखें (जैसे 10 में से 7); \"Not accepted this attempt\" अपने-आप भर जाएगा (3)। कारण चुनें, See amounts पर टैप करें, फिर proof → payment → Review before saving → Confirm Partial Delivery. न लिया गया माल गोदाम वापस जाता है; दोबारा डिलीवरी या closure ऑफिस तय करता है। Invoice उसी समय कम नहीं होता।",
+        "mr": "Delivered → Partial Delivery वर टॅप करा. प्रत्येक प्रोडक्ट कार्डमध्ये \"Accepted now\" मध्ये ग्राहकाने घेतलेले लिहा (उदा. 10 पैकी 7); \"Not accepted this attempt\" आपोआप भरेल (3). कारण निवडा, See amounts वर टॅप करा, मग proof → payment → Review before saving → Confirm Partial Delivery. न घेतलेला माल गोदामात परत जातो; पुन्हा डिलिव्हरी की closure हे ऑफिस ठरवते. Invoice त्याच वेळी कमी होत नाही."
+      },
+      "title": {
+        "en": "Partial delivery",
+        "hi": "आंशिक डिलीवरी (Partial Delivery)",
+        "mr": "अंशतः डिलिव्हरी (Partial Delivery)"
+      }
+    },
+    {
+      "id": "cancel_delivery",
+      "roles": [
+        "DRIVER",
+        "SUPER_ADMIN",
+        "SALES_EXECUTIVE"
+      ],
+      "keywords": [
+        "cancel delivery",
+        "shop closed",
+        "refused",
+        "not delivered",
+        "dukan band",
+        "मना",
+        "बंद",
+        "नहीं लिया",
+        "रद्द",
+        "दुकान बंद",
+        "घेतले नाही",
+        "cancel"
+      ],
+      "screen": {
+        "route": "/driver",
+        "label": "My Deliveries"
+      },
+      "body": {
+        "en": "Tap Delivered → Cancel Delivery, choose the reason (add a note for Other) → Review cancellation → Confirm Cancel Delivery. This cancels this attempt only: nothing is marked delivered, no payment is taken, the order itself is NOT cancelled, and the goods go back to the godown. You cannot retry the same order later on the same trip; the office re-plans it.",
+        "hi": "Delivered → Cancel Delivery पर टैप करें, कारण चुनें (Other के लिए नोट लिखें) → Review cancellation → Confirm Cancel Delivery. इससे सिर्फ यह प्रयास रद्द होता है: कुछ भी delivered नहीं होता, पेमेंट नहीं लिया जाता, ऑर्डर रद्द नहीं होता, और माल गोदाम लौटता है। उसी ट्रिप में बाद में वही ऑर्डर दोबारा नहीं हो सकता; ऑफिस फिर से plan करता है।",
+        "mr": "Delivered → Cancel Delivery वर टॅप करा, कारण निवडा (Other साठी नोट लिहा) → Review cancellation → Confirm Cancel Delivery. यामुळे फक्त हा प्रयत्न रद्द होतो: काहीही delivered होत नाही, पेमेंट घेतले जात नाही, ऑर्डर रद्द होत नाही, आणि माल गोदामात परत जातो. त्याच ट्रिपमध्ये नंतर तीच ऑर्डर पुन्हा करता येत नाही; ऑफिस पुन्हा plan करते."
+      },
+      "title": {
+        "en": "Cancel delivery",
+        "hi": "डिलीवरी रद्द करना (Cancel Delivery)",
+        "mr": "डिलिव्हरी रद्द करणे (Cancel Delivery)"
+      }
+    },
+    {
+      "id": "payment_at_door",
+      "roles": [
+        "DRIVER",
+        "SUPER_ADMIN",
+        "SALES_EXECUTIVE"
+      ],
+      "keywords": [
+        "payment",
+        "cash",
+        "upi",
+        "cheque",
+        "balance",
+        "collect",
+        "पेमेंट",
+        "नकद",
+        "चेक",
+        "बैलेंस",
+        "रोख",
+        "धनादेश",
+        "पैसे"
+      ],
+      "screen": {
+        "route": "/driver",
+        "label": "My Deliveries"
+      },
+      "body": {
+        "en": "On the payment step choose UPI, Cash, Cheque or Balance. The amount cannot be more than \"Due now for the goods delivered\". UPI is saved as the driver enters it (not checked with the bank). A cheque counts as paid only after Admin marks it cleared. Balance means nothing is collected now; the order stays unpaid. Delivery can be completed without payment.",
+        "hi": "Payment चरण में UPI, Cash, Cheque या Balance चुनें। रकम \"Due now for the goods delivered\" से ज़्यादा नहीं हो सकती। UPI वैसे ही सेव होता है जैसा ड्राइवर लिखता है (बैंक से जाँच नहीं होती)। चेक तभी पेमेंट माना जाता है जब Admin उसे cleared करे। Balance का मतलब अभी कुछ नहीं लिया गया; ऑर्डर बकाया रहता है। बिना पेमेंट के भी डिलीवरी पूरी हो सकती है।",
+        "mr": "Payment टप्प्यावर UPI, Cash, Cheque किंवा Balance निवडा. रक्कम \"Due now for the goods delivered\" पेक्षा जास्त असू शकत नाही. UPI ड्रायव्हरने लिहिल्याप्रमाणे सेव्ह होते (बँकेकडून तपासले जात नाही). चेक Admin ने cleared केल्यावरच पेमेंट मानला जातो. Balance म्हणजे आत्ता काही घेतले नाही; ऑर्डर थकीत राहते. पेमेंटशिवायही डिलिव्हरी पूर्ण करता येते."
+      },
+      "title": {
+        "en": "Cash, UPI, cheque or balance at delivery",
+        "hi": "डिलीवरी पर कैश, UPI, चेक या बैलेंस",
+        "mr": "डिलिव्हरीवेळी रोख, UPI, चेक किंवा बॅलन्स"
+      }
+    },
+    {
+      "id": "upi_qr",
+      "roles": [
+        "DRIVER",
+        "SUPER_ADMIN",
+        "SALES_EXECUTIVE"
+      ],
+      "keywords": [
+        "qr",
+        "upi qr",
+        "qr not showing",
+        "upi id",
+        "scan",
+        "क्यूआर",
+        "स्कैन",
+        "दिख नहीं",
+        "दिसत नाही",
+        "QR code"
+      ],
+      "screen": {
+        "route": "/settings/company",
+        "label": "Company Settings"
+      },
+      "body": {
+        "en": "The UPI QR appears only after choosing UPI and only for a valid amount. If it says \"Business UPI details are not configured—contact Admin\", Admin must open Company Settings → UPI payment details, enter the business UPI ID and payee name, and tap Save UPI details. If it says \"Enter a valid amount to show the QR code\", fix the amount (more than 0 and not above the amount due). Showing or scanning the QR does not record a payment.",
+        "hi": "UPI QR तभी दिखता है जब UPI चुना हो और रकम सही हो। अगर \"Business UPI details are not configured—contact Admin\" दिखे, तो Admin को Company Settings → UPI payment details में बिज़नेस का UPI ID और payee name डालकर Save UPI details करना होगा। अगर \"Enter a valid amount to show the QR code\" दिखे, तो रकम ठीक करें (0 से ज़्यादा और बकाया से कम)। QR दिखाने या स्कैन करने से पेमेंट दर्ज नहीं होता।",
+        "mr": "UPI QR फक्त UPI निवडल्यावर आणि रक्कम योग्य असल्यावरच दिसतो. \"Business UPI details are not configured—contact Admin\" दिसल्यास, Admin ने Company Settings → UPI payment details मध्ये व्यवसायाचा UPI ID आणि payee name टाकून Save UPI details करावे. \"Enter a valid amount to show the QR code\" दिसल्यास रक्कम दुरुस्त करा (0 पेक्षा जास्त आणि थकबाकीपेक्षा जास्त नाही). QR दाखवल्याने किंवा स्कॅन केल्याने पेमेंट नोंदवले जात नाही."
+      },
+      "title": {
+        "en": "UPI QR",
+        "hi": "UPI QR",
+        "mr": "UPI QR"
+      }
+    },
+    {
+      "id": "collectible_amount",
+      "roles": [
+        "DRIVER",
+        "SUPER_ADMIN",
+        "SALES_EXECUTIVE"
+      ],
+      "keywords": [
+        "only",
+        "collect only",
+        "why can i collect",
+        "limit",
+        "due now",
+        "सिर्फ",
+        "केवळ",
+        "फक्त",
+        "इतना ही",
+        "जास्त का नाही",
+        "कितना ले सकता",
+        "किती घेऊ"
+      ],
+      "screen": {
+        "route": "/orders",
+        "label": "Orders"
+      },
+      "body": {
+        "en": "Driver: \"Due now\" = value of goods delivered so far − money already received − cheques still waiting to clear (never more than the invoice balance). Office Add payment: at most the order's outstanding minus any driver cheque still pending; the pending cheque's part becomes collectible only after Admin marks it cleared or (if the bank really returned it) bounced.",
+        "hi": "ड्राइवर: \"Due now\" = अब तक दिए गए माल की कीमत − पहले मिला पैसा − जो चेक अभी clear नहीं हुए (invoice बकाया से ज़्यादा कभी नहीं)। ऑफिस Add payment: ज़्यादा से ज़्यादा ऑर्डर का बकाया घटाकर ड्राइवर का pending चेक; उस चेक वाला हिस्सा तभी लिया जा सकता है जब Admin उसे cleared या (बैंक ने सच में लौटाया हो तो) bounced करे।",
+        "mr": "ड्रायव्हर: \"Due now\" = आतापर्यंत दिलेल्या मालाची किंमत − आधी मिळालेले पैसे − अजून clear न झालेले चेक (invoice थकबाकीपेक्षा कधीच जास्त नाही). ऑफिस Add payment: जास्तीत जास्त ऑर्डरची थकबाकी वजा ड्रायव्हरचा pending चेक; त्या चेकचा भाग Admin ने cleared किंवा (बँकेने खरंच परत केला असेल तर) bounced केल्यावरच घेता येतो."
+      },
+      "title": {
+        "en": "How the amount due is worked out",
+        "hi": "देय रकम कैसे तय होती है",
+        "mr": "देय रक्कम कशी ठरते"
+      }
+    },
+    {
+      "id": "pending_cheque",
+      "roles": [
+        "SUPER_ADMIN",
+        "SALES_EXECUTIVE",
+        "DRIVER"
+      ],
+      "keywords": [
+        "cheque pending",
+        "clear cheque",
+        "bounced",
+        "mark cleared",
+        "चेक",
+        "क्लियर",
+        "बाउंस",
+        "धनादेश",
+        "चेक पास"
+      ],
+      "screen": {
+        "route": "/orders",
+        "label": "Orders"
+      },
+      "body": {
+        "en": "A cheque collected by a driver is held as pending and is not money received yet. It reserves its amount: nobody can record another payment for that part. Admin opens the order → Driver deliveries → Mark cleared (records exactly one payment) or Mark bounced (only if the bank actually returned it). Sales Executives can see it but cannot clear it. Never mark a cheque bounced just to collect again.",
+        "hi": "ड्राइवर का लिया चेक pending रहता है और अभी पैसा नहीं माना जाता। वह अपनी रकम रोक लेता है: उस हिस्से का दूसरा पेमेंट कोई दर्ज नहीं कर सकता। Admin ऑर्डर → Driver deliveries → Mark cleared (ठीक एक पेमेंट दर्ज) या Mark bounced (सिर्फ जब बैंक ने सच में लौटाया हो)। Sales Executive इसे देख सकता है पर clear नहीं कर सकता। दोबारा पैसा लेने के लिए चेक को bounced कभी न करें।",
+        "mr": "ड्रायव्हरने घेतलेला चेक pending राहतो आणि अजून पैसे मानले जात नाहीत. तो आपली रक्कम राखून ठेवतो: त्या भागाचे दुसरे पेमेंट कोणी नोंदवू शकत नाही. Admin ऑर्डर → Driver deliveries → Mark cleared (एकच पेमेंट नोंदते) किंवा Mark bounced (फक्त बँकेने खरंच परत केल्यास). Sales Executive तो पाहू शकतो पण clear करू शकत नाही. पुन्हा पैसे घेण्यासाठी चेक bounced कधीही करू नका."
+      },
+      "title": {
+        "en": "Pending cheques",
+        "hi": "लंबित चेक",
+        "mr": "प्रलंबित चेक"
+      }
+    },
+    {
+      "id": "office_payment",
+      "roles": [
+        "SUPER_ADMIN",
+        "SALES_EXECUTIVE"
+      ],
+      "keywords": [
+        "add payment",
+        "record payment",
+        "payment entry",
+        "reverse payment",
+        "पेमेंट दर्ज",
+        "पेमेंट नोंद",
+        "जमा"
+      ],
+      "screen": {
+        "route": "/orders",
+        "label": "Orders"
+      },
+      "body": {
+        "en": "Open the order → Payment summary → Add payment, enter amount, method, date and reference (cheque number or UTR for cheque/bank transfer), then save. The amount cannot exceed what is collectible. Only Admin can reverse a payment; a reversed driver payment shows \"Reversed\" on the Driver deliveries card.",
+        "hi": "ऑर्डर खोलें → Payment summary → Add payment, रकम, तरीका, तारीख और reference (चेक/बैंक ट्रांसफर के लिए चेक नंबर या UTR) डालें, फिर सेव करें। रकम वसूली योग्य रकम से ज़्यादा नहीं हो सकती। पेमेंट reverse सिर्फ Admin कर सकता है; reverse हुआ ड्राइवर पेमेंट Driver deliveries कार्ड पर \"Reversed\" दिखता है।",
+        "mr": "ऑर्डर उघडा → Payment summary → Add payment, रक्कम, पद्धत, तारीख आणि reference (चेक/बँक ट्रान्सफरसाठी चेक नंबर किंवा UTR) टाका, मग सेव्ह करा. रक्कम वसूलयोग्य रकमेपेक्षा जास्त असू शकत नाही. पेमेंट reverse फक्त Admin करू शकतो; reverse झालेले ड्रायव्हर पेमेंट Driver deliveries कार्डवर \"Reversed\" दिसते."
+      },
+      "title": {
+        "en": "Recording a payment in the office",
+        "hi": "ऑफिस में भुगतान दर्ज करना",
+        "mr": "ऑफिसमध्ये पेमेंट नोंदवणे"
+      }
+    },
+    {
+      "id": "returns_reconciliation",
+      "roles": [
+        "SUPER_ADMIN",
+        "SALES_EXECUTIVE",
+        "DRIVER"
+      ],
+      "keywords": [
+        "return",
+        "returned product",
+        "goods back",
+        "restock",
+        "redeliver",
+        "re-plan",
+        "close remaining",
+        "वापस",
+        "रिटर्न",
+        "परत",
+        "माल परत",
+        "दोबारा",
+        "पुन्हा"
+      ],
+      "screen": {
+        "route": "/orders",
+        "label": "Orders"
+      },
+      "body": {
+        "en": "Returned (not-accepted) goods are recorded by Admin when they reach the godown: open the order → Delivery reconciliation → Receive Rejected Return (Restock or Written off). For the rest of the quantity, after the vehicle plan is completed, Admin chooses Close Remaining Quantity (permanent shortfall; allows a credit note) or Release Remaining for Re-planning (redeliver on a new trip — returned goods must be received first). Drivers and Sales Executives cannot record returns; tell the office.",
+        "hi": "लौटा (न लिया गया) माल गोदाम पहुँचने पर Admin दर्ज करता है: ऑर्डर खोलें → Delivery reconciliation → Receive Rejected Return (Restock या Written off)। बाकी मात्रा के लिए, vehicle plan पूरा होने के बाद, Admin Close Remaining Quantity (हमेशा के लिए कमी; credit note संभव) या Release Remaining for Re-planning (नई ट्रिप में दोबारा डिलीवरी — पहले लौटा माल दर्ज होना चाहिए) चुनता है। ड्राइवर और Sales Executive return दर्ज नहीं कर सकते; ऑफिस को बताएँ।",
+        "mr": "परत आलेला (न घेतलेला) माल गोदामात पोहोचल्यावर Admin नोंदवतो: ऑर्डर उघडा → Delivery reconciliation → Receive Rejected Return (Restock किंवा Written off). उरलेल्या मालासाठी, vehicle plan पूर्ण झाल्यावर, Admin Close Remaining Quantity (कायमची कमी; credit note शक्य) किंवा Release Remaining for Re-planning (नवीन ट्रिपमध्ये पुन्हा डिलिव्हरी — आधी परत आलेला माल नोंदवलेला हवा) निवडतो. ड्रायव्हर आणि Sales Executive return नोंदवू शकत नाहीत; ऑफिसला सांगा."
+      },
+      "title": {
+        "en": "Returned goods",
+        "hi": "वापस आया माल",
+        "mr": "परत आलेला माल"
+      }
+    },
+    {
+      "id": "credit_note",
+      "roles": [
+        "SUPER_ADMIN",
+        "SALES_EXECUTIVE"
+      ],
+      "keywords": [
+        "credit note",
+        "reduce invoice",
+        "invoice change",
+        "क्रेडिट नोट",
+        "बिल कम",
+        "इनव्हॉइस"
+      ],
+      "screen": {
+        "route": "/orders",
+        "label": "Orders"
+      },
+      "body": {
+        "en": "An issued invoice is never edited. To reduce what is owed for goods that will not be delivered, Admin first uses Close Remaining Quantity, then in the order's Credit note section taps Issue credit note. Until then the invoice balance still includes the undelivered goods.",
+        "hi": "बना हुआ invoice कभी बदला नहीं जाता। जो माल डिलीवर नहीं होगा उसका बकाया कम करने के लिए Admin पहले Close Remaining Quantity करता है, फिर ऑर्डर के Credit note हिस्से में Issue credit note पर टैप करता है। तब तक invoice बकाया में न दिया गया माल भी शामिल रहता है।",
+        "mr": "तयार झालेले invoice कधीही बदलले जात नाही. जो माल डिलिव्हर होणार नाही त्याची थकबाकी कमी करण्यासाठी Admin आधी Close Remaining Quantity करतो, मग ऑर्डरच्या Credit note भागात Issue credit note वर टॅप करतो. तोपर्यंत invoice थकबाकीत न दिलेला मालही धरला जातो."
+      },
+      "title": {
+        "en": "Credit notes",
+        "hi": "क्रेडिट नोट",
+        "mr": "क्रेडिट नोट"
+      }
+    },
+    {
+      "id": "retailer_balance",
+      "roles": [
+        "SUPER_ADMIN",
+        "SALES_EXECUTIVE"
+      ],
+      "keywords": [
+        "owe",
+        "outstanding",
+        "balance",
+        "due",
+        "baki",
+        "baaki",
+        "kitna",
+        "बकाया",
+        "कितना",
+        "बाकी",
+        "थकबाकी",
+        "किती",
+        "देणे"
+      ],
+      "screen": {
+        "route": "/retailers",
+        "label": "Retailers"
+      },
+      "body": {
+        "en": "A retailer's outstanding is the sum of its orders' unpaid balances (invoice minus credit notes minus money received). Its credit exposure (used for the credit limit) counts only delivered value not yet paid. See Retailers, Payment / Collection Summary, or each order's Payment summary.",
+        "hi": "रिटेलर का बकाया = उसके ऑर्डरों के बाकी पैसों का जोड़ (invoice − credit note − मिला पैसा)। Credit limit के लिए exposure में सिर्फ दिया गया पर न चुकाया माल गिना जाता है। Retailers, Payment / Collection Summary या हर ऑर्डर का Payment summary देखें।",
+        "mr": "रिटेलरची थकबाकी = त्याच्या ऑर्डरच्या बाकी रकमांची बेरीज (invoice − credit note − मिळालेले पैसे). Credit limit साठी exposure मध्ये फक्त दिलेला पण न भरलेला माल धरला जातो. Retailers, Payment / Collection Summary किंवा प्रत्येक ऑर्डरचे Payment summary पहा."
+      },
+      "title": {
+        "en": "Shop balances explained",
+        "hi": "दुकान का बकाया समझें",
+        "mr": "दुकानाची थकबाकी समजून घ्या"
+      }
+    },
+    {
+      "id": "ca_export",
+      "roles": [
+        "SUPER_ADMIN"
+      ],
+      "keywords": [
+        "tally",
+        "ca export",
+        "export blocked",
+        "excel",
+        "gstin",
+        "hsn",
+        "टैली",
+        "एक्सपोर्ट",
+        "टॅली",
+        "निर्यात"
+      ],
+      "screen": {
+        "route": "/ca-tally-export",
+        "label": "CA / Tally Export"
+      },
+      "body": {
+        "en": "Open CA / Tally Export, choose Invoice date from / to and tap Validation. Errors block the invoice (e.g. HSN missing, tax split inconsistent, invoice total inconsistent); warnings do not (e.g. GSTIN missing → exported as unregistered). Fix the source record or generate with blocked invoices excluded, then Generate Excel. Tally compatibility is not yet confirmed: the CA's test import is still pending.",
+        "hi": "CA / Tally Export खोलें, Invoice date from / to चुनें और Validation देखें। Error वाले invoice रुकते हैं (जैसे HSN missing, tax split inconsistent, invoice total inconsistent); warning से नहीं रुकते (जैसे GSTIN missing → unregistered के रूप में)। मूल रिकॉर्ड ठीक करें या रुके हुए invoice छोड़कर Generate Excel करें। Tally के साथ मेल अभी पक्का नहीं: CA का test import बाकी है।",
+        "mr": "CA / Tally Export उघडा, Invoice date from / to निवडा आणि Validation पहा. Error असलेले invoice थांबतात (उदा. HSN missing, tax split inconsistent, invoice total inconsistent); warning ने थांबत नाहीत (उदा. GSTIN missing → unregistered म्हणून). मूळ नोंद दुरुस्त करा किंवा थांबलेले invoice वगळून Generate Excel करा. Tally सोबत जुळणी अजून निश्चित नाही: CA चा test import बाकी आहे."
+      },
+      "title": {
+        "en": "CA / Tally export",
+        "hi": "CA / Tally export",
+        "mr": "CA / Tally export"
+      }
+    },
+    {
+      "id": "company_settings",
+      "roles": [
+        "SUPER_ADMIN"
+      ],
+      "keywords": [
+        "company settings",
+        "gstin",
+        "logo",
+        "address",
+        "upi settings",
+        "कंपनी",
+        "सेटिंग"
+      ],
+      "screen": {
+        "route": "/settings/company",
+        "label": "Company Settings"
+      },
+      "body": {
+        "en": "Company Settings holds the seller details printed on documents (name, GSTIN, PAN, state, address, logo) and, separately, UPI payment details for the driver's UPI QR (Save UPI details). Changing the state code needs confirmation because it affects GST on new orders.",
+        "hi": "Company Settings में दस्तावेज़ों पर छपने वाली विक्रेता जानकारी (नाम, GSTIN, PAN, राज्य, पता, लोगो) है और अलग से ड्राइवर के UPI QR के लिए UPI payment details (Save UPI details)। State code बदलने पर पुष्टि चाहिए क्योंकि इससे नए ऑर्डरों का GST बदलता है।",
+        "mr": "Company Settings मध्ये कागदपत्रांवर छापली जाणारी विक्रेत्याची माहिती (नाव, GSTIN, PAN, राज्य, पत्ता, लोगो) आहे आणि वेगळे ड्रायव्हरच्या UPI QR साठी UPI payment details (Save UPI details). State code बदलताना खात्री विचारली जाते कारण नवीन ऑर्डरचा GST बदलतो."
+      },
+      "title": {
+        "en": "Company settings",
+        "hi": "कंपनी सेटिंग्स",
+        "mr": "कंपनी सेटिंग्ज"
+      }
+    },
+    {
+      "id": "attendance",
+      "roles": [
+        "SALES_EXECUTIVE",
+        "SUPER_ADMIN"
+      ],
+      "keywords": [
+        "attendance",
+        "punch in",
+        "punch out",
+        "beat",
+        "हाजिरी",
+        "हजेरी",
+        "बीट"
+      ],
+      "screen": {
+        "route": "/attendance",
+        "label": "Attendance"
+      },
+      "body": {
+        "en": "Open Attendance and use Punch in at the start of the day (location is needed) and Punch out at the end. My Beat Today shows the shops planned for you today.",
+        "hi": "Attendance खोलें, दिन की शुरुआत में Punch in (लोकेशन चाहिए) और अंत में Punch out करें। My Beat Today में आज की दुकानें दिखती हैं।",
+        "mr": "Attendance उघडा, दिवसाच्या सुरुवातीला Punch in (लोकेशन लागते) आणि शेवटी Punch out करा. My Beat Today मध्ये आजची दुकाने दिसतात."
+      },
+      "title": {
+        "en": "Attendance and beat",
+        "hi": "हाज़िरी और बीट",
+        "mr": "हजेरी आणि बीट"
+      }
+    },
+    {
+      "id": "proof_of_delivery",
+      "roles": [
+        "DRIVER",
+        "SUPER_ADMIN"
+      ],
+      "keywords": [
+        "photo",
+        "signature",
+        "proof",
+        "pod",
+        "फोटो",
+        "साइन",
+        "सही"
+      ],
+      "screen": {
+        "route": "/driver",
+        "label": "My Deliveries"
+      },
+      "body": {
+        "en": "On the proof step take a delivery photo and the customer's signature. If not possible, tick \"I could not take a delivery photo\" or \"Customer unable to sign\" and write a reason. If the upload fails after saving, use Finish proof on the route later — the delivery is already saved.",
+        "hi": "Proof चरण में डिलीवरी फोटो और ग्राहक का साइन लें। संभव न हो तो \"I could not take a delivery photo\" या \"Customer unable to sign\" पर टिक करके कारण लिखें। सेव के बाद अपलोड अटके तो बाद में रूट पर Finish proof करें — डिलीवरी पहले ही सेव है।",
+        "mr": "Proof टप्प्यावर डिलिव्हरी फोटो आणि ग्राहकाची सही घ्या. शक्य नसल्यास \"I could not take a delivery photo\" किंवा \"Customer unable to sign\" वर टिक करून कारण लिहा. सेव्हनंतर अपलोड अडकल्यास नंतर रूटवर Finish proof करा — डिलिव्हरी आधीच सेव्ह आहे."
+      },
+      "title": {
+        "en": "Proof of delivery",
+        "hi": "डिलीवरी का प्रमाण",
+        "mr": "डिलिव्हरीचा पुरावा"
+      }
+    },
+    {
+      "id": "assistant_limits",
+      "roles": [
+        "SUPER_ADMIN",
+        "SALES_EXECUTIVE",
+        "DRIVER"
+      ],
+      "keywords": [
+        "change order",
+        "update",
+        "delete",
+        "edit for me",
+        "बदल दो",
+        "बदला",
+        "डिलीट"
+      ],
+      "screen": {
+        "route": "/",
+        "label": "Dashboard"
+      },
+      "body": {
+        "en": "SADMS Help Assistant only reads and explains; it cannot change orders, payments, deliveries or settings. Use the app's own screens. Not available in the app today: a cash handover step, UPI bank verification, and retrying a cancelled delivery on the same trip — for these, contact the office.",
+        "hi": "SADMS Help Assistant सिर्फ देखता और समझाता है; यह ऑर्डर, पेमेंट, डिलीवरी या सेटिंग नहीं बदल सकता। ऐप की अपनी स्क्रीन इस्तेमाल करें। ऐप में अभी नहीं है: कैश सौंपने का चरण, UPI की बैंक से जाँच, और उसी ट्रिप में रद्द डिलीवरी दोबारा करना — इनके लिए ऑफिस से संपर्क करें।",
+        "mr": "SADMS Help Assistant फक्त पाहतो आणि समजावतो; तो ऑर्डर, पेमेंट, डिलिव्हरी किंवा सेटिंग बदलू शकत नाही. अॅपच्या स्वतःच्या स्क्रीन वापरा. अॅपमध्ये सध्या नाही: कॅश सुपूर्द करण्याचा टप्पा, UPI ची बँकेकडून तपासणी, आणि त्याच ट्रिपमध्ये रद्द डिलिव्हरी पुन्हा करणे — यासाठी ऑफिसशी संपर्क करा."
+      },
+      "title": {
+        "en": "What this assistant cannot do",
+        "hi": "यह असिस्टेंट क्या नहीं कर सकता",
+        "mr": "हा असिस्टंट काय करू शकत नाही"
+      }
+    }
+  ]
+}

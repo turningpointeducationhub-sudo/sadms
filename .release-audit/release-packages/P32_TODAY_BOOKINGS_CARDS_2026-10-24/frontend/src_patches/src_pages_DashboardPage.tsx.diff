@@ -1,0 +1,117 @@
+--- P29b/src/pages/DashboardPage.tsx
++++ P32/src/pages/DashboardPage.tsx
+@@ -1,13 +1,14 @@
+ import { formatCurrency, formatNumber, ORDER_STATUS_LABELS, type OrderStatus } from '@sfa/shared';
+ import { useQuery } from '@tanstack/react-query';
+ import {
+-  ClipboardCheck, IndianRupee, Package, ShoppingCart, Store, TrendingUp, Users, Weight,
++  CalendarCheck, ClipboardCheck, IndianRupee, Package, ReceiptIndianRupee, ShoppingCart, Store, TrendingUp, Users, Weight,
+ } from 'lucide-react';
+ import {
+   Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend,
+   Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
+ } from 'recharts';
+-import { Navigate } from 'react-router-dom';
++import type { ReactNode } from 'react';
++import { Link, Navigate } from 'react-router-dom';
+ import { IncentiveStatusCard } from '@/components/IncentiveStatusCard';
+ import {
+   Card, CardContent, CardHeader, CardTitle, EmptyState,
+@@ -29,6 +30,8 @@
+   today: { ordersReceived: number; ordersBilled: number; sales: number; weightKg: number; units: number };
+   /** P24 — executive only (null for admin): orders they placed today (IST) that the office has approved. */
+   todayApproved?: { orders: number; value: number } | null;
++  /** P32 — SUPER_ADMIN only (null otherwise): orders salespeople booked today (IST), any status, any salesperson. */
++  todayBookings?: { date: string; orders: number; value: number } | null;
+   month: { ordersReceived: number; ordersBilled: number; sales: number; weightKg: number; units: number };
+   lifetime: { orders: number; revenue: number; weightKg: number; units: number };
+   orderStatus: { pending: number; approved: number; delivered: number; cancelled: number };
+@@ -124,6 +127,50 @@
+         );
+       })}
+     </div>
++  );
++}
++
++/**
++ * P32 — a StatCard that opens the Orders list on its booking date (salesperson bookings, all statuses). While the summary
++ * is loading it shows the card's skeleton; when the summary failed it shows "—" and says so, and is not a link.
++ */
++function BookingCard({
++  date, label, value, hint, icon, loading, failed, index,
++}: {
++  date: string | undefined;
++  label: string;
++  value: string;
++  hint: string;
++  icon: ReactNode;
++  loading: boolean;
++  failed: boolean;
++  index: number;
++}) {
++  if (failed && !loading) {
++    return (
++      <StatCard
++        tone="danger"
++        label={label}
++        value="—"
++        hint="Couldn't load bookings. Refresh to try again."
++        wrapHint
++        icon={icon}
++        index={index}
++      />
++    );
++  }
++
++  const card = <StatCard label={label} value={value} hint={hint} wrapHint icon={icon} loading={loading} index={index} />;
++  if (!date) return card;
++
++  return (
++    <Link
++      to={`/orders?bookedOn=${date}&bookedBy=SALES_EXECUTIVE`}
++      aria-label={`${label}: ${value}. Open orders booked today`}
++      className="block rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
++    >
++      {card}
++    </Link>
+   );
+ }
+ 
+@@ -374,6 +421,37 @@
+           index={7}
+         />
+       </div>
++
++      {/*
++        P32 — Today's Bookings. Admin only: every order a salesperson booked today (IST) — any salesperson, active or
++        not; admin- and retailer-placed orders excluded — in every status, at its saved order total: bookings taken,
++        not completed sales (that is "Today's sales" above). Both cards open the Orders list on the same booking date
++        and scope, which the server counts with the identical rule. A failed summary shows an error, never a 0.
++      */}
++      {!isExecutive && (
++        <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
++          <BookingCard
++            date={s?.todayBookings?.date}
++            label="Today's Bookings"
++            value={formatNumber(s?.todayBookings?.orders)}
++            hint="All sales personnel · All statuses"
++            icon={<CalendarCheck className="size-5" />}
++            loading={summary.isLoading}
++            failed={summary.isError || (!!s && !s.todayBookings)}
++            index={8}
++          />
++          <BookingCard
++            date={s?.todayBookings?.date}
++            label="Today's Booking Amount"
++            value={formatCurrency(s?.todayBookings?.value)}
++            hint="Total booking value · All statuses"
++            icon={<ReceiptIndianRupee className="size-5" />}
++            loading={summary.isLoading}
++            failed={summary.isError || (!!s && !s.todayBookings)}
++            index={9}
++          />
++        </div>
++      )}
+ 
+       {/* ---- Charts ---- */}
+       <div className="mt-4 grid gap-4 xl:grid-cols-3">

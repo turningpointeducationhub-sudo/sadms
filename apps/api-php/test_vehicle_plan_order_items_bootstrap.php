@@ -22,6 +22,11 @@ use App\Core\Database;
 /** @param array<string,mixed> $overrides */
 function vpoiCreatePlan(array $overrides = []): array
 {
+    // P35 — only Packed orders can be newly planned; a fixture still Approved is packed first, as the godown would.
+    foreach ($overrides['orderIds'] ?? [] as $orderId) {
+        Database::update('orders', ['status' => 'PACKED'], "id = :id AND status = 'APPROVED'", ['id' => $orderId]);
+    }
+
     return \App\Domain\VehiclePlanService::create(array_merge([
         'planDate' => '2026-09-14',
         'vehicleId' => D6A_VEHICLE_1,

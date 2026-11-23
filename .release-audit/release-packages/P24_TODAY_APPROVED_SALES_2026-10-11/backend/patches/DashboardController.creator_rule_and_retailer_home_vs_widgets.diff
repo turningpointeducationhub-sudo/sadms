@@ -1,0 +1,91 @@
+--- snapshots/DashboardController.daily_monthly_widgets.php	2026-10-11 20:13:56
++++ tree/apps/api-php/src/Http/Controllers/DashboardController.php	2026-10-11 22:39:51
+@@ -122,12 +122,16 @@
+ 
+         /*
+          * Today's Approved Sales (P24) — executive only. Orders this executive PLACED today (IST) that the office has
+-         * approved, at their stored total. placed_by_user_id is the recorded creator: an admin-created or retailer-placed
+-         * order for one of their shops carries their sales_executive_id but was not placed by them, so it does not
+-         * count. Approval is the PENDING -> APPROVED transition (SUPER_ADMIN only) and every later status is reachable
+-         * only through it, so FULFILLED means "approved and not since cancelled": packing, dispatch and delivery keep
+-         * the order counted once; rejected and cancelled drop out. No join, so invoices, payments and delivery attempts
+-         * cannot repeat a row. This is approved order value, not invoiced or collected money.
++         * approved, at their stored total. Attribution is the recorded creator, placed_by_user_id, within the caller's
++         * tenant — and nothing else: no territory test. A shop moved to another executive, or an order whose
++         * sales_executive_id was later cleared (fk_orders_exec ON DELETE SET NULL), stays credited to whoever placed
++         * it; admin-created and retailer-placed orders for the executive's shops were not placed by them and do not
++         * count. It returns only a count and a sum of the caller's own orders; access to order details and retailers
++         * is unchanged (OrderController / Auth::orderScope). Approval is the PENDING -> APPROVED transition
++         * (SUPER_ADMIN only) and every later status is reachable only through it, so FULFILLED means "approved and not
++         * since cancelled": packing, dispatch and delivery keep the order counted once; rejected and cancelled drop
++         * out. No join, so invoices, payments and delivery attempts cannot repeat a row. Approved order value, not
++         * invoiced or collected money.
+          */
+         $todayApproved = null;
+         if (Auth::role() === 'SALES_EXECUTIVE') {
+@@ -135,8 +139,8 @@
+                 "SELECT COUNT(*) AS n, COALESCE(SUM(o.total_amount),0) AS value
+                    FROM orders o
+                   WHERE o.tenant_id = :t AND o.deleted_at IS NULL AND o.placed_by_user_id = :placer
+-                    AND o.status IN ($fulfilled) AND o.order_date >= :ds AND o.order_date < :de $scope",
+-                $p + $todayRange + ['placer' => Auth::id()]
++                    AND o.status IN ($fulfilled) AND o.order_date >= :ds AND o.order_date < :de",
++                ['t' => $tenant, 'placer' => Auth::id()] + $todayRange
+             );
+             $todayApproved = ['orders' => (int) $row['n'], 'value' => (float) $row['value']];
+         }
+@@ -240,22 +244,28 @@
+     public function myOrders(Request $request): never
+     {
+         $retailerId = Auth::retailerId() ?? '__none__';
++        // P24: every read below is restricted to the signed-in retailer AND the caller's tenant (defence in depth —
++        // retailer ids are UUIDs, so the figures for a real retailer are unchanged).
++        $tenantId = Auth::tenantId();
+         $fulfilled = "'" . implode("','", OrderStatus::FULFILLED) . "'";
+ 
+         $byStatus = [];
+         foreach (Database::select(
+-            'SELECT status, COUNT(*) AS n FROM orders WHERE retailer_id = :r AND deleted_at IS NULL GROUP BY status',
+-            ['r' => $retailerId]) as $row) {
++            'SELECT status, COUNT(*) AS n FROM orders WHERE tenant_id = :t AND retailer_id = :r AND deleted_at IS NULL GROUP BY status',
++            ['t' => $tenantId, 'r' => $retailerId]) as $row) {
+             $byStatus[$row['status']] = (int) $row['n'];
+         }
+ 
+         $agg = static fn (string $where, array $p) => Database::selectOne(
+             "SELECT COUNT(*) AS orders, COALESCE(SUM(total_amount),0) AS spend,
+                     COALESCE(SUM(total_weight_kg),0) AS weight
+-               FROM orders WHERE retailer_id = :r AND deleted_at IS NULL AND status IN ($fulfilled) $where", $p);
++               FROM orders WHERE tenant_id = :t AND retailer_id = :r AND deleted_at IS NULL AND status IN ($fulfilled) $where", $p);
+ 
+-        $month = $agg('AND order_date >= :a', ['r' => $retailerId, 'a' => Clock::monthStart()]);
+-        $lifetime = $agg('', ['r' => $retailerId]);
++        // This IST month as a UTC range [00:00 IST on the 1st, 00:00 IST on the next 1st) (P24, see windows()); the old
++        // bare 'Y-m-01' started the month at 05:30 IST. Statuses, amounts and ownership are unchanged.
++        [$monthStart, $nextMonth] = self::windows(self::businessNow())['month'];
++        $month = $agg('AND order_date >= :a AND order_date < :b', ['t' => $tenantId, 'r' => $retailerId, 'a' => $monthStart, 'b' => $nextMonth]);
++        $lifetime = $agg('', ['t' => $tenantId, 'r' => $retailerId]);
+ 
+         $shop = Database::selectOne(
+             'SELECT r.shop_name, r.code, r.credit_limit, r.outstanding_amount,
+@@ -263,7 +273,7 @@
+                FROM retailers r
+                LEFT JOIN sales_executives se ON se.id = r.sales_executive_id
+                LEFT JOIN users u ON u.id = se.user_id
+-              WHERE r.id = :r', ['r' => $retailerId]
++              WHERE r.id = :r AND r.tenant_id = :t', ['r' => $retailerId, 't' => $tenantId]
+         ) ?? [];
+ 
+         $inFlight = array_sum(array_map(
+@@ -322,9 +332,9 @@
+             ], Database::select(
+                 'SELECT o.*, i.invoice_number FROM orders o
+                    LEFT JOIN invoices i ON i.order_id = o.id
+-                  WHERE o.retailer_id = :r AND o.deleted_at IS NULL
++                  WHERE o.tenant_id = :t AND o.retailer_id = :r AND o.deleted_at IS NULL
+                   ORDER BY o.order_date DESC LIMIT 10',
+-                ['r' => $retailerId])),
++                ['t' => $tenantId, 'r' => $retailerId])),
+         ]);
+     }
+ 

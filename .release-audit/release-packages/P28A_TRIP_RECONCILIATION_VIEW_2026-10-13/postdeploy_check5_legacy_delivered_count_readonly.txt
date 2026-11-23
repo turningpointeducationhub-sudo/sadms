@@ -1,0 +1,5 @@
+# read-only, sadms.shop, 2026-10-15T13:44:31Z
+orders DELIVERED by the whole-order route on a dispatched vehicle trip (no per-line delivery record): 3
+   SO/2026-27/00290 on VP/2026-27/00006 (DISPATCHED) — DELIVERED events on that trip: 1, dispatched trips for the order: 1
+   SO/2026-27/00165 on VP/2026-27/00007 (DISPATCHED) — DELIVERED events on that trip: 1, dispatched trips for the order: 1
+   SO/2026-27/00319 on VP/2026-27/00009 (DISPATCHED) — DELIVERED events on that trip: 1, dispatched trips for the order: 1

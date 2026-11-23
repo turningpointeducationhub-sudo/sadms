@@ -1,0 +1,8 @@
+04:37:06 UTC
+server checksums OK: 10 listed, 10 files
+AppleDouble files: 0
+700 .
+a546f18b3624ad147703fc3850ab8ad8098e7348164f13489fc8ac41741a53b8  SHA256SUMS
+447b070e8ed6dd89ef21ea2fb53d5cdf03b59192e64a644153d3206880c0acb7  tools/1_install_guarded_rollback.sh
+ad1a30e65446bba95215542b2905e0485b65538b006a7fffe3788a43ee06bce0  tools_to_install/9_rollback.sh
+4a49b89bf0e14dbe83c2a2726002da3618fc7458903910ca2376b6ff375a2e3b  original/9_rollback.sh

@@ -1,0 +1,43 @@
+--- P29b/src/Http/Controllers/DashboardController.php
++++ P32/src/Http/Controllers/DashboardController.php
+@@ -144,6 +144,31 @@
+             );
+             $todayApproved = ['orders' => (int) $row['n'], 'value' => (float) $row['value']];
+         }
++
++        /*
++         * Today's Bookings (P32) — SUPER_ADMIN only. Every order a salesperson booked today (IST business day) — any
++         * salesperson, active or not (OrderController::SALESPERSON_BOOKING_SQL; admin- and retailer-placed orders are
++         * excluded) — in every status (cancelled and rejected included: bookings taken, not completed sales), counted
++         * once at its saved total_amount (the order's grand total after discount, tax and round-off — not current
++         * prices, invoice or payments). The day is order_date, the creation instant (DEFAULT CURRENT_TIMESTAMP(3), UTC,
++         * never rewritten), so an older order approved or delivered today does not count. The WHERE clause and the
++         * retailers join are exactly GET /orders?bookedOn=<date>&bookedBy=SALES_EXECUTIVE, which the cards open.
++         */
++        $todayBookings = null;
++        if (Auth::role() === 'SUPER_ADMIN') {
++            $bookedOn = self::businessNow()->format('Y-m-d');
++            [$bs, $be] = Clock::businessDayRangeUtc($bookedOn);
++            $row = Database::selectOne(
++                'SELECT COUNT(*) AS n, COALESCE(SUM(o.total_amount),0) AS value
++                   FROM orders o
++                   JOIN retailers r ON r.id = o.retailer_id
++                  WHERE o.tenant_id = :t AND o.deleted_at IS NULL AND o.order_date >= :bs AND o.order_date < :be
++                    AND ' . OrderController::SALESPERSON_BOOKING_SQL,
++                ['t' => $tenant, 'bs' => $bs, 'be' => $be]
++            );
++            $todayBookings = ['date' => $bookedOn, 'orders' => (int) $row['n'], 'value' => (float) $row['value']];
++        }
++
+         $monthOrders = $count("AND o.order_date >= :a AND o.order_date < :b $scope",
+             $p + ['a' => $monthStart, 'b' => $nextMonth]);
+ 
+@@ -179,6 +204,8 @@
+             ],
+             // P24: null for every role except SALES_EXECUTIVE.
+             'todayApproved' => $todayApproved,
++            // P32: null for every role except SUPER_ADMIN.
++            'todayBookings' => $todayBookings,
+             'month' => [
+                 'ordersReceived' => $monthOrders,
+                 'ordersBilled' => (int) $monthSales['orders'],

@@ -1,0 +1,123 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/web/src/components/orders/DeliveryReconciliationSection.tsx	2026-10-13 19:28:10
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28b_trip_returns_receipts/tree/apps/web/src/components/orders/DeliveryReconciliationSection.tsx	2026-10-14 16:17:33
+@@ -65,18 +65,21 @@
+ /** Vehicle Planning Phase 7F3 — dialog select option labels for the two disposition values Receive Rejected Return accepts. */
+ const DISPOSITION_LABEL: Record<ReturnDisposition, string> = {
+   RESTOCK: 'Restock',
++  DAMAGED_RECEIVED: 'Damaged (held)',
+   WRITTEN_OFF: 'Write Off',
+ };
+ 
+ /** Vehicle Planning Phase 7F3 — helper copy shown once a disposition is chosen for a row, per the audit's own recommended wording. */
+ const DISPOSITION_HELP: Record<ReturnDisposition, string> = {
+   RESTOCK: 'Goods received in sellable condition; added back to stock.',
++  DAMAGED_RECEIVED: 'Physically received but damaged; held outside saleable stock awaiting a decision.',
+   WRITTEN_OFF: 'Goods not sellable; stock is not increased.',
+ };
+ 
+ /** Vehicle Planning Phase 7F3 — Rejected Return History disposition badge label, distinct from DISPOSITION_LABEL's dialog-select wording (history is past-tense, the dialog is an instruction). */
+ const DISPOSITION_HISTORY_LABEL: Record<ReturnDisposition, string> = {
+   RESTOCK: 'Restocked',
++  DAMAGED_RECEIVED: 'Damaged — held',
+   WRITTEN_OFF: 'Written Off',
+ };
+ 
+@@ -327,7 +330,8 @@
+   // same mirror of the backend precondition (DISPATCHED + a recorded attempt).
+   const isDispatchedWithAttempt = data !== undefined
+     && data.orderStatus === 'DISPATCHED'
+-    && data.attempts.length > 0;
++    // P28b — or an expected return recorded at the completion of a trip that never attempted this order.
++    && (data.attempts.length > 0 || (data.expectedReturns ?? []).length > 0);
+ 
+   const canRelease = data !== undefined
+     && data.supportsRelease
+@@ -431,7 +435,9 @@
+   const hasReturnDataInconsistency = data !== undefined && data.returnDataInconsistencies.length > 0;
+ 
+   interface ReturnEventRow {
++    /** The source id: an attempt line (deliveryEventItemId) or, P28b, an expected return (tripReturnExpectationId). */
+     deliveryEventItemId: string;
++    sourceKind: 'ATTEMPT_LINE' | 'EXPECTATION';
+     productName: string | null;
+     vehiclePlanNumber: string | null;
+     occurredAt: string;
+@@ -450,6 +456,7 @@
+           .filter((line) => line.pendingReturnQty > 0)
+           .map((line) => ({
+             deliveryEventItemId: line.deliveryEventItemId,
++            sourceKind: 'ATTEMPT_LINE' as ReturnEventRow['sourceKind'],
+             productName: line.productName,
+             vehiclePlanNumber: attempt.vehiclePlanNumber,
+             occurredAt: attempt.occurredAt,
+@@ -457,7 +464,22 @@
+             unit: data.items.find((item) => item.orderItemId === line.orderItemId)?.unit ?? '',
+             unitDecimals: data.items.find((item) => item.orderItemId === line.orderItemId)?.unitDecimals ?? 3,
+           })),
+-      )
++      ).concat((data.expectedReturns ?? [])
++        .filter((e) => e.pendingReturnQty > 0)
++        .map((e) => {
++          const item = data.items.find((i) => i.orderItemId === e.orderItemId);
++
++          return {
++            deliveryEventItemId: e.tripReturnExpectationId,
++            sourceKind: 'EXPECTATION' as ReturnEventRow['sourceKind'],
++            productName: item?.productName ?? null,
++            vehiclePlanNumber: `${e.vehiclePlanNumber} (never attempted)`,
++            occurredAt: e.recordedAt,
++            pendingReturnQty: e.pendingReturnQty,
++            unit: item?.unit ?? '',
++            unitDecimals: item?.unitDecimals ?? 3,
++          };
++        }))
+     : [];
+ 
+   function openReturn() {
+@@ -472,7 +494,7 @@
+   const returnMutation = useMutation({
+     mutationFn: (payload: {
+       reason: string;
+-      items: Array<{ deliveryEventItemId: string; returnQty: string; disposition: ReturnDisposition }>;
++      items: Array<{ deliveryEventItemId?: string; tripReturnExpectationId?: string; returnQty: string; disposition: ReturnDisposition }>;
+       idempotencyKey: string;
+     }) => apiPost(`/orders/${orderId}/delivery-reconciliation/returns`, payload),
+     onSuccess: async () => {
+@@ -546,7 +568,9 @@
+         && Boolean(returnDispositionByEvent[row.deliveryEventItemId]);
+     })
+     .map((row) => ({
+-      deliveryEventItemId: row.deliveryEventItemId,
++      ...(row.sourceKind === 'EXPECTATION'
++        ? { tripReturnExpectationId: row.deliveryEventItemId }
++        : { deliveryEventItemId: row.deliveryEventItemId }),
+       returnQty: (returnQtyByEvent[row.deliveryEventItemId] ?? '').trim(),
+       disposition: returnDispositionByEvent[row.deliveryEventItemId] as ReturnDisposition,
+     }));
+@@ -693,7 +717,8 @@
+             ---- */}
+             {canReceiveReturn && (
+               <div className="flex flex-wrap items-center gap-2">
+-                <Button variant="outline" onClick={openReturn}>Receive Rejected Return</Button>
++                <Button variant="outline" onClick={openReturn} disabled={Boolean(data.receiptsPausedMessage)}>Receive Rejected Return</Button>
++                {data.receiptsPausedMessage && <p className="text-xs text-muted-foreground" role="status">{data.receiptsPausedMessage}</p>}
+               </div>
+             )}
+ 
+@@ -883,7 +908,7 @@
+                             </p>
+                           </div>
+                           <div className="flex items-center gap-2">
+-                            <Badge tone={entry.disposition === 'RESTOCK' ? 'success' : 'neutral'}>
++                            <Badge tone={entry.disposition === 'RESTOCK' ? 'success' : entry.disposition === 'DAMAGED_RECEIVED' ? 'warning' : 'neutral'}>
+                               {DISPOSITION_HISTORY_LABEL[entry.disposition]}
+                             </Badge>
+                             {entry.reversedAt !== null && <Badge tone="neutral">Reversed</Badge>}
+@@ -1143,6 +1168,7 @@
+                             >
+                               <option value="">Select…</option>
+                               <option value="RESTOCK">{DISPOSITION_LABEL.RESTOCK}</option>
++                              <option value="DAMAGED_RECEIVED">{DISPOSITION_LABEL.DAMAGED_RECEIVED}</option>
+                               <option value="WRITTEN_OFF">{DISPOSITION_LABEL.WRITTEN_OFF}</option>
+                             </Select>
+                             {disposition !== '' && (

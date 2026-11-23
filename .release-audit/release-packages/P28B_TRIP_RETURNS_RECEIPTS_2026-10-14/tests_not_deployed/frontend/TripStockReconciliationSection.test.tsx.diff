@@ -1,0 +1,40 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/web/test/TripStockReconciliationSection.test.tsx	2026-10-13 19:06:41
++++ TripStockReconciliationSection.test.tsx	2026-10-14 16:18:38
+@@ -92,7 +92,8 @@
+     apiGet.mockResolvedValue(fixture());
+     setup();
+     expect(await screen.findByText(/physical loading is not recorded/)).toBeInTheDocument();
+-    expect(screen.getByText(/It is a calculation, not a return record/)).toBeInTheDocument();
++    // P28b wording: recorded at completion; a calculation only on trips without a return record.
++    expect(screen.getByText(/is recorded when the trip is completed/)).toBeInTheDocument();
+     // Column headers say Planned; there is no Loaded / Confirmed column in this version.
+     expect(screen.getAllByText('Planned').length).toBeGreaterThan(0);
+     expect(screen.queryByRole('columnheader', { name: /loaded|confirmed/i })).toBeNull();
+@@ -135,6 +136,27 @@
+     expect(within(desktop).getByText('No delivery attempt recorded on this trip.')).toBeInTheDocument();
+   });
+ 
++  it('P28b — the phone card counts goods recorded at completion as not attempted, like the desktop column', async () => {
++    const user = userEvent.setup();
++    const data = fixture();
++    const gamma = data.orders[2].lines[0];
++    data.orders[2].lines[0] = { ...gamma, notAttemptedQty: 0, expectedNotAttemptedQty: 4, pendingReturnQty: 4, state: 'AWAITING_RETURN' };
++    apiGet.mockResolvedValue(data);
++    setup();
++    await screen.findByText('Outstanding quantities');
++    await user.click(screen.getByRole('button', { name: 'Show orders (1)' }));
++    expect(screen.getByText(/not attempted 4 BAG\s*\(recorded at completion\)/)).toBeInTheDocument();
++  });
++
++  it('P28b recovery mode — shows the pause message and no Record Receipt; the report stays available', async () => {
++    const data = fixture();
++    apiGet.mockResolvedValue({ ...data, receiptsAllowed: false, receiptsPausedMessage: 'Receiving goods is paused while trip stock reconciliation is checked.' });
++    setup();
++    expect(await screen.findByText(/Receiving goods is paused/)).toBeInTheDocument();
++    expect(screen.queryByRole('button', { name: /Record Receipt/ })).toBeNull();
++    expect(screen.getByRole('button', { name: /Reconciliation Excel/ })).toBeEnabled();
++  });
++
+   it('flags a historical fractional return as recorded', async () => {
+     const data = fixture();
+     data.returns[0] = { ...data.returns[0], returnedQty: 0.5, unit: 'BAG', breaksWholeUnitRule: true };

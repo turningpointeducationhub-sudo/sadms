@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { ImageUpload } from '@/components/forms/ImageUpload';
 import { Button, Card, ErrorState, Field, Input, LoadingBlock, PageHeader } from '@/components/ui';
 import { UpiSettingsCard } from '@/components/settings/UpiSettingsCard';
+import { VehiclePlanningSettingsCard } from '@/components/settings/VehiclePlanningSettingsCard';
 import { apiGet, apiPatch, parseApiError } from '@/lib/api';
 import type { CompanyField, CompanySettings } from '@/types/company';
 
@@ -237,6 +238,9 @@ export function CompanySettingsPage() {
 
       {/* P21 — saved on its own (PATCH /payment-settings); not part of the company/document details above. */}
       <UpiSettingsCard />
+
+      {/* P35 — this company's "dispatch only through a vehicle plan" switch (PATCH /vehicle-planning-settings). */}
+      <VehiclePlanningSettingsCard />
     </div>
   );
 }

@@ -1,0 +1,122 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/api-php/src/Http/Controllers/TripStockReconciliationController.php	2026-10-13 19:06:03
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28b_trip_returns_receipts/tree/apps/api-php/src/Http/Controllers/TripStockReconciliationController.php	2026-10-15 19:09:47
+@@ -32,6 +32,20 @@
+         Response::json(TripStockReconciliationService::forPlan($params['id']));
+     }
+ 
++    /**
++     * P28b — POST /vehicle-plans/{id}/stock-reconciliation/receipts: one Verify & Approve of physically received goods
++     * (saleable -> stock once; damaged -> held, no stock). Same core, limits and retry protection as the order-level
++     * Receive Rejected Return. Responds with the refreshed trip read model.
++     */
++    public function receipt(Request $request, array $params): never
++    {
++        Auth::requireRole('SUPER_ADMIN');
++
++        $result = \App\Domain\DeliveryReturnService::receiveTripReceipt($params['id'], $request->all());
++
++        Response::json(['receipt' => $result] + TripStockReconciliationService::forPlan($params['id']));
++    }
++
+     public function export(Request $request, array $params): never
+     {
+         Auth::requireRole('SUPER_ADMIN');
+@@ -57,25 +71,27 @@
+         $s = $book->getActiveSheet();
+         $s->setTitle('Product Summary');
+         self::title($s, $data);
+-        $cols = ['Product', 'SKU', 'Unit', 'Planned', 'Delivered', 'Not Accepted (attempts)', 'Restocked', 'Written Off',
+-            'Resolved (legacy, no detail)', 'Pending Return', 'Not Attempted (no return record)', 'Cancelled Order Qty',
+-            'Planned Weight (KG, order snapshot)', 'Orders'];
++        $cols = ['Product', 'SKU', 'Unit', 'Planned', 'Delivered', 'Not Accepted (attempts)', 'Expected Back — Not Attempted (recorded)',
++            'Restocked', 'Damaged (held, not in stock)', 'Written Off', 'Resolved (legacy, no detail)', 'Pending Return',
++            'Not Attempted (no return record)', 'Cancelled Order Qty', 'Planned Weight (KG, order snapshot)', 'Orders'];
+         self::header($s, 6, $cols);
+         $row = 7;
+         foreach ($data['products'] as $p) {
+             $vals = [$p['productName'], $p['sku'], $p['unit'], $p['plannedQty'], $p['deliveredQty'], $p['notAcceptedQty'],
+-                $p['restockedQty'], $p['writtenOffQty'], $p['legacyResolvedQty'], $p['pendingReturnQty'], $p['notAttemptedQty'],
+-                $p['cancelledOrderQty'], $p['plannedWeightKg'], $p['orderCount']];
++                $p['expectedNotAttemptedQty'], $p['restockedQty'], $p['damagedQty'], $p['writtenOffQty'], $p['legacyResolvedQty'],
++                $p['pendingReturnQty'], $p['notAttemptedQty'], $p['cancelledOrderQty'], $p['plannedWeightKg'], $p['orderCount']];
+             self::put($s, $row, $vals);
+-            self::formatQtyCells($s, $row, 'D', 'L', (int) $p['unitDecimals']);
+-            $s->getStyle("M$row")->getNumberFormat()->setFormatCode('#,##0.000');
++            self::formatQtyCells($s, $row, 'D', 'N', (int) $p['unitDecimals']);
++            $s->getStyle("O$row")->getNumberFormat()->setFormatCode('#,##0.000');
+             $row++;
+         }
+         $row++;
+         foreach ([
+             'Quantities are in each product\'s own unit; KG, BAG and PCS are never added together, so there is no total row.',
+             '"Planned" is the trip plan. Physical loading is not recorded in this version, so no quantity here is a confirmed load.',
+-            '"Not attempted" = planned − delivered − not accepted on this trip. It is a calculation, not a return record; it cannot be received in this version.',
++            '"Expected back — not attempted (recorded)": recorded when the trip was completed; receivable like not-accepted goods.',
++            '"Not attempted (no return record)": a calculation for trips still out or completed before trip stock reconciliation; not receivable.',
++            '"Damaged (held)": physically received, not saleable, not in stock; awaiting a decision.',
+             '"Cancelled order qty": the order was cancelled after dispatch and its quantity was credited back to stock by the cancellation, without a physical receipt.',
+         ] as $note) {
+             $s->setCellValue("A$row", 'Note: ' . $note);
+@@ -87,16 +103,17 @@
+         $s->setTitle('Order Lines');
+         self::title($s, $data);
+         self::header($s, 6, ['Stop', 'Order', 'Order Status', 'Shop', 'Product', 'Unit', 'Planned', 'Planned From', 'Delivered',
+-            'Not Accepted', 'Restocked', 'Written Off', 'Resolved (legacy)', 'Pending Return', 'Not Attempted', 'State']);
++            'Not Accepted', 'Expected Back (not attempted)', 'Restocked', 'Damaged (held)', 'Written Off', 'Resolved (legacy)', 'Pending Return',
++            'Not Attempted (no record)', 'State']);
+         $row = 7;
+         foreach ($data['orders'] as $o) {
+             foreach ($o['lines'] as $l) {
+                 self::put($s, $row, [$o['stopSequence'], $o['orderNumber'], $o['orderStatus'], $o['retailerName'], $l['productName'], $l['unit'],
+                     $l['plannedQty'], $l['plannedSource'] === 'TRIP_SNAPSHOT' ? 'Trip snapshot' : 'Order quantity (older plan)',
+-                    $l['deliveredQty'], $l['notAcceptedQty'], $l['restockedQty'], $l['writtenOffQty'], $l['legacyResolvedQty'],
+-                    $l['pendingReturnQty'], $l['notAttemptedQty'], self::stateLabel($l['state'])]);
++                    $l['deliveredQty'], $l['notAcceptedQty'], $l['expectedNotAttemptedQty'], $l['restockedQty'], $l['damagedQty'], $l['writtenOffQty'],
++                    $l['legacyResolvedQty'], $l['pendingReturnQty'], $l['notAttemptedQty'], self::stateLabel($l['state'])]);
+                 self::formatQtyCells($s, $row, 'G', 'G', (int) $l['unitDecimals']);
+-                self::formatQtyCells($s, $row, 'I', 'O', (int) $l['unitDecimals']);
++                self::formatQtyCells($s, $row, 'I', 'Q', (int) $l['unitDecimals']);
+                 $row++;
+             }
+         }
+@@ -123,21 +140,36 @@
+         $s = $book->createSheet();
+         $s->setTitle('Returns');
+         self::title($s, $data);
+-        self::header($s, 6, ['When (IST)', 'Order', 'Product', 'Unit', 'Quantity', 'Disposition', 'Reason', 'Recorded By', 'Reversed', 'Whole-unit Note']);
++        self::header($s, 6, ['When (IST)', 'Order', 'Product', 'Unit', 'Quantity', 'Disposition', 'Source', 'Receiving Godown', 'Reason', 'Recorded By', 'Reversed', 'Whole-unit Note']);
+         $row = 7;
+         foreach ($data['returns'] as $r) {
+             self::put($s, $row, [self::ist($r['createdAt']), $r['orderNumber'], $r['productName'], $r['unit'], $r['returnedQty'],
+-                $r['disposition'] === 'RESTOCK' ? 'Restocked' : 'Written off', $r['reason'], $r['receivedByUserName'],
++                $r['disposition'] === 'RESTOCK' ? 'Restocked' : ($r['disposition'] === 'DAMAGED_RECEIVED' ? 'Damaged — held' : 'Written off'),
++                $r['tripReturnExpectationId'] !== null ? 'Never attempted' : 'Not accepted at attempt', $r['receivingGodownName'] ?? '—',
++                $r['reason'], $r['receivedByUserName'],
+                 $r['reversedAt'] !== null ? self::ist($r['reversedAt']) : '',
+                 $r['breaksWholeUnitRule'] ? 'Recorded before the whole-unit check; shown as recorded' : '']);
+             $s->getStyle("E$row")->getNumberFormat()->setFormatCode('#,##0.###');
+             $row++;
+         }
+ 
++        // Column widths from the table only: the header row (6) and the rows below it up to the first empty row.
++        // Auto-size also measured the title lines (A1–A4) and the "Note:" lines under the Product Summary table, so
++        // column A became as wide as the longest sentence on every sheet; those lines still show in full, flowing into
++        // the empty cells beside them. Formatting only — no value, unit or number format changes.
+         foreach ($book->getAllSheets() as $sheet) {
+-            foreach (range(1, 16) as $i) {
+-                $sheet->getColumnDimension(Coordinate::stringFromColumnIndex($i))->setAutoSize(true);
++            $maxRow = 6;
++            while ($maxRow < $sheet->getHighestRow() && (string) $sheet->getCell('A' . ($maxRow + 1))->getValue() !== '') {
++                $maxRow++;
+             }
++            foreach (range(1, 18) as $i) {
++                $col = Coordinate::stringFromColumnIndex($i);
++                $len = 0;
++                for ($r = 6; $r <= $maxRow; $r++) {
++                    $len = max($len, mb_strlen((string) $sheet->getCell($col . $r)->getFormattedValue()));
++                }
++                $sheet->getColumnDimension($col)->setWidth($len === 0 ? 10 : min(max($len + 2, 8), 60));
++            }
+             $sheet->freezePane('A7');
+         }
+         $book->setActiveSheetIndex(0);

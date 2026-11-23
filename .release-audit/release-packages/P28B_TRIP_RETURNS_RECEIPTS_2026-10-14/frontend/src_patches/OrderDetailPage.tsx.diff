@@ -1,0 +1,115 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/web/src/pages/OrderDetailPage.tsx	2026-10-02 09:29:37
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28b_trip_returns_receipts/tree/apps/web/src/pages/OrderDetailPage.tsx	2026-10-14 16:17:47
+@@ -89,6 +89,14 @@
+   totalVolumeLtr: number;
+   totalQuantity: number;
+   allowedTransitions: OrderStatus[];
++  /** P28b — the dispatched-order cancellation guard (null when not relevant). */
++  cancellation?: {
++    mode: 'NONE' | 'REFUSED' | 'LEGACY_CONFIRM';
++    message: string;
++    /** LEGACY_CONFIRM only: exactly what cancelling puts back into stock (the whole order, once). */
++    restoreLines?: { product: string; qty: string; unit: string }[];
++    reasonMin?: number;
++  } | null;
+   retailer: { id: string; code: string; shopName: string; phone: string; gstin: string | null };
+   salesExecutive: { employeeCode: string; user: { name: string } } | null;
+   placedBy: { name: string };
+@@ -155,6 +163,7 @@
+ 
+   const [cancelOpen, setCancelOpen] = React.useState(false);
+   const [cancelReason, setCancelReason] = React.useState('');
++  const [physicalReturnConfirmed, setPhysicalReturnConfirmed] = React.useState(false);
+   const [rateRequestItem, setRateRequestItem] = React.useState<{ id: string; productName: string; unitPrice: number } | null>(null);
+ 
+   const order = useQuery({
+@@ -174,12 +183,13 @@
+   const requestsList = rateRequests.data?.requests ?? [];
+ 
+   const transition = useMutation({
+-    mutationFn: ({ status, remarks }: { status: OrderStatus; remarks?: string }) =>
+-      apiPost(`/orders/${id}/status`, { status, remarks }),
++    mutationFn: ({ status, remarks, physicalReturnConfirmed }: { status: OrderStatus; remarks?: string; physicalReturnConfirmed?: boolean }) =>
++      apiPost(`/orders/${id}/status`, physicalReturnConfirmed ? { status, remarks, physicalReturnConfirmed } : { status, remarks }),
+     onSuccess: async (_data, variables) => {
+       toast.success(`Order moved to ${ORDER_STATUS_LABELS[variables.status].toLowerCase()}.`);
+       setCancelOpen(false);
+       setCancelReason('');
++      setPhysicalReturnConfirmed(false);
+       await queryClient.invalidateQueries({ queryKey: ['orders'] });
+       await queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+     },
+@@ -200,6 +210,11 @@
+     (status) => status !== 'CANCELLED' && status !== 'REJECTED',
+   );
+   const canCancel = data.allowedTransitions.includes('CANCELLED');
++  // P28b — goods out on (or back from) a vehicle trip are resolved by receipt + closure, not cancellation.
++  const cancelRefusedReason = data.cancellation?.mode === 'REFUSED' ? data.cancellation.message : null;
++  const needsPhysicalConfirm = data.cancellation?.mode === 'LEGACY_CONFIRM';
++  const legacyReasonMin = data.cancellation?.reasonMin ?? 10;
++  const legacyReasonShort = needsPhysicalConfirm && cancelReason.trim().length < legacyReasonMin;
+ 
+   return (
+     <>
+@@ -251,6 +266,12 @@
+         }
+       />
+ 
++      {cancelRefusedReason && (
++        <p className="mb-4 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground" role="note">
++          Cancel is not available: {cancelRefusedReason}
++        </p>
++      )}
++
+       {/* Pipeline. Cancelled orders show a banner instead — a progress bar for
+           something that stopped is misleading. */}
+       {['CANCELLED', 'REJECTED'].includes(data.status) ? (
+@@ -489,7 +510,9 @@
+           <DialogHeader>
+             <DialogTitle>Cancel order {data.orderNumber}?</DialogTitle>
+             <DialogDescription>
+-              {isClosed
++              {needsPhysicalConfirm
++                ? data.cancellation?.message
++                : isClosed
+                 ? 'This order is already closed.'
+                 : ['DISPATCHED', 'OUT_FOR_DELIVERY'].includes(data.status)
+                   ? 'Stock already dispatched will be returned to inventory.'
+@@ -505,13 +528,36 @@
+                 placeholder="Shop closed, stock unavailable…"
+               />
+             </Field>
++            {needsPhysicalConfirm && (
++              <>
++                <div className="mt-3 rounded-md border border-border">
++                  <p className="border-b border-border bg-muted/50 px-3 py-1.5 text-xs font-medium text-muted-foreground">Stock that cancelling puts back (whole order, once)</p>
++                  <ul className="px-3 py-2 text-sm">
++                    {(data.cancellation?.restoreLines ?? []).map((l, i) => (
++                      <li key={i} className="flex justify-between gap-3"><span>{l.product}</span><span className="tabular">+{l.qty} {l.unit}</span></li>
++                    ))}
++                  </ul>
++                </div>
++                {legacyReasonShort && (
++                  <p className="mt-2 text-xs text-muted-foreground">Reason required: why the order is cancelled and how the goods were counted (at least {legacyReasonMin} characters).</p>
++                )}
++                <label className="mt-3 flex items-start gap-2 text-sm">
++                  <input
++                    type="checkbox" className="mt-0.5" checked={physicalReturnConfirmed}
++                    onChange={(event) => setPhysicalReturnConfirmed(event.target.checked)}
++                  />
++                  <span>I have counted these goods at the godown: all of them are physically back.</span>
++                </label>
++              </>
++            )}
+           </DialogBody>
+           <DialogFooter>
+             <Button variant="outline" onClick={() => setCancelOpen(false)}>Keep order</Button>
+             <Button
+               variant="destructive"
+               loading={transition.isPending}
+-              onClick={() => transition.mutate({ status: 'CANCELLED', remarks: cancelReason })}
++              disabled={needsPhysicalConfirm && (!physicalReturnConfirmed || legacyReasonShort)}
++              onClick={() => transition.mutate({ status: 'CANCELLED', remarks: cancelReason, physicalReturnConfirmed: needsPhysicalConfirm ? physicalReturnConfirmed : undefined })}
+             >
+               Cancel order
+             </Button>

@@ -1,0 +1,106 @@
+--- P29b/src/Http/Controllers/OrderController.php
++++ P32/src/Http/Controllers/OrderController.php
+@@ -15,12 +15,25 @@
+ use App\Domain\OrderService;
+ use App\Domain\OrderStatus;
+ use App\Domain\PodEvidenceService;
++use App\Support\Clock;
+ use App\Support\Money;
+ 
+ final class OrderController
+ {
+     private const SORTABLE = ['order_date', 'order_number', 'total_amount', 'total_weight_kg', 'status'];
+ 
++    /*
++     * P32 — "booked by a salesperson", as recorded at creation (OrderService::create): source = 'SALES_EXECUTIVE' is
++     * derived from the creator's role, AND the creator (placed_by_user_id, FK RESTRICT — never hard-deleted while
++     * orders exist) is a SALES_EXECUTIVE user. Both are required because orders.source has the DB default
++     * 'SALES_EXECUTIVE', so a row written without it is not proof. users.role is set only when the account is created;
++     * a salesperson later suspended, deactivated or soft-deleted keeps their bookings (no status/deleted_at test).
++     * orders.sales_executive_id is NOT used: it is the shop's assigned executive, also set on admin-created orders.
++     * Shared verbatim by DashboardController (Today's Bookings) and index(?bookedBy=SALES_EXECUTIVE). Alias o = orders.
++     */
++    public const SALESPERSON_BOOKING_SQL = "o.source = 'SALES_EXECUTIVE' AND EXISTS (SELECT 1 FROM users pb
++        WHERE pb.id = o.placed_by_user_id AND pb.tenant_id = o.tenant_id AND pb.role = 'SALES_EXECUTIVE')";
++
+     public function index(Request $request): never
+     {
+         // Newest first: an order screen is opened to see what just came in,
+@@ -59,19 +72,47 @@
+             // date on a filter means.
+             $where[] = 'o.order_date <= :to';
+             $params['to'] = $request->query('to') . ' 23:59:59';
++        }
++        /*
++         * P32 — booking day (the dashboard's "Today's Bookings" drill-down): orders whose order_date, the creation
++         * instant stored in UTC, falls on this India business date, as the same half-open UTC range the dashboard
++         * card counts (Clock::businessDayRangeUtc). Separate from from/to, whose UTC-vs-IST comparison is a known,
++         * separate issue left unchanged here.
++         */
++        $bookedOn = $request->query('bookedOn');
++        if ($bookedOn !== null) {
++            if (!is_string($bookedOn) || !preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $bookedOn, $m)
++                || !checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
++                throw HttpException::validation(['bookedOn' => ['Booking date must be a valid date (YYYY-MM-DD).']]);
++            }
++            [$params['booked_from'], $params['booked_to']] = Clock::businessDayRangeUtc($bookedOn);
++            $where[] = 'o.order_date >= :booked_from AND o.order_date < :booked_to';
++        }
++        // P32 — only orders a salesperson booked (see SALESPERSON_BOOKING_SQL). The one accepted value is explicit so a
++        // typo is refused rather than silently listing everything.
++        $bookedBy = $request->query('bookedBy');
++        if ($bookedBy !== null) {
++            if ($bookedBy !== 'SALES_EXECUTIVE') {
++                throw HttpException::validation(['bookedBy' => ['bookedBy must be SALES_EXECUTIVE.']]);
++            }
++            $where[] = self::SALESPERSON_BOOKING_SQL;
+         }
+ 
+         $whereSql = implode(' AND ', $where) . ' ' . $scopeSql;
+ 
+-        $total = (int) Database::scalar(
+-            "SELECT COUNT(*) FROM orders o JOIN retailers r ON r.id = o.retailer_id WHERE $whereSql",
++        // One pass gives the count and the combined saved order value of EVERY matching order, not just this page.
++        $aggregate = Database::selectOne(
++            "SELECT COUNT(*) AS n, COALESCE(SUM(o.total_amount),0) AS amount
++               FROM orders o JOIN retailers r ON r.id = o.retailer_id WHERE $whereSql",
+             $params
+         );
++        $total = (int) $aggregate['n'];
+ 
+         $rows = Database::select(
+             sprintf(
+                 'SELECT o.*, r.shop_name, r.code AS retailer_code,
+                         u.name AS executive_name, se.employee_code,
++                        pu.name AS placed_by_name,
+                         i.invoice_number,
+                         EXISTS(SELECT 1 FROM order_rate_change_requests rcr
+                                 WHERE rcr.order_id = o.id AND rcr.status = "PENDING") AS has_pending_rate_request
+@@ -79,6 +120,7 @@
+                    JOIN retailers r ON r.id = o.retailer_id
+                    LEFT JOIN sales_executives se ON se.id = o.sales_executive_id
+                    LEFT JOIN users u ON u.id = se.user_id
++                   LEFT JOIN users pu ON pu.id = o.placed_by_user_id
+                    LEFT JOIN invoices i ON i.order_id = o.id
+                   WHERE %s %s LIMIT %d OFFSET %d',
+                 $whereSql, $query->orderBy('o'), $query->perPage, $query->offset()
+@@ -109,9 +151,17 @@
+ 
+         $positions = OrderFinancialPosition::collectibleForOrders(Auth::tenantId(), $rows);
+ 
+-        Response::paginated(
++        // Response::paginated()'s meta plus P32's totalAmount (additive: existing readers ignore it).
++        Response::json(
+             array_map(fn (array $row): array => $this->presentRow($row, $podStatusByOrder[$row['id']] ?? null, $positions[$row['id']] ?? null), $rows),
+-            $total, $query->page, $query->perPage
++            200,
++            [
++                'page' => $query->page,
++                'perPage' => $query->perPage,
++                'total' => $total,
++                'totalPages' => $query->perPage > 0 ? (int) ceil($total / $query->perPage) : 0,
++                'totalAmount' => (float) $aggregate['amount'],
++            ]
+         );
+     }
+ 

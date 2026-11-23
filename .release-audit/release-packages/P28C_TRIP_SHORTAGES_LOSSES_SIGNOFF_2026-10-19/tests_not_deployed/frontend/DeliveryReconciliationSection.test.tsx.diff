@@ -1,0 +1,77 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28b1_trip_product_status_label/tree/apps/web/test/DeliveryReconciliationSection.test.tsx	2026-10-14 16:18:38
++++ DeliveryReconciliationSection.test.tsx	2026-10-19 10:22:52
+@@ -1084,7 +1084,7 @@
+     await user.type(qtyInputs[0], '2');
+     await user.selectOptions(dispositionSelects[0], 'RESTOCK');
+     await user.type(qtyInputs[1], '1');
+-    await user.selectOptions(dispositionSelects[1], 'WRITTEN_OFF');
++    await user.selectOptions(dispositionSelects[1], 'DAMAGED_RECEIVED');
+     await user.type(screen.getByPlaceholderText(returnReasonPlaceholder), 'Both events resolved');
+     await user.click(screen.getByRole('button', { name: /^receive rejected return$/i }));
+     await new Promise((r) => setTimeout(r, 0));
+@@ -1093,7 +1093,7 @@
+     const payload = apiPost.mock.calls[0][1];
+     expect(payload.items).toEqual(expect.arrayContaining([
+       { deliveryEventItemId: 'dei-A', returnQty: '2', disposition: 'RESTOCK' },
+-      { deliveryEventItemId: 'dei-B', returnQty: '1', disposition: 'WRITTEN_OFF' },
++      { deliveryEventItemId: 'dei-B', returnQty: '1', disposition: 'DAMAGED_RECEIVED' },
+     ]));
+     expect(payload.items).toHaveLength(2);
+   });
+@@ -1120,24 +1120,18 @@
+     );
+   });
+ 
+-  it('71. TEST — WRITEOFF: qty 2, WRITTEN_OFF — payload exact', async () => {
++  it('71. TEST — P28c: Write Off is no longer offered; the dialog points to Declare Shortage on the trip', async () => {
+     const user = userEvent.setup();
+     apiGet.mockResolvedValue(returnableFixture());
+-    apiPost.mockResolvedValue({});
+     setup();
+ 
+     await openReturnDialog(user);
+-    await user.type(await screen.findByLabelText(/receive quantity for आटा/i), '2');
+-    await user.selectOptions(screen.getByLabelText(/disposition for आटा/i), 'WRITTEN_OFF');
+-    await user.type(screen.getByPlaceholderText(returnReasonPlaceholder), 'Damaged beyond resale');
+-    await user.click(screen.getByRole('button', { name: /^receive rejected return$/i }));
+-    await new Promise((r) => setTimeout(r, 0));
+-
+-    const payload = apiPost.mock.calls[0][1];
+-    expect(payload.items).toEqual([{ deliveryEventItemId: 'dei1', returnQty: '2', disposition: 'WRITTEN_OFF' }]);
++    const select = await screen.findByLabelText(/disposition for आटा/i) as HTMLSelectElement;
++    expect([...select.options].map((o) => o.value)).toEqual(['', 'RESTOCK', 'DAMAGED_RECEIVED']);
++    expect(screen.getByText(/Goods not back\?/).textContent).toMatch(/Declare a shortage.*Trip Stock Reconciliation/);
+   });
+ 
+-  it('72. TEST — MIXED REQUEST: one row RESTOCK, another WRITTEN_OFF — one POST, one idempotency key', async () => {
++  it('72. TEST — MIXED REQUEST: one row RESTOCK, another DAMAGED_RECEIVED (P28c: no Write Off) — one POST, one idempotency key', async () => {
+     const user = userEvent.setup();
+     apiGet.mockResolvedValue(twoEventFixture());
+     apiPost.mockResolvedValue({});
+@@ -1149,7 +1143,7 @@
+     await user.type(qtyInputs[0], '2');
+     await user.selectOptions(dispositionSelects[0], 'RESTOCK');
+     await user.type(qtyInputs[1], '1');
+-    await user.selectOptions(dispositionSelects[1], 'WRITTEN_OFF');
++    await user.selectOptions(dispositionSelects[1], 'DAMAGED_RECEIVED');
+     await user.type(screen.getByPlaceholderText(returnReasonPlaceholder), 'Mixed resolution');
+     await user.click(screen.getByRole('button', { name: /^receive rejected return$/i }));
+     await new Promise((r) => setTimeout(r, 0));
+@@ -1305,7 +1299,7 @@
+     const key1 = apiPost.mock.calls[0][1].idempotencyKey;
+     const uuidCallsBeforeEdit = uuidSpy.mock.calls.length;
+ 
+-    await user.selectOptions(dispositionSelect, 'WRITTEN_OFF');
++    await user.selectOptions(dispositionSelect, 'DAMAGED_RECEIVED');
+     expect(uuidSpy.mock.calls.length).toBe(uuidCallsBeforeEdit + 1);
+ 
+     apiPost.mockResolvedValueOnce({});
+@@ -1314,7 +1308,7 @@
+ 
+     const key2 = apiPost.mock.calls[1][1].idempotencyKey;
+     expect(key2).not.toBe(key1);
+-    expect(apiPost.mock.calls[1][1].items[0].disposition).toBe('WRITTEN_OFF');
++    expect(apiPost.mock.calls[1][1].items[0].disposition).toBe('DAMAGED_RECEIVED');
+     uuidSpy.mockRestore();
+   });
+ 

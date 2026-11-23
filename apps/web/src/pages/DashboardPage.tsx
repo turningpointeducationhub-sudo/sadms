@@ -1,19 +1,21 @@
-import { formatCurrency, formatNumber, ORDER_STATUS_LABELS, type OrderStatus } from '@sfa/shared';
+import { formatCurrency, formatNumber, type OrderStatus } from '@sfa/shared';
 import { useQuery } from '@tanstack/react-query';
 import {
-  ClipboardCheck, IndianRupee, Package, ShoppingCart, Store, TrendingUp, Users, Weight,
+  CalendarCheck, ClipboardCheck, IndianRupee, Package, ReceiptIndianRupee, ShoppingCart, Store, TrendingUp, Users, Weight,
 } from 'lucide-react';
 import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend,
   Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
-import { Navigate } from 'react-router-dom';
+import type { ReactNode } from 'react';
+import { Link, Navigate } from 'react-router-dom';
 import { IncentiveStatusCard } from '@/components/IncentiveStatusCard';
 import {
   Card, CardContent, CardHeader, CardTitle, EmptyState,
   LoadingBlock, Skeleton, StatCard,
 } from '@/components/ui';
 import { apiGet } from '@/lib/api';
+import { screenLocale, statusLabel, translate, useLanguage, useT } from '@/i18n';
 import { RetailerDashboard } from '@/pages/RetailerDashboard';
 import { useAuth } from '@/store/auth';
 
@@ -27,6 +29,13 @@ import { useAuth } from '@/store/auth';
 
 interface Summary {
   today: { ordersReceived: number; ordersBilled: number; sales: number; weightKg: number; units: number };
+  /** P24 — executive only (null for admin): orders they placed today (IST) that the office has approved. */
+  todayApproved?: { orders: number; value: number } | null;
+  /**
+   * P32 — SUPER_ADMIN: orders salespeople booked today (IST), any status, any salesperson.
+   * P43 — SALES_EXECUTIVE: the same figures for the orders THEY booked only. Null for other roles (and from a server older than P43).
+   */
+  todayBookings?: { date: string; orders: number; value: number } | null;
   month: { ordersReceived: number; ordersBilled: number; sales: number; weightKg: number; units: number };
   lifetime: { orders: number; revenue: number; weightKg: number; units: number };
   orderStatus: { pending: number; approved: number; delivered: number; cancelled: number };
@@ -126,6 +135,56 @@ function ChartTooltip({ active, payload, label, total }: {
 }
 
 /**
+ * P32 — a StatCard that opens the Orders list on its booking date (salesperson bookings, all statuses). While the summary
+ * is loading it shows the card's skeleton; when the summary failed it shows "—" and says so, and is not a link.
+ */
+function BookingCard({
+  date, label, value, hint, icon, loading, failed, index, errorHint = "Couldn't load bookings. Refresh to try again.", wrap = false, link = true,
+}: {
+  date: string | undefined;
+  label: string;
+  value: string;
+  hint: string;
+  icon: ReactNode;
+  loading: boolean;
+  failed: boolean;
+  index: number;
+  /** P43 — the executive's cards pass translated text; the Admin cards keep the P32 English defaults. */
+  errorHint?: string;
+  wrap?: boolean;
+  /** P43 — false for the executive's cards: the Orders list does not apply the booker filter to them, so no drill-down. */
+  link?: boolean;
+}) {
+  if (failed && !loading) {
+    return (
+      <StatCard
+        tone="danger"
+        label={label}
+        wrapLabel={wrap}
+        value="—"
+        hint={errorHint}
+        wrapHint
+        icon={icon}
+        index={index}
+      />
+    );
+  }
+
+  const card = <StatCard label={label} wrapLabel={wrap} value={value} hint={hint} wrapHint icon={icon} loading={loading} index={index} />;
+  if (!date || !link) return card;
+
+  return (
+    <Link
+      to={`/orders?bookedOn=${date}&bookedBy=SALES_EXECUTIVE`}
+      aria-label={`${label}: ${value}. Open orders booked today`}
+      className="block rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+    >
+      {card}
+    </Link>
+  );
+}
+
+/**
  * Picks the dashboard for the signed-in role.
  *
  * A separate component per role rather than one component branching inside
@@ -156,6 +215,9 @@ export function DashboardPage() {
 }
 
 function StaffDashboard() {
+  // P30 — Hindi/Marathi tile labels and hints are longer: wrap them instead of clipping (English keeps today's layout)
+  const wrapText = useLanguage((s) => s.lang) !== 'en';
+  const t = useT();
   const user = useAuth((state) => state.user);
   const isExecutive = user?.role === 'SALES_EXECUTIVE';
 
@@ -183,11 +245,11 @@ function StaffDashboard() {
 
   const trendData = (trend.data ?? []).map((point) => ({
     ...point,
-    label: new Date(point.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }),
+    label: new Date(point.date).toLocaleDateString(screenLocale(), { day: '2-digit', month: 'short' }),
   }));
 
   const statusData = (performers.data?.statusBreakdown ?? []).map((row) => ({
-    name: ORDER_STATUS_LABELS[row.status] ?? row.status,
+    name: statusLabel(row.status),
     value: row.count,
     color: STATUS_COLORS[row.status] ?? '#94a3b8',
   }));
@@ -213,21 +275,21 @@ function StaffDashboard() {
         <div className="relative flex flex-wrap items-end justify-between gap-4">
           <div className="min-w-0">
             <p className="eyebrow text-primary">
-              {new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}
+              {new Date().toLocaleDateString(screenLocale(), { weekday: 'long', day: 'numeric', month: 'long' })}
             </p>
             <h1 className="mt-1.5 truncate text-[26px] font-semibold leading-tight">
-              Welcome back, {user?.name?.split(' ')[0] ?? ''}
+              {t('dash.welcome', { name: user?.name?.split(' ')[0] ?? '' })}
             </h1>
             <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">
               {isExecutive
-                ? 'Your territory at a glance — figures cover the retailers assigned to you.'
-                : 'Business overview across all territories.'}
+                ? t('dash.subtitleMine')
+                : t('dash.subtitleAll')}
             </p>
           </div>
 
           <div className="shrink-0 text-right">
             <p className="eyebrow text-muted-foreground">
-              Sales this month
+              {t('dash.salesThisMonth')}
             </p>
             {summary.isLoading ? (
               <Skeleton className="ml-auto mt-1 h-9 w-40" />
@@ -237,7 +299,7 @@ function StaffDashboard() {
               </p>
             )}
             <p className="mt-1 text-xs text-muted-foreground">
-              {formatNumber(s?.month.weightKg, 1)} KG delivered
+              {t('dash.kgDelivered', { n: formatNumber(s?.month.weightKg, 1) })}
             </p>
           </div>
         </div>
@@ -254,11 +316,18 @@ function StaffDashboard() {
       */}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {isExecutive ? (
+          /*
+            P24 — orders this executive placed today and the office approved,
+            at their order value. Not "billed": the tax invoice is raised only
+            at dispatch.
+          */
           <StatCard
             tone="primary"
-            label="Today's sales"
-            value={formatCurrency(s?.today.sales)}
-            hint={`${formatNumber(s?.today.ordersReceived)} orders received · ${formatNumber(s?.today.ordersBilled)} billed`}
+            label={t('dash.todayApproved')}
+            wrapLabel={wrapText}
+            value={formatCurrency(s?.todayApproved?.value)}
+            hint={t(s?.todayApproved?.orders === 1 ? 'dash.todayApprovedHint1' : 'dash.todayApprovedHint', { n: formatNumber(s?.todayApproved?.orders) })}
+            wrapHint
             icon={<IndianRupee className="size-5" />}
             loading={summary.isLoading}
           />
@@ -280,43 +349,49 @@ function StaffDashboard() {
         )}
         <StatCard
           tone={s && s.products.lowStock > 0 ? 'danger' : 'default'}
-          label="Total products"
+          label={t('dash.totalProducts')}
           value={formatNumber(s?.products.active)}
           hint={
             s && s.products.lowStock > 0
-              ? `${formatNumber(s.products.lowStock)} below reorder level · ${formatNumber(s.products.total)} on record`
-              : `${formatNumber(s?.products.total)} on record · all above reorder level`
+              ? t('dash.productsLow', { low: formatNumber(s.products.lowStock), total: formatNumber(s.products.total) })
+              : t('dash.productsOk', { total: formatNumber(s?.products.total) })
           }
           icon={<Package className="size-5" />}
           loading={summary.isLoading}
+          wrapLabel={wrapText}
+          wrapHint={wrapText}
           index={1}
         />
         <StatCard
           tone="success"
-          label="Monthly sale"
+          label={t('dash.monthlySale')}
           value={formatCurrency(s?.month.sales)}
           hint={
             s && s.previousMonth.sales > 0
-              ? `${formatNumber(s.month.weightKg, 1)} KG · ${formatCurrency(s.previousMonth.sales)} same days last month`
-              : `${formatNumber(s?.month.weightKg, 1)} KG · ${formatNumber(s?.month.ordersBilled)} orders billed`
+              ? t('dash.monthlyVsLast', { kg: formatNumber(s.month.weightKg, 1), last: formatCurrency(s.previousMonth.sales) })
+              : t('dash.monthlyApproved', { kg: formatNumber(s?.month.weightKg, 1), n: formatNumber(s?.month.ordersBilled) })
           }
           icon={<TrendingUp className="size-5" />}
           loading={summary.isLoading}
           trend={s?.momChange.sales}
+          wrapLabel={wrapText}
+          wrapHint={wrapText}
           index={2}
         />
         <StatCard
           tone={s && s.approvedPurchaseOrders.awaitingPack > 0 ? 'warning' : 'default'}
-          label="Approved Bills"
+          label={t('dash.approvedBills')}
           value={formatNumber(s?.approvedPurchaseOrders.count)}
           hint={
             s && s.approvedPurchaseOrders.awaitingPack > 0
-              ? `${formatCurrency(s.approvedPurchaseOrders.value)} · ${formatNumber(s.approvedPurchaseOrders.awaitingPack)} awaiting pack`
-              : `${formatCurrency(s?.approvedPurchaseOrders.value)} approved this month`
+              ? t('dash.awaitingPack', { value: formatCurrency(s.approvedPurchaseOrders.value), n: formatNumber(s.approvedPurchaseOrders.awaitingPack) })
+              : t('dash.approvedThisMonth', { value: formatCurrency(s?.approvedPurchaseOrders.value) })
           }
           icon={<ClipboardCheck className="size-5" />}
           loading={summary.isLoading}
           trend={s?.momChange.approvedPurchaseOrders}
+          wrapLabel={wrapText}
+          wrapHint={wrapText}
           index={3}
         />
       </div>
@@ -333,7 +408,8 @@ function StaffDashboard() {
           <StatCard
             label="Today's sales"
             value={formatCurrency(s?.today.sales)}
-            hint={`${formatNumber(s?.today.weightKg, 1)} KG · ${formatNumber(s?.today.ordersReceived)} received · ${formatNumber(s?.today.ordersBilled)} billed`}
+            hint={`${formatNumber(s?.today.weightKg, 1)} KG · ${formatNumber(s?.today.ordersReceived)} received · ${formatNumber(s?.today.ordersBilled)} approved`}
+            wrapHint
             icon={<IndianRupee className="size-5" />}
             loading={summary.isLoading}
             index={4}
@@ -341,36 +417,110 @@ function StaffDashboard() {
         )}
         <StatCard
           tone={s && s.orderStatus.pending > 0 ? 'warning' : 'default'}
-          label={isExecutive ? 'Pending Bills' : 'Pending approval'}
+          label={isExecutive ? t('dash.pendingBills') : t('dash.pendingApproval')}
           value={formatNumber(s?.orderStatus.pending)}
-          hint={`${formatNumber(s?.orderStatus.delivered)} delivered · ${formatNumber(s?.orderStatus.cancelled)} cancelled`}
+          hint={t('dash.deliveredCancelled', { d: formatNumber(s?.orderStatus.delivered), c: formatNumber(s?.orderStatus.cancelled) })}
           icon={<ShoppingCart className="size-5" />}
           loading={summary.isLoading}
+          wrapLabel={wrapText}
+          wrapHint={wrapText}
           index={5}
         />
         <StatCard
-          label="Active retailers"
+          label={t('dash.activeRetailers')}
           value={formatNumber(s?.retailers)}
-          hint={isExecutive ? 'Assigned to you' : 'Across all beats'}
+          hint={isExecutive ? t('dash.assignedToYou') : t('dash.acrossBeats')}
           icon={<Store className="size-5" />}
           loading={summary.isLoading}
+          wrapLabel={wrapText}
+          wrapHint={wrapText}
           index={6}
         />
         <StatCard
-          label="Lifetime revenue"
+          label={t('dash.lifetime')}
           value={formatCurrency(s?.lifetime.revenue)}
-          hint={`${formatNumber(s?.lifetime.weightKg, 1)} KG · ${formatNumber(s?.lifetime.orders)} orders all time`}
+          hint={t('dash.lifetimeHint', { kg: formatNumber(s?.lifetime.weightKg, 1), n: formatNumber(s?.lifetime.orders) })}
           icon={<Weight className="size-5" />}
           loading={summary.isLoading}
+          wrapLabel={wrapText}
+          wrapHint={wrapText}
           index={7}
         />
       </div>
+
+      {/*
+        P32 — Today's Bookings. Admin only: every order a salesperson booked today (IST) — any salesperson, active or
+        not; admin- and retailer-placed orders excluded — in every status, at its saved order total: bookings taken,
+        not completed sales (that is "Today's sales" above). Both cards open the Orders list on the same booking date
+        and scope, which the server counts with the identical rule. A failed summary shows an error, never a 0.
+      */}
+      {!isExecutive && (
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <BookingCard
+            date={s?.todayBookings?.date}
+            label="Today's Bookings"
+            value={formatNumber(s?.todayBookings?.orders)}
+            hint="All sales personnel · All statuses"
+            icon={<CalendarCheck className="size-5" />}
+            loading={summary.isLoading}
+            failed={summary.isError || (!!s && !s.todayBookings)}
+            index={8}
+          />
+          <BookingCard
+            date={s?.todayBookings?.date}
+            label="Today's Booking Amount"
+            value={formatCurrency(s?.todayBookings?.value)}
+            hint="Total booking value · All statuses"
+            icon={<ReceiptIndianRupee className="size-5" />}
+            loading={summary.isLoading}
+            failed={summary.isError || (!!s && !s.todayBookings)}
+            index={9}
+          />
+        </div>
+      )}
+
+      {/*
+        P43 — the executive's own Today's Bookings. Same rule as the Admin cards above (IST day on the order's creation
+        time, every status, saved order total) limited by the server to orders THIS executive booked. Loading shows the
+        card skeleton; a failed request (or a server that sends no figure) shows an error and "—", never 0 / ₹0.00.
+        Order success invalidates ['dashboard'] (NewOrderPage), so the figures refetch when the dashboard is shown again.
+      */}
+      {isExecutive && (
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4" data-testid="se-booking-cards">
+          <BookingCard
+            date={s?.todayBookings?.date}
+            label={t('dash.todayBookings')}
+            value={formatNumber(s?.todayBookings?.orders)}
+            hint={t('dash.todayBookingsHint')}
+            icon={<CalendarCheck className="size-5" />}
+            loading={summary.isLoading}
+            failed={summary.isError || (!!s && !s.todayBookings)}
+            errorHint={t('dash.bookingsError')}
+            wrap
+            link={false}
+            index={8}
+          />
+          <BookingCard
+            date={s?.todayBookings?.date}
+            label={t('dash.todayBookingAmount')}
+            value={formatCurrency(s?.todayBookings?.value)}
+            hint={t('dash.todayBookingAmountHint')}
+            icon={<ReceiptIndianRupee className="size-5" />}
+            loading={summary.isLoading}
+            failed={summary.isError || (!!s && !s.todayBookings)}
+            errorHint={t('dash.bookingsError')}
+            wrap
+            link={false}
+            index={9}
+          />
+        </div>
+      )}
 
       {/* ---- Charts ---- */}
       <div className="mt-4 grid gap-4 xl:grid-cols-3">
         <Card className="xl:col-span-2">
           <CardHeader>
-            <CardTitle>Sales trend — last 30 days</CardTitle>
+            <CardTitle>{t('dash.trend')}</CardTitle>
           </CardHeader>
           <CardContent className="pt-2">
             {trend.isLoading ? (
@@ -425,13 +575,13 @@ function StaffDashboard() {
 
         <Card>
           <CardHeader>
-            <CardTitle>Order status — this month</CardTitle>
+            <CardTitle>{t('dash.statusThisMonth')}</CardTitle>
           </CardHeader>
           <CardContent className="pt-2">
             {performers.isLoading ? (
               <LoadingBlock />
             ) : statusData.length === 0 ? (
-              <EmptyState title="No orders yet this month" />
+              <EmptyState title={t('dash.noOrdersMonth')} />
             ) : (
               <ResponsiveContainer width="100%" height={280}>
                 <PieChart>
@@ -515,13 +665,13 @@ function StaffDashboard() {
         {/* ---- Target achievement ---- */}
         <Card className="xl:col-span-2">
         <CardHeader>
-          <CardTitle>Target achievement — 13,000 KG monthly</CardTitle>
+          <CardTitle>{t('dash.targetTitle')}</CardTitle>
         </CardHeader>
         <CardContent className="pt-2">
           {targets.isLoading ? (
             <LoadingBlock />
           ) : (targets.data ?? []).filter((t) => t.period === 'MONTHLY').length === 0 ? (
-            <EmptyState title="No targets set" description="Assign monthly targets to see progress here." />
+            <EmptyState title={t('dash.noTargets')} description={t('dash.noTargetsHint')} />
           ) : (
             <ResponsiveContainer width="100%" height={260}>
               <BarChart
@@ -553,8 +703,8 @@ function StaffDashboard() {
                     <stop offset="100%" stopColor="#10b981" />
                   </linearGradient>
                 </defs>
-                <Bar dataKey="Achieved" stackId="a" fill="url(#achievedFill)" radius={[0, 0, 3, 3]} />
-                <Bar dataKey="Remaining" stackId="a" fill="hsl(var(--muted))" radius={[3, 3, 0, 0]} />
+                <Bar dataKey="Achieved" name={t('dash.achieved')} stackId="a" fill="url(#achievedFill)" radius={[0, 0, 3, 3]} />
+                <Bar dataKey="Remaining" name={t('dash.remaining')} stackId="a" fill="hsl(var(--muted))" radius={[3, 3, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           )}
@@ -562,10 +712,12 @@ function StaffDashboard() {
         </Card>
       </div>
 
-      {/* ---- Leaderboards ---- */}
-      <div className="mt-4 grid gap-4 xl:grid-cols-3">
+      {/* ---- Leaderboards ----
+          grid-cols-1 = minmax(0, 1fr): without it the phone layout's implicit `auto` column grew to the longest
+          product / shop name (Devanagari catalogue names), widening the whole page past 360 px (P23). */}
+      <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-3">
         <LeaderCard
-          title="Top products"
+          title={t('dash.topProducts')}
           loading={performers.isLoading}
           rows={(performers.data?.topProducts ?? []).map((p) => ({
             key: p.productId,
@@ -576,7 +728,7 @@ function StaffDashboard() {
           }))}
         />
         <LeaderCard
-          title="Top retailers"
+          title={t('dash.topRetailers')}
           loading={performers.isLoading}
           rows={(performers.data?.topRetailers ?? []).map((r) => ({
             key: r.retailerId,
@@ -587,7 +739,7 @@ function StaffDashboard() {
           }))}
         />
         <LeaderCard
-          title="Top sales executives"
+          title={t('dash.topExecutives')}
           loading={performers.isLoading}
           rows={(performers.data?.topExecutives ?? []).map((e) => ({
             key: e.salesExecutiveId,
@@ -612,7 +764,7 @@ function LeaderCard({
   rows: Array<{ key: string; primary: string; secondary: string; value: string; meta: string }>;
 }) {
   return (
-    <Card>
+    <Card className="min-w-0">
       <CardHeader>
         <CardTitle>{title}</CardTitle>
       </CardHeader>
@@ -620,7 +772,7 @@ function LeaderCard({
         {loading ? (
           <LoadingBlock />
         ) : rows.length === 0 ? (
-          <EmptyState title="No data yet" />
+          <EmptyState title={translate('dash.noData')} />
         ) : (
           <ul className="divide-y divide-border">
             {rows.map((row, index) => (
@@ -648,7 +800,8 @@ function LeaderCard({
                   {index + 1}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">{row.primary}</p>
+                  {/* Wraps instead of cutting: long Devanagari product names stay readable on phones (P23). */}
+                  <p className="break-words text-sm font-medium">{row.primary}</p>
                   <p className="truncate text-xs text-muted-foreground">{row.secondary}</p>
                 </div>
                 <div className="shrink-0 text-right">

@@ -1,0 +1,36 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28b1_trip_product_status_label/tree/apps/api-php/test_trip_stock_reconciliation.php	2026-10-15 19:10:08
++++ test_trip_stock_reconciliation.php	2026-10-19 10:52:23
+@@ -220,10 +220,10 @@
+     && str_contains((string) $r['b']['error']['message'], 'still not back') && !str_contains((string) $r['b']['error']['message'], 'changed to zero'),
+     (string) ($r['b']['error']['message'] ?? $r['raw']));
+ check('A the refused re-plan left no plan behind (transaction rolled back)', (int) DB::scalar('SELECT COUNT(*) FROM vehicle_plans') === 1);
+-check('A write off last 1 KG -> 200, stock unchanged 94', receive($o, $ei, '1', 'WRITTEN_OFF')['s'] === 200 && stock('RICE') === 94.0);
++check('A restock last 1 KG -> 200, stock 95 (P28c: no direct write-off)', receive($o, $ei, '1', 'RESTOCK')['s'] === 200 && stock('RICE') === 95.0);
+ $t = data(trip($p)); $l = line($t, $o, 'RICE');
+-check('A fully accounted: written off 1, pending 0, ACCOUNTED, tripState ALL_ACCOUNTED',
+-    $l['writtenOffQty'] == 1 && $l['pendingReturnQty'] == 0 && $l['state'] === 'ACCOUNTED' && $t['tripState'] === 'ALL_ACCOUNTED', json_encode([$l, $t['tripState']]));
++check('A fully accounted: written off 0, pending 0, ACCOUNTED, tripState ALL_ACCOUNTED',
++    $l['writtenOffQty'] == 0 && $l['pendingReturnQty'] == 0 && $l['state'] === 'ACCOUNTED' && $t['tripState'] === 'ALL_ACCOUNTED', json_encode([$l, $t['tripState']]));
+ 
+ // =====================================================================================================================
+ echo "-- B. unattempted stop, multiple orders with the same product, BAG and KG kept apart\n";
+@@ -316,7 +316,7 @@
+     $r['s'] === 200 && (int) DB::scalar('SELECT COUNT(*) FROM delivery_rejection_returns WHERE idempotency_key = :k', ['k' => $key]) === 1 && stock('ATTA') === 97.0, $r['raw']);
+ check('E pending is now 1.5 BAG (fractional from history): receiving 1 BAG works', receive($o, $eis['BAG'], '1', 'RESTOCK')['s'] === 200 && stock('ATTA') === 98.0);
+ check('E 0.25 BAG still refused (not the exact remaining 0.5)', receive($o, $eis['BAG'], '0.25', 'RESTOCK')['s'] === 422 && stock('ATTA') === 98.0);
+-check('E the exact remaining 0.5 BAG is accepted, so the old record is not stranded (pending 0)', receive($o, $eis['BAG'], '0.5', 'WRITTEN_OFF')['s'] === 200 && stock('ATTA') === 98.0
++check('E the exact remaining 0.5 BAG is accepted, so the old record is not stranded (pending 0; damaged held — P28c: no direct write-off)', receive($o, $eis['BAG'], '0.5', 'DAMAGED_RECEIVED')['s'] === 200 && stock('ATTA') === 98.0
+     && DB::scalar("SELECT return_status FROM delivery_event_items WHERE id = :i", ['i' => $eis['BAG']]) === 'RETURN_CONFIRMED');
+ $t = data(trip($p));
+ $flagged = array_values(array_filter($t['returns'], fn ($x) => $x['id'] === $legacyId));
+@@ -348,8 +348,8 @@
+ check('G 200 with the xlsx content type', $x['s'] === 200 && str_contains($x['type'], 'spreadsheetml'), $x['type']);
+ $tmp = tempnam(sys_get_temp_dir(), 'p28a') . '.xlsx'; file_put_contents($tmp, $x['raw']);
+ $book = \PhpOffice\PhpSpreadsheet\IOFactory::load($tmp); @unlink($tmp);
+-check('G four sheets: Product Summary, Order Lines, Delivery Attempts, Returns',
+-    $book->getSheetNames() === ['Product Summary', 'Order Lines', 'Delivery Attempts', 'Returns'], json_encode($book->getSheetNames()));
++check('G five sheets: Product Summary, Order Lines, Delivery Attempts, Returns, History (P28c)',
++    $book->getSheetNames() === ['Product Summary', 'Order Lines', 'Delivery Attempts', 'Returns', 'History'], json_encode($book->getSheetNames()));
+ $s = $book->getSheetByName('Product Summary');
+ $units = []; for ($r = 7; $s->getCell("A$r")->getValue() !== null && !str_starts_with((string) $s->getCell("A$r")->getValue(), 'Note:'); $r++) { $units[] = $s->getCell("C$r")->getValue(); }
+ sort($units);

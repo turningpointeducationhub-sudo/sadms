@@ -1,6 +1,7 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import * as React from 'react';
+import { translate } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 /**
@@ -11,6 +12,14 @@ import { cn } from '@/lib/utils';
  * Every one of those is easy to omit and each omission makes the app unusable
  * with a keyboard or a screen reader.
  */
+
+/**
+ * P30 — opt-in for DialogContent's className: centre on the phone's screen (vw/vh) rather than on the layout viewport (%).
+ * When something on the page is wider than the phone (e.g. the header with enlarged text), mobile browsers widen the layout
+ * viewport and a 50 %-centred dialog lands partly off-screen with its buttons out of reach. vw/vh stay the screen's size;
+ * on a page that fits the screen both give the same position. Used by the New retailer form.
+ */
+export const DIALOG_SCREEN_CENTRED = 'left-[50vw] top-[calc(50vh_+_var(--toast-reserve,0px)_/_2)]';
 
 export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;
@@ -39,7 +48,7 @@ export const DialogContent = React.forwardRef<
       {children}
       <DialogPrimitive.Close
         className="absolute right-3 top-3 rounded-sm p-1 text-muted-foreground opacity-70 transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring"
-        aria-label="Close"
+        aria-label={translate('common.close')}
       >
         <X className="size-4" />
       </DialogPrimitive.Close>

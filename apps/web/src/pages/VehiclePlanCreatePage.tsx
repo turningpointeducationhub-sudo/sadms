@@ -5,10 +5,11 @@ import * as React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { CapacityRow } from '@/components/vehiclePlans/CapacityRow';
-import { EligibleOrdersPicker } from '@/components/vehiclePlans/EligibleOrdersPicker';
+import { EligibleOrdersPicker, istDate } from '@/components/vehiclePlans/EligibleOrdersPicker';
 import {
   Button, Card, CardContent, CardHeader, CardTitle, Field, Input, PageHeader, Select, StatCard,
 } from '@/components/ui';
+import { useT } from '@/i18n';
 import { apiGet, apiPost, parseApiError } from '@/lib/api';
 import type { DriverOption } from '@/types/drivers';
 import type { GodownOption } from '@/types/godowns';
@@ -26,20 +27,21 @@ import type { EligibleOrder, VehicleOption } from '@/types/vehiclePlans';
  * eligible-order rows already in memory — no extra request. Once the plan
  * exists, VehiclePlanDetailPage switches to the backend's own authoritative
  * summary/capacity/productLoadingSummary from GET /vehicle-plans/{id}.
+ *
+ * P35 — the plan date (default: today in India) is the day of the delivery run only; the order list filters by its own
+ * order dates. Saving re-checks every selected order on the server: when any changed after the list loaded, nothing is
+ * saved, the conflicting orders are listed here, removed from the selection, and the list is fetched again.
  */
-
-function today(): string {
-  return new Date().toISOString().slice(0, 10);
-}
 
 export function VehiclePlanCreatePage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const t = useT();
 
   const [selected, setSelected] = React.useState<Map<string, EligibleOrder>>(new Map());
   const [areaId, setAreaId] = React.useState('');
   const [routeId, setRouteId] = React.useState('');
-  const [planDate, setPlanDate] = React.useState(today());
+  const [planDate, setPlanDate] = React.useState(() => istDate());
   const [vehicleId, setVehicleId] = React.useState('');
   const [godownId, setGodownId] = React.useState('');
   const [godownTouched, setGodownTouched] = React.useState(false);
@@ -49,6 +51,8 @@ export function VehiclePlanCreatePage() {
   const [driverEdited, setDriverEdited] = React.useState(false);
   const [notes, setNotes] = React.useState('');
   const [formError, setFormError] = React.useState<string | null>(null);
+  const [conflicts, setConflicts] = React.useState<string[]>([]);
+  const [refreshKey, setRefreshKey] = React.useState(0);
 
   const vehicles = useQuery({
     queryKey: ['vehicles', 'options'],
@@ -143,6 +147,15 @@ export function VehiclePlanCreatePage() {
     },
     onError: (error) => {
       const parsed = parseApiError(error);
+      const conflictIds = parsed.details?.conflictOrderIds ?? [];
+      if (conflictIds.length > 0) {
+        setConflicts(parsed.details?.conflicts ?? []);
+        setSelected((prev) => new Map([...prev].filter(([orderId]) => !conflictIds.includes(orderId))));
+        setRefreshKey((k) => k + 1);
+        void queryClient.invalidateQueries({ queryKey: ['vehicle-plans', 'eligible-orders'] });
+        toast.error(t('vp.conflictTitle'));
+        return;
+      }
       setFormError(parsed.message);
       toast.error(parsed.message);
     },
@@ -150,13 +163,19 @@ export function VehiclePlanCreatePage() {
 
   function handleSubmit() {
     setFormError(null);
+    setConflicts([]);
 
     if (selected.size === 0) {
-      setFormError('Select at least one order to create a vehicle plan.');
+      setFormError(t('vp.selectOrders'));
       return;
     }
     if (!vehicleId) {
-      setFormError('Select a vehicle.');
+      setFormError(t('vp.vehicleRequired'));
+      return;
+    }
+    // A Driver Master, or a name + phone (typed, or the vehicle's default driver filled in above). The server checks again.
+    if (!driverId && (driverName.trim() === '' || !/^\d{10}$/.test(driverPhone.trim()))) {
+      setFormError(t('vp.driverRequired'));
       return;
     }
 
@@ -186,6 +205,16 @@ export function VehiclePlanCreatePage() {
         }
       />
 
+      {conflicts.length > 0 && (
+        <div className="mb-4 rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive" role="alert">
+          <p className="font-medium">{t('vp.conflictTitle')}</p>
+          <ul className="mt-1 list-disc pl-5">
+            {conflicts.map((line) => <li key={line}>{line}</li>)}
+          </ul>
+          <p className="mt-1 text-xs">{t('vp.conflictHelp')}</p>
+        </div>
+      )}
+
       {formError && (
         <div className="mb-4 rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
           {formError}
@@ -200,6 +229,7 @@ export function VehiclePlanCreatePage() {
           onAreaChange={setAreaId}
           routeId={routeId}
           onRouteChange={setRouteId}
+          refreshKey={refreshKey}
         />
       </div>
 
@@ -216,7 +246,7 @@ export function VehiclePlanCreatePage() {
         <Card>
           <CardHeader><CardTitle>Vehicle &amp; Driver</CardTitle></CardHeader>
           <CardContent className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-            <Field label="Plan date" htmlFor="cp-plan-date" required>
+            <Field label={t('vp.planDate')} htmlFor="cp-plan-date" required hint={t('vp.planDateHint')}>
               <Input id="cp-plan-date" type="date" value={planDate} onChange={(e) => setPlanDate(e.target.value)} />
             </Field>
             <Field label="Vehicle" htmlFor="cp-vehicle" required>

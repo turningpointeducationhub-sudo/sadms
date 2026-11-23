@@ -1,6 +1,8 @@
 import { AlertTriangle, RotateCw } from 'lucide-react';
 import * as React from 'react';
+import { LanguageSwitcher } from '@/components/layout/LanguageSwitcher';
 import { Button } from '@/components/ui';
+import { translate, useLanguage } from '@/i18n';
 
 /**
  * Top-level render-error safety net.
@@ -24,6 +26,21 @@ interface Props {
 interface State {
   hasError: boolean;
   retriedInPlace: boolean;
+}
+
+/**
+ * P29b — whether the browser is machine-translating the page. Chrome marks <html> with `translated-ltr`/`-rtl` and
+ * rewrites its `lang`; the translation replaces text under React, which makes later updates fail (reproduced: a
+ * translated page crashes here the moment a save button switches to its saving state — after the save request has
+ * already been sent). SADMS has no Hindi/Marathi screens of its own yet, so translation is not blocked; this says so
+ * when it is the likely cause.
+ */
+export function pageIsTranslated(): boolean {
+  const root = document.documentElement;
+
+  // P30: SADMS sets <html lang> itself (hi / mr when chosen), so only a lang it did not set counts as translation.
+  return root.classList.contains('translated-ltr') || root.classList.contains('translated-rtl')
+    || (root.lang !== '' && root.lang.toLowerCase().slice(0, 2) !== useLanguage.getState().lang);
 }
 
 export class ErrorBoundary extends React.Component<Props, State> {
@@ -57,14 +74,21 @@ export class ErrorBoundary extends React.Component<Props, State> {
             <AlertTriangle className="size-6" />
           </div>
           <div>
-            <p className="font-medium text-foreground">Something went wrong</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              This screen ran into a problem. Your data is safe — try again.
-            </p>
+            <p className="font-medium text-foreground">{translate('common.somethingWrong')}</p>
+            <p className="mt-1 text-sm text-muted-foreground">{translate('err.mayBeSaved')}</p>
+            {pageIsTranslated() && (
+              <>
+                <p className="mt-2 text-sm font-medium text-foreground" data-testid="error-translated">
+                  {translate('err.translated')}
+                </p>
+                {/* P30 — works before sign-in too: this screen can replace the sign-in page itself. */}
+                <LanguageSwitcher className="mt-3 justify-center" />
+              </>
+            )}
           </div>
           <Button onClick={this.handleRetry} className="mt-1">
             <RotateCw className="size-4" />
-            Retry
+            {translate('common.retry')}
           </Button>
         </div>
       </div>

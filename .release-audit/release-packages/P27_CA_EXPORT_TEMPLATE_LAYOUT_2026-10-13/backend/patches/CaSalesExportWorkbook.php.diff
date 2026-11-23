@@ -1,0 +1,38 @@
+--- a/src/Domain/CaSalesExportWorkbook.php
++++ b/src/Domain/CaSalesExportWorkbook.php
+@@ -11,9 +11,10 @@
+ use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+ 
+ /**
+- * The CA / Tally import workbook: one worksheet, row 1 = the selected headers, row 2 onward = one row per
+- * invoice line. Nothing else — no title, serial-number column, totals footer, sample data or trailing unnamed
+- * columns. Validation messages and batch metadata stay in the application, never in this sheet.
++ * The CA / Tally import workbook: one worksheet, row 1 = the profile's headers in template order (an unnamed
++ * template column has no header cell, only a column width), row 2 onward = one row per invoice line. Blank template
++ * columns are never written. Nothing else — no title, serial-number column, totals footer, sample data or numbered footer row.
++ * Validation messages and batch metadata stay in the application, never in this sheet.
+  *
+  * Cell types are explicit: identifiers (GSTIN, pcode, PIN, invoice number, names, unit) are TEXT cells, so
+  * leading zeros survive and nothing is reinterpreted as a number or date; amounts, rates and quantities are
+@@ -35,13 +36,19 @@
+         $sheet->setTitle(CaSalesExportProfile::SHEET_NAME);
+ 
+         foreach ($columns as $c => $column) {
+-            $sheet->getCell([$c + 1, 1])->setValueExplicit($column['header'], DataType::TYPE_STRING);
++            if ($column['header'] !== '') {
++                $sheet->getCell([$c + 1, 1])->setValueExplicit($column['header'], DataType::TYPE_STRING);
++            } else {
++                // An unnamed template column has no header cell at all; only its column definition (width) is written.
++                $sheet->getColumnDimensionByColumn($c + 1)->setWidth(CaSalesExportProfile::UNNAMED_COLUMN_WIDTH);
++            }
+         }
+ 
+         $r = 2;
+         foreach ($rows as $row) {
+             foreach ($columns as $c => $column) {
+-                $value = $row['cells'][$column['key']] ?? null;
++                // A blank template column is never written, whatever the row carries.
++                $value = ($column['type'] ?? null) === 'blank' ? null : ($row['cells'][$column['key']] ?? null);
+                 if ($value === null) {
+                     continue; // a truly empty cell, not an empty string
+                 }

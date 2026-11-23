@@ -18,6 +18,7 @@
  */
 
 require __DIR__ . '/test_vehicle_plan_release_bootstrap.php';
+require_once __DIR__ . '/test_p28b_receive_helper.php';
 
 use App\Core\Auth;
 use App\Core\Database;
@@ -105,6 +106,7 @@ function rfrBuildReleasableFixture(string $suffix, string $qty = '10.000', strin
 
     drcSetAdmin();
     rfrCompletePlan($dispatch['planId']);
+    p28bReceiveExpectedReturns($dispatch['planId']); // P28b, D2: receive never-attempted goods before re-planning
 
     return ['orderId' => $fixture['orderId'], 'itemId' => $itemId, 'planId' => $dispatch['planId'], 'retailerId' => $fixture['retailerId']];
 }
@@ -339,6 +341,7 @@ check('44I2. remaining = 0 via delivered+closed, order still OUT_FOR_DELIVERY, r
     drcSetAdmin();
     drcSeedClosure($fixture['orderId'], $itemId, '4.000', ['remaining_before' => '4.000', 'remaining_after' => '0.000']);
     rfrCompletePlan($dispatch['planId']);
+    p28bReceiveExpectedReturns($dispatch['planId']); // P28b, D2: receive never-attempted goods before re-planning
 
     $order = Database::selectOne('SELECT status FROM orders WHERE id = :id', ['id' => $fixture['orderId']]);
     assertSame('OUT_FOR_DELIVERY', $order['status'], 'sanity: closure alone never auto-transitions order status');
@@ -367,6 +370,7 @@ check('44K. data-inconsistent order rejected 422', function () {
     // "M. data inconsistency" test already established.
     drcSeedClosure($fixture['orderId'], $itemId, '5.000', ['remaining_before' => '2.000', 'remaining_after' => '0.000']);
     rfrCompletePlan($dispatch['planId']);
+    p28bReceiveExpectedReturns($dispatch['planId']); // P28b, D2: receive never-attempted goods before re-planning
 
     try {
         VehiclePlanService::releaseForReplan($dispatch['planId'], $fixture['orderId'], 'x', Uuid::v4());
@@ -537,6 +541,7 @@ check('39. legacy membership (no vehicle_plan_order_items snapshot) releases suc
     assertSame(0, $snapshotCount, 'sanity: this membership genuinely has zero snapshot rows, like every real pre-7E2C row');
 
     rfrCompletePlan($legacy['planId']);
+    p28bReceiveExpectedReturns($legacy['planId']); // P28b, D2: receive never-attempted goods before re-planning
 
     $result = VehiclePlanService::releaseForReplan($legacy['planId'], $fixture['orderId'], 'Legacy plan release', Uuid::v4());
     assertTrue($result['released'] === true, 'legacy membership releases successfully despite having no snapshot');
@@ -565,6 +570,7 @@ check('40. zero delivery_event rows, order forced OUT_FOR_DELIVERY, plan complet
     assertSame(0, $eventCount, 'sanity: genuinely zero delivery_event rows');
 
     rfrCompletePlan($dispatch['planId']);
+    p28bReceiveExpectedReturns($dispatch['planId']); // P28b, D2: receive never-attempted goods before re-planning
 
     $result = VehiclePlanService::releaseForReplan($dispatch['planId'], $fixture['orderId'], 'No delivery attempt yet', Uuid::v4());
     assertTrue($result['released'] === true, 'release succeeds with zero delivery history -- no delivery-event requirement exists');

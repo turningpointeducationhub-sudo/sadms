@@ -1,0 +1,158 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/api-php/test_order_cancel_guard.php	2026-09-22 09:53:39
++++ test_order_cancel_guard.php	2026-10-14 16:19:24
+@@ -18,7 +18,25 @@
+  */
+ 
+ require __DIR__ . '/test_delivery_reconciliation_bootstrap.php';
++require_once __DIR__ . '/test_p28b_receive_helper.php';
+ 
++/*
++ * P28b — every dispatched order in this suite went out on a vehicle trip. P28b refuses to cancel such an order (receive
++ * the goods, then Close Remaining Quantity + credit note) except on the legacy path: all of its trips were completed
++ * BEFORE P28b went live and nothing is pending on an attempt line, with an explicit physical-return confirmation. The
++ * P26 rules this suite covers (delivered / returned / closed blocks cancellation) now apply exactly on that path, so
++ * each dispatched scenario completes its trip, models it as pre-go-live, and cancels with the confirmation.
++ * Where P28b is deliberately stricter (goods still pending on an attempt line, scenarios 4, 7, 8) the expectation is
++ * updated and says so.
++ */
++function ocgLegacyTrip(array $dispatch): void
++{
++    drcSetAdmin();
++    \App\Domain\VehiclePlanService::complete($dispatch['planId'], true, 'Trip closed for test purposes.');
++    p28bMarkCompletedBeforeGoLive($dispatch['planId']);
++    p28bSetLegacyCancelException(true); // these cases exercise the owner-approved legacy path
++}
++
+ use App\Core\Database;
+ use App\Domain\OrderService;
+ use App\Domain\OrderStatus;
+@@ -80,8 +98,10 @@
+     } catch (\App\Core\HttpException $e) {
+         $threw = true;
+         assertSame(409, $e->status, "$label: refusal must be a 409 conflict");
++        // P26 wording ("Close remaining quantity or Receive return") or P28b wording ("Receive them … then use Close
++        // Remaining Quantity"): either way both supported workflows are named.
+         assertTrue(
+-            str_contains($e->getMessage(), 'Close remaining') && str_contains($e->getMessage(), 'Receive return'),
++            stripos($e->getMessage(), 'close remaining') !== false && stripos($e->getMessage(), 'receive') !== false,
+             "$label: message must name both supported workflows, got: " . $e->getMessage()
+         );
+     }
+@@ -120,8 +140,9 @@
+     OrderService::transition($f['orderId'], 'PACKED', null);
+     $dispatch = drcDispatch($f['orderId'], 'c2b');
+     $stockAfterDispatch = (string) Database::scalar('SELECT stock_qty FROM products WHERE id = :id', ['id' => D6A_PRODUCT_1]);
++    ocgLegacyTrip($dispatch);
+ 
+-    OrderService::transition($f['orderId'], 'CANCELLED', 'route abandoned');
++    OrderService::transition($f['orderId'], 'CANCELLED', 'route abandoned', false, true);
+ 
+     $after = ocgSnapshot($f['orderId'], D6A_PRODUCT_1);
+     assertSame('CANCELLED', $after['status'], 'status');
+@@ -143,10 +164,10 @@
+     $dispatch = drcDispatch($f['orderId'], 'c3b');
+     drcAsDriver($dispatch);
+     drcDeliverAttempt($dispatch['planId'], $f['orderId'], [$itemId => ['delivered' => '6.000', 'rejected' => '4.000']]);
+-    drcSetAdmin();
++    ocgLegacyTrip($dispatch);
+ 
+     ocgAssertRefused($f['orderId'], D6A_PRODUCT_1, function () use ($f) {
+-        OrderService::transition($f['orderId'], 'CANCELLED', 'attempted cancel after partial delivery');
++        OrderService::transition($f['orderId'], 'CANCELLED', 'attempted cancel after partial delivery', false, true);
+     }, '3');
+ });
+ 
+@@ -154,7 +175,7 @@
+ // 4. Precision: fully rejected (0 delivered), nothing else recorded yet — cancel is still fine
+ // =============================================================================
+ 
+-check('4. Fully rejected (0 delivered), no return recorded yet: cancel still works (the guard does not over-block)', function () {
++check('4. Fully rejected (0 delivered), no return recorded yet: P28b refuses — the 8 not-accepted units must be received first', function () {
+     drcSeedBase();
+     $f = drcSeedOrderWithItems('c4', [['productName' => 'C4', 'quantity' => '8.000']]);
+     Database::update('orders', ['status' => 'APPROVED'], 'id = :id', ['id' => $f['orderId']]);
+@@ -165,14 +186,14 @@
+     $stockAfterDispatch = (string) Database::scalar('SELECT stock_qty FROM products WHERE id = :id', ['id' => D6A_PRODUCT_1]);
+     drcAsDriver($dispatch);
+     drcDeliverAttempt($dispatch['planId'], $f['orderId'], [$itemId => ['delivered' => '0.000', 'rejected' => '8.000', 'reason' => 'Shop closed']]);
+-    drcSetAdmin();
+-
+-    OrderService::transition($f['orderId'], 'CANCELLED', 'nothing delivered, nothing returned yet');
++    ocgLegacyTrip($dispatch);
+ 
+-    $after = ocgSnapshot($f['orderId'], D6A_PRODUCT_1);
+-    assertSame('CANCELLED', $after['status'], 'status');
+-    $expected = Money::weight(Money::add($stockAfterDispatch, '8.000'));
+-    assertSame($expected, $after['stock'], 'full restore is correct here — nothing was delivered or separately resolved');
++    // Before P28b this restored the full 8 without anyone counting them. P28b: they are pending return on an attempt
++    // line, so they are received (Restock) instead, and the remainder closed — cancellation is refused.
++    ocgAssertRefused($f['orderId'], D6A_PRODUCT_1, function () use ($f) {
++        OrderService::transition($f['orderId'], 'CANCELLED', 'nothing delivered, nothing returned yet', false, true);
++    }, '4');
++    assertSame($stockAfterDispatch, (string) Database::scalar('SELECT stock_qty FROM products WHERE id = :id', ['id' => D6A_PRODUCT_1]), 'no restoration without a receipt');
+ });
+ 
+ // =============================================================================
+@@ -192,9 +213,10 @@
+     drcSetAdmin();
+     $eventItemId = drcLatestEventItemId($itemId);
+     drcSeedReturn($f['orderId'], $itemId, $eventItemId, D6A_PRODUCT_1, '9.000');
++    ocgLegacyTrip($dispatch);
+ 
+     ocgAssertRefused($f['orderId'], D6A_PRODUCT_1, function () use ($f) {
+-        OrderService::transition($f['orderId'], 'CANCELLED', 'attempted cancel after a return was recorded');
++        OrderService::transition($f['orderId'], 'CANCELLED', 'attempted cancel after a return was recorded', false, true);
+     }, '5');
+ });
+ 
+@@ -214,9 +236,10 @@
+     drcDeliverAttempt($dispatch['planId'], $f['orderId'], [$itemId => ['delivered' => '5.000', 'rejected' => '7.000', 'reason' => 'Partial refusal']]);
+     drcSetAdmin();
+     drcSeedClosure($f['orderId'], $itemId, '7.000');
++    ocgLegacyTrip($dispatch);
+ 
+     ocgAssertRefused($f['orderId'], D6A_PRODUCT_1, function () use ($f) {
+-        OrderService::transition($f['orderId'], 'CANCELLED', 'attempted cancel after closure');
++        OrderService::transition($f['orderId'], 'CANCELLED', 'attempted cancel after closure', false, true);
+     }, '6');
+ });
+ 
+@@ -225,7 +248,7 @@
+ //         (payments check just above uses the identical convention)
+ // =============================================================================
+ 
+-check('7. A reversed return does not block cancellation', function () {
++check('7. A reversed return: the 4 units are pending again, so P28b refuses (receive them first)', function () {
+     drcSeedBase();
+     $f = drcSeedOrderWithItems('c7', [['productName' => 'C7', 'quantity' => '4.000']]);
+     Database::update('orders', ['status' => 'APPROVED'], 'id = :id', ['id' => $f['orderId']]);
+@@ -241,11 +264,13 @@
+         'reversed_at' => date('Y-m-d H:i:s.000'), 'reversed_by_user_id' => D6A_ADMIN_ID, 'reversal_reason' => 'recorded in error',
+     ]);
+ 
+-    OrderService::transition($f['orderId'], 'CANCELLED', 'the active return record was reversed');
+-    assertSame('CANCELLED', Database::scalar('SELECT status FROM orders WHERE id = :id', ['id' => $f['orderId']]), 'status');
++    ocgLegacyTrip($dispatch);
++    ocgAssertRefused($f['orderId'], D6A_PRODUCT_1, function () use ($f) {
++        OrderService::transition($f['orderId'], 'CANCELLED', 'the active return record was reversed', false, true);
++    }, '7');
+ });
+ 
+-check('8. A reversed closure does not block cancellation', function () {
++check('8. A reversed closure: the 6 not-accepted units are still pending, so P28b refuses (receive them first)', function () {
+     drcSeedBase();
+     $f = drcSeedOrderWithItems('c8', [['productName' => 'C8', 'quantity' => '6.000']]);
+     Database::update('orders', ['status' => 'APPROVED'], 'id = :id', ['id' => $f['orderId']]);
+@@ -260,8 +285,10 @@
+         'reversed_at' => date('Y-m-d H:i:s.000'), 'reversed_by_user_id' => D6A_ADMIN_ID, 'reversal_reason' => 'recorded in error',
+     ]);
+ 
+-    OrderService::transition($f['orderId'], 'CANCELLED', 'the active closure record was reversed');
+-    assertSame('CANCELLED', Database::scalar('SELECT status FROM orders WHERE id = :id', ['id' => $f['orderId']]), 'status');
++    ocgLegacyTrip($dispatch);
++    ocgAssertRefused($f['orderId'], D6A_PRODUCT_1, function () use ($f) {
++        OrderService::transition($f['orderId'], 'CANCELLED', 'the active closure record was reversed', false, true);
++    }, '8');
+ });
+ 
+ // =============================================================================

@@ -1,0 +1,55 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P29a_shop_selector_all_retailers/tree/apps/web/src/hooks/useCrud.ts	2026-08-01 16:14:09
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P29b_mobile_submission_safety/tree/apps/web/src/hooks/useCrud.ts	2026-10-23 16:01:30
+@@ -1,7 +1,7 @@
+ import { useMutation, useQueryClient, type UseMutationResult } from '@tanstack/react-query';
+ import * as React from 'react';
+ import { toast } from 'sonner';
+-import { apiDelete, apiPatch, apiPost, parseApiError } from '@/lib/api';
++import { apiDelete, apiPatch, apiPost, parseApiError, submitErrorMessage } from '@/lib/api';
+ 
+ /**
+  * Create / update / delete for a REST resource.
+@@ -28,6 +28,9 @@
+   /** Singular label used in toasts, e.g. 'Product'. */
+   label: string;
+   onSuccess?: () => void;
++  /** P29b — set only by forms that send a submission key (a repeat cannot save twice): a lost or failed answer then
++      says the save is uncertain and that tapping this button again is safe. */
++  safeRetryLabel?: string;
+ }
+ 
+ export interface CrudApi<T> {
+@@ -40,7 +43,7 @@
+   isSaving: boolean;
+ }
+ 
+-export function useCrud<T>({ endpoint, queryKey, label, onSuccess }: CrudOptions): CrudApi<T> {
++export function useCrud<T>({ endpoint, queryKey, label, onSuccess, safeRetryLabel }: CrudOptions): CrudApi<T> {
+   const queryClient = useQueryClient();
+   const [fieldErrors, setFieldErrors] = React.useState<FieldErrors>({});
+ 
+@@ -59,17 +62,20 @@
+     // When the failure is field-specific the form shows it inline, so the
+     // toast would be a duplicate. Only surface the banner otherwise.
+     if (!parsed.details || Object.keys(parsed.details).length === 0) {
+-      toast.error(parsed.message);
++      toast.error(safeRetryLabel ? submitErrorMessage(error, safeRetryLabel, `${label}s`) : parsed.message);
+     } else {
+       toast.error('Please correct the highlighted fields.');
+     }
+-  }, []);
++  }, [safeRetryLabel]);
+ 
+   const create = useMutation({
+     mutationFn: (data: Record<string, unknown>) => apiPost<T>(endpoint, data),
+-    onSuccess: async () => {
++    onSuccess: async (created) => {
+       setFieldErrors({});
+-      toast.success(`${label} created.`);
++      // P29b — a repeat of a submission the server had already saved comes back marked `replayed`.
++      toast.success((created as { replayed?: boolean } | null)?.replayed
++        ? `${label} was already saved by your earlier tap — it has not been saved twice.`
++        : `${label} created.`);
+       await invalidate();
+       onSuccess?.();
+     },

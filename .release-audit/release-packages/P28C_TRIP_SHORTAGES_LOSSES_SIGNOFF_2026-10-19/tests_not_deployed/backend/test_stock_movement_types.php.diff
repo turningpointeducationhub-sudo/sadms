@@ -1,0 +1,30 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28b1_trip_product_status_label/tree/apps/api-php/test_stock_movement_types.php	2026-09-22 02:46:28
++++ test_stock_movement_types.php	2026-10-19 10:38:27
+@@ -20,6 +20,10 @@
+ $migration = (string) file_get_contents(__DIR__ . '/database/migrations/2026_09_22_stock_movement_types.sql');
+ preg_match("/MODIFY COLUMN `type` ENUM\\(([^)]*)\\)/", $migration, $m);
+ $migrated = $m ? array_map(fn ($v) => trim($v, "' "), explode(',', $m[1])) : [];
++// P28c (M13) appends RETURN_CORRECTION (written only by corrections, negative only).
++$m13 = (string) file_get_contents(__DIR__ . '/database/migrations/2026_10_19_trip_shortages_losses_signoff.sql');
++preg_match("/MODIFY COLUMN `type` ENUM\\(([^)]*)\\)/", $m13, $m2);
++$afterM13 = $m2 ? array_map(fn ($v) => trim($v, "' "), explode(',', $m2[1])) : [];
+ 
+ // every type literal the code can pass to a stock movement
+ $used = [];
+@@ -33,12 +37,13 @@
+ check('the migration declares the widened enum', fn () => truthy(count($migrated) === 7 && array_slice($migrated, 0, 5) === $prodEnum, 'enum list: ' . json_encode($migrated)));
+ check('the two new values are appended (existing values keep their positions)', fn () => truthy(array_slice($migrated, 5) === ['REJECTED_RETURN', 'RETURN_REDISPATCH'], json_encode($migrated)));
+ check('the scan found the known writers', fn () => truthy(isset($used['REJECTED_RETURN'], $used['RETURN_REDISPATCH'], $used['RETURN']), json_encode($used)));
++check('P28c M13 appends exactly RETURN_CORRECTION after the 2026-09-22 values (positions kept)', fn () => truthy($afterM13 === array_merge($migrated, ['RETURN_CORRECTION']), json_encode($afterM13)));
+ foreach ($used as $type => $file) {
+-    check("type $type (written by $file) is admitted by the production enum after the migration", fn () => truthy(in_array($type, $migrated, true), "$type is not in " . json_encode($migrated)));
++    check("type $type (written by $file) is admitted by the production enum after the migrations", fn () => truthy(in_array($type, $afterM13, true), "$type is not in " . json_encode($afterM13)));
+ }
+-check('without the migration, exactly the two new types would be rejected by production', function () use ($used, $prodEnum) {
++check('without the migrations, exactly the three new types would be rejected by production', function () use ($used, $prodEnum) {
+     $rejected = array_values(array_diff(array_keys($used), $prodEnum)); sort($rejected);
+-    truthy($rejected === ['REJECTED_RETURN', 'RETURN_REDISPATCH'], json_encode($rejected));
++    truthy($rejected === ['REJECTED_RETURN', 'RETURN_CORRECTION', 'RETURN_REDISPATCH'], json_encode($rejected));
+ });
+ 
+ echo "\n$pass passed, $fail failed\n";

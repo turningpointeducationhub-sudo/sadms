@@ -81,12 +81,19 @@ final class DeliveryReconciliationService
 
         // Query 2 — every line on this order.
         $orderItems = Database::select(
-            'SELECT id, product_name, sku, unit_code, quantity
-               FROM order_items
-              WHERE order_id = :o
-              ORDER BY created_at ASC, id ASC',
-            ['o' => $orderId]
+            'SELECT oi.id, oi.product_name, oi.sku, oi.unit_code, oi.quantity,
+                    (SELECT MIN(u.decimal_places) FROM units u
+                      WHERE u.tenant_id = :t AND u.code = oi.unit_code AND u.deleted_at IS NULL) AS decimal_places
+               FROM order_items oi
+              WHERE oi.order_id = :o
+              ORDER BY oi.created_at ASC, oi.id ASC',
+            ['o' => $orderId, 't' => $tenantId]
         );
+        // P28a — whole-unit rule per line (same default/cap as the driver screen); additive output only.
+        $unitDecimalsByItem = [];
+        foreach ($orderItems as $oi) {
+            $unitDecimalsByItem[$oi['id']] = $oi['decimal_places'] === null ? 3 : max(0, min(3, (int) $oi['decimal_places']));
+        }
 
         // Query 3 — cumulative delivered/rejected per item, batched via the
         // delivery_events -> order_id link (delivery_event_items itself
@@ -177,11 +184,13 @@ final class DeliveryReconciliationService
         // partial_delivery_closures'/closures[]'s own established
         // convention of never dropping a reversed row from history).
         $returnRows = Database::select(
-            'SELECT drr.id, drr.delivery_event_item_id, drr.order_item_id, drr.product_id,
+            'SELECT drr.id, drr.delivery_event_item_id, drr.trip_return_expectation_id, drr.order_item_id, drr.product_id,
                     drr.returned_qty, drr.disposition, drr.reason, drr.created_at, drr.reversed_at,
-                    drr.stock_movement_id, u.name AS received_by_name
+                    drr.stock_movement_id, drr.receiving_godown_id, drr.receipt_batch_id, g.name AS receiving_godown_name,
+                    u.name AS received_by_name
                FROM delivery_rejection_returns drr
                LEFT JOIN users u ON u.id = drr.actor_user_id
+               LEFT JOIN godowns g ON g.id = drr.receiving_godown_id
               WHERE drr.tenant_id = :t AND drr.order_id = :o
               ORDER BY drr.created_at ASC, drr.id ASC',
             ['t' => $tenantId, 'o' => $orderId]
@@ -225,7 +234,16 @@ final class DeliveryReconciliationService
         // additional queries.
         $activeReturnedByEventItem = [];
         $hasFactRowsByEventItem = [];
+        $activeReturnedByExpectation = [];
         foreach ($returnRows as $row) {
+            // P28b — a record of a trip expectation (goods never attempted) has no attempt line.
+            if ($row['delivery_event_item_id'] === null) {
+                if ($row['reversed_at'] === null) {
+                    $activeReturnedByExpectation[$row['trip_return_expectation_id']] = Money::add(
+                        $activeReturnedByExpectation[$row['trip_return_expectation_id']] ?? '0', (string) $row['returned_qty']);
+                }
+                continue;
+            }
             $hasFactRowsByEventItem[$row['delivery_event_item_id']] = true;
             if ($row['reversed_at'] === null) {
                 $activeReturnedByEventItem[$row['delivery_event_item_id']] = Money::add(
@@ -284,6 +302,44 @@ final class DeliveryReconciliationService
                 $pendingReturnByOrderItem[$itemIdForPending] ?? '0',
                 $pendingForEventItem
             );
+        }
+
+        // P28b — expected returns: planned on a trip, never actioned, recorded at Complete Plan. Their pending quantity
+        // joins the same per-item pending figure (and so the same Receive Rejected Return dialog and the same
+        // re-plan gate); an over-resolved one is reported, never hidden.
+        $expectationRows = Database::select(
+            'SELECT tre.id, tre.order_item_id, tre.vehicle_plan_id, tre.expected_qty, tre.planned_qty, tre.created_at,
+                    tre.quantity_basis, vp.plan_number
+               FROM trip_return_expectations tre
+               JOIN vehicle_plans vp ON vp.id = tre.vehicle_plan_id
+              WHERE tre.tenant_id = :t AND tre.order_id = :o
+              ORDER BY tre.created_at ASC, tre.id ASC',
+            ['t' => $tenantId, 'o' => $orderId]
+        );
+        $expectedReturns = [];
+        foreach ($expectationRows as $tre) {
+            $raw = Money::sub((string) $tre['expected_qty'], $activeReturnedByExpectation[$tre['id']] ?? '0');
+            if (Money::compare($raw, '0') < 0) {
+                $returnDataInconsistencies[] = [
+                    'type' => 'OVER_RESOLVED_EXPECTED_RETURN',
+                    'tripReturnExpectationId' => $tre['id'],
+                    'orderItemId' => $tre['order_item_id'],
+                    'expectedQty' => Money::toFloat((string) $tre['expected_qty']),
+                    'activeReturnedQty' => Money::toFloat($activeReturnedByExpectation[$tre['id']] ?? '0'),
+                ];
+                $raw = '0';
+            }
+            $pendingReturnByOrderItem[$tre['order_item_id']] = Money::add($pendingReturnByOrderItem[$tre['order_item_id']] ?? '0', $raw);
+            $expectedReturns[] = [
+                'tripReturnExpectationId' => $tre['id'],
+                'orderItemId' => $tre['order_item_id'],
+                'vehiclePlanId' => $tre['vehicle_plan_id'],
+                'vehiclePlanNumber' => $tre['plan_number'],
+                'expectedQty' => Money::toFloat((string) $tre['expected_qty']),
+                'pendingReturnQty' => Money::toFloat($raw),
+                'recordedAt' => $tre['created_at'],
+                'basis' => $tre['quantity_basis'],
+            ];
         }
 
         // Reconsumption-side inconsistency: an active reconsumption SUM
@@ -359,6 +415,7 @@ final class DeliveryReconciliationService
                 'productName' => $oi['product_name'],
                 'sku' => $oi['sku'],
                 'unit' => $oi['unit_code'],
+                'unitDecimals' => $unitDecimalsByItem[$oi['id']],
                 'orderedQty' => Money::toFloat($ordered),
                 'cumulativeDeliveredQty' => Money::toFloat($delivered),
                 'cumulativeRejectedQty' => Money::toFloat($rejected),
@@ -550,7 +607,7 @@ final class DeliveryReconciliationService
         // AFTER the corresponding OVER_ALLOCATED_RECONSUMPTION entry has
         // already been recorded above — same discipline every other
         // inconsistency-surfacing clamp in this method already follows.
-        $returnHistory = array_map(static function (array $row) use ($reconsumedByReturn): array {
+        $returnHistory = array_map(static function (array $row) use ($reconsumedByReturn, $unitDecimalsByItem): array {
             $returnedQty = (string) $row['returned_qty'];
             $reconsumedQty = $reconsumedByReturn[$row['id']] ?? '0';
             $rawUnconsumed = Money::sub($returnedQty, $reconsumedQty);
@@ -559,8 +616,12 @@ final class DeliveryReconciliationService
             return [
                 'id' => $row['id'],
                 'deliveryEventItemId' => $row['delivery_event_item_id'],
+                'tripReturnExpectationId' => $row['trip_return_expectation_id'],
                 'orderItemId' => $row['order_item_id'],
                 'productId' => $row['product_id'],
+                'receivingGodownId' => $row['receiving_godown_id'],
+                'receivingGodownName' => $row['receiving_godown_name'],
+                'receiptBatchId' => $row['receipt_batch_id'],
                 'returnedQty' => Money::toFloat($returnedQty),
                 'disposition' => $row['disposition'],
                 'reason' => $row['reason'],
@@ -570,6 +631,9 @@ final class DeliveryReconciliationService
                 'stockMovementId' => $row['stock_movement_id'],
                 'reconsumedQty' => Money::toFloat($reconsumedQty),
                 'unconsumedQty' => Money::toFloat($unconsumedQty),
+                // P28a — a quantity recorded before the whole-unit check (e.g. 0.5 BAG) is shown as recorded and
+                // flagged; it is never rounded or rewritten.
+                'breaksWholeUnitRule' => !self::fitsUnitDecimals($returnedQty, $unitDecimalsByItem[$row['order_item_id']] ?? 3),
             ];
         }, $returnRows);
 
@@ -602,6 +666,10 @@ final class DeliveryReconciliationService
             // into the same shape would make both harder to consume
             // correctly than two small, clearly-named arrays).
             'returnHistory' => $returnHistory,
+            // P28b — expected returns of never-attempted goods (additive).
+            'expectedReturns' => $expectedReturns,
+            // P28b recovery mode: Receive Rejected Return refuses while paused (null = receipts open).
+            'receiptsPausedMessage' => self::p28bReceiptsPausedMessage(),
             'returnDataInconsistencies' => $returnDataInconsistencies,
             // Vehicle Planning Phase 7E3G — additive planning/release
             // metadata only. Never affects deliveryProgress/resolutionState/
@@ -753,9 +821,14 @@ final class DeliveryReconciliationService
                 return self::presentCloseOutcome($orderId, $tenantId, $idempotencyKey);
             }
 
-            if ($order['status'] !== 'OUT_FOR_DELIVERY') {
+            // P26, finding L-02: a DISPATCHED order whose delivery was attempted (first-trip Cancel Delivery) may be
+            // closed too; it is moved to OUT_FOR_DELIVERY below, once the trip precondition has passed.
+            $advanceFromDispatched = OrderService::isDispatchedWithAttempt($order);
+
+            if ($order['status'] !== 'OUT_FOR_DELIVERY' && !$advanceFromDispatched) {
                 throw HttpException::conflict(
-                    'Only an order that is OUT_FOR_DELIVERY can have remaining quantity closed. This order is '
+                    'Only an order that is OUT_FOR_DELIVERY, or DISPATCHED with a recorded delivery attempt, can have '
+                    . 'remaining quantity closed. This order is '
                     . strtolower(str_replace('_', ' ', (string) $order['status'])) . '.'
                 );
             }
@@ -784,6 +857,12 @@ final class DeliveryReconciliationService
                     'Remaining quantity cannot be closed while the order is active on vehicle plan '
                     . $activeMembership['plan_number'] . ' (' . $activeMembership['status'] . ').'
                 );
+            }
+
+            // Rolled back with everything else if the item validation below refuses the closure.
+            if ($advanceFromDispatched) {
+                OrderService::advanceAttemptedDispatch($orderId,
+                    'Office closing remaining quantity: the trip delivered nothing of this order (Delivery Reconciliation)');
             }
 
             // Item ownership — every requested orderItemId must belong to
@@ -1049,5 +1128,51 @@ final class DeliveryReconciliationService
         // (PENDING) already carries the "goods are out" nuance separately;
         // resolutionState answers only the quantity question.
         return self::OPEN;
+    }
+
+    /**
+     * P28a — true when $qty has no more significant decimals than the unit allows (trailing zeros ignored). A narrow
+     * duplicate of TripStockReconciliationService::fitsDecimals(), kept local so this file depends on no new class
+     * (the codebase's own small-duplication convention between services).
+     */
+    private static function fitsUnitDecimals(string $qty, int $decimals): bool
+    {
+        $qty = trim($qty);
+        if (!str_contains($qty, '.')) {
+            return true;
+        }
+
+        return strlen(rtrim(substr($qty, strpos($qty, '.') + 1), '0')) <= $decimals;
+    }
+    /**
+     * P28b recovery mode — M12's control row, read exactly like DeliveryReturnService::control() (kept local: older
+     * suites load this file on its own). A missing row/table reads as writes active.
+     *
+     * @return array{writes_mode:string,note:?string}
+     */
+    private static function p28bWritesControl(bool $lockShared): array
+    {
+        try {
+            $row = Database::selectOne('SELECT writes_mode, note FROM trip_reconciliation_control WHERE id = 1' . ($lockShared ? ' LOCK IN SHARE MODE' : ''));
+        } catch (\PDOException $e) {
+            if ($e->getCode() !== '42S02') {
+                throw $e;
+            }
+            $row = null;
+        }
+
+        return ['writes_mode' => (string) ($row['writes_mode'] ?? 'ACTIVE'), 'note' => $row['note'] ?? null];
+    }
+
+    /** Same text as DeliveryReturnService::pausedMessage(true). */
+    private static function p28bReceiptsPausedMessage(): ?string
+    {
+        $c = self::p28bWritesControl(false);
+        if ($c['writes_mode'] === 'ACTIVE') {
+            return null;
+        }
+
+        return 'Receiving goods is paused while trip stock reconciliation is checked. Nothing was recorded; everything already '
+            . 'recorded stays as it is. Try again once the office has resumed it.' . (($c['note'] ?? '') !== '' ? ' (' . $c['note'] . ')' : '');
     }
 }

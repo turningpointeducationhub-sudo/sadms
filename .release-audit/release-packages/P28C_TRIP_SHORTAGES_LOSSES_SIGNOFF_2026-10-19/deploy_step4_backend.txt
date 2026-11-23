@@ -1,0 +1,10 @@
+installed src/Domain/TripReconciliationActionsService.php 09:43:36Z
+installed src/Domain/DeliveryReturnService.php 09:43:36Z
+installed src/Domain/OrderService.php 09:43:36Z
+installed src/Domain/TripStockReconciliationService.php 09:43:36Z
+installed src/Http/Controllers/TripStockReconciliationController.php 09:43:36Z
+installed src/routes.php 09:43:36Z
+verify:
+installed files = package (mode 644)
+exit=0
+09:43:36

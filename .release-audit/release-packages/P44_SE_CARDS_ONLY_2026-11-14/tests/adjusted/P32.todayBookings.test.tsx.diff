@@ -1,0 +1,24 @@
+--- work/P37_vehicle_plan_filters_invoices_vehicle_summary/tree/apps/web/test/P32.todayBookings.test.tsx	2026-10-25 18:51:33
++++ work/P44_se_cards_only/tree/apps/web/test/P32.todayBookings.test.tsx	2026-11-14 17:54:14
+@@ -166,14 +166,16 @@
+     expect(screen.queryByText("Couldn't load bookings. Refresh to try again.")).not.toBeInTheDocument();
+   });
+ 
+-  it('6. Sales Executive: the booking cards are not shown', async () => {
++  it('6. Sales Executive (P43): sees the cards with their OWN figures, as plain tiles — no Admin drill-down link, no "All sales personnel" wording', async () => {
+     act(() => { useAuth.setState({ user: user('SALES_EXECUTIVE'), status: 'authenticated' }); });
+-    mockDashboard(() => Promise.resolve({ ...summary(null), todayApproved: { orders: 1, value: 10 } }));
+-    renderAt('/');
++    mockDashboard(() => Promise.resolve({ ...summary({ date: '2026-10-24', orders: 2, value: 250 }), todayApproved: { orders: 1, value: 10 } }));
++    const { container } = renderAt('/');
+ 
+     expect(await screen.findByText("Today's Approved Sales")).toBeInTheDocument();
+-    expect(screen.queryByText("Today's Bookings")).not.toBeInTheDocument();
+-    expect(screen.queryByText("Today's Booking Amount")).not.toBeInTheDocument();
++    expect(await screen.findByText('₹250.00')).toBeInTheDocument();
++    expect(screen.getByText("Today's Bookings")).toBeInTheDocument();
++    expect(screen.queryByText('All sales personnel · All statuses')).not.toBeInTheDocument();
++    expect(container.querySelector('a[href^="/orders?bookedOn="]')).toBeNull();
+   });
+ });
+ 

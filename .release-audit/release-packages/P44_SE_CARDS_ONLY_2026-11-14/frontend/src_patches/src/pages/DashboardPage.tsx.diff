@@ -1,0 +1,103 @@
+--- work/P37_vehicle_plan_filters_invoices_vehicle_summary/tree/apps/web/src/pages/DashboardPage.tsx	2026-10-25 20:30:47
++++ work/P44_se_cards_only/tree/apps/web/src/pages/DashboardPage.tsx	2026-11-14 17:53:19
+@@ -31,7 +31,10 @@
+   today: { ordersReceived: number; ordersBilled: number; sales: number; weightKg: number; units: number };
+   /** P24 — executive only (null for admin): orders they placed today (IST) that the office has approved. */
+   todayApproved?: { orders: number; value: number } | null;
+-  /** P32 — SUPER_ADMIN only (null otherwise): orders salespeople booked today (IST), any status, any salesperson. */
++  /**
++   * P32 — SUPER_ADMIN: orders salespeople booked today (IST), any status, any salesperson.
++   * P43 — SALES_EXECUTIVE: the same figures for the orders THEY booked only. Null for other roles (and from a server older than P43).
++   */
+   todayBookings?: { date: string; orders: number; value: number } | null;
+   month: { ordersReceived: number; ordersBilled: number; sales: number; weightKg: number; units: number };
+   lifetime: { orders: number; revenue: number; weightKg: number; units: number };
+@@ -136,7 +139,7 @@
+  * is loading it shows the card's skeleton; when the summary failed it shows "—" and says so, and is not a link.
+  */
+ function BookingCard({
+-  date, label, value, hint, icon, loading, failed, index,
++  date, label, value, hint, icon, loading, failed, index, errorHint = "Couldn't load bookings. Refresh to try again.", wrap = false, link = true,
+ }: {
+   date: string | undefined;
+   label: string;
+@@ -146,14 +149,20 @@
+   loading: boolean;
+   failed: boolean;
+   index: number;
++  /** P43 — the executive's cards pass translated text; the Admin cards keep the P32 English defaults. */
++  errorHint?: string;
++  wrap?: boolean;
++  /** P43 — false for the executive's cards: the Orders list does not apply the booker filter to them, so no drill-down. */
++  link?: boolean;
+ }) {
+   if (failed && !loading) {
+     return (
+       <StatCard
+         tone="danger"
+         label={label}
++        wrapLabel={wrap}
+         value="—"
+-        hint="Couldn't load bookings. Refresh to try again."
++        hint={errorHint}
+         wrapHint
+         icon={icon}
+         index={index}
+@@ -161,8 +170,8 @@
+     );
+   }
+ 
+-  const card = <StatCard label={label} value={value} hint={hint} wrapHint icon={icon} loading={loading} index={index} />;
+-  if (!date) return card;
++  const card = <StatCard label={label} wrapLabel={wrap} value={value} hint={hint} wrapHint icon={icon} loading={loading} index={index} />;
++  if (!date || !link) return card;
+ 
+   return (
+     <Link
+@@ -462,9 +471,46 @@
+             label="Today's Booking Amount"
+             value={formatCurrency(s?.todayBookings?.value)}
+             hint="Total booking value · All statuses"
++            icon={<ReceiptIndianRupee className="size-5" />}
++            loading={summary.isLoading}
++            failed={summary.isError || (!!s && !s.todayBookings)}
++            index={9}
++          />
++        </div>
++      )}
++
++      {/*
++        P43 — the executive's own Today's Bookings. Same rule as the Admin cards above (IST day on the order's creation
++        time, every status, saved order total) limited by the server to orders THIS executive booked. Loading shows the
++        card skeleton; a failed request (or a server that sends no figure) shows an error and "—", never 0 / ₹0.00.
++        Order success invalidates ['dashboard'] (NewOrderPage), so the figures refetch when the dashboard is shown again.
++      */}
++      {isExecutive && (
++        <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4" data-testid="se-booking-cards">
++          <BookingCard
++            date={s?.todayBookings?.date}
++            label={t('dash.todayBookings')}
++            value={formatNumber(s?.todayBookings?.orders)}
++            hint={t('dash.todayBookingsHint')}
++            icon={<CalendarCheck className="size-5" />}
++            loading={summary.isLoading}
++            failed={summary.isError || (!!s && !s.todayBookings)}
++            errorHint={t('dash.bookingsError')}
++            wrap
++            link={false}
++            index={8}
++          />
++          <BookingCard
++            date={s?.todayBookings?.date}
++            label={t('dash.todayBookingAmount')}
++            value={formatCurrency(s?.todayBookings?.value)}
++            hint={t('dash.todayBookingAmountHint')}
+             icon={<ReceiptIndianRupee className="size-5" />}
+             loading={summary.isLoading}
+             failed={summary.isError || (!!s && !s.todayBookings)}
++            errorHint={t('dash.bookingsError')}
++            wrap
++            link={false}
+             index={9}
+           />
+         </div>

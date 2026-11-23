@@ -1,0 +1,70 @@
+time 2026-10-25 13:20:50 UTC
+--- P28d's 8 deployed files vs package:
+  src/Domain/OrderService.php live=cd5d1019 p28d=8973eccf CHANGED
+  src/Domain/TripLoadingService.php live=292eaa57 p28d=292eaa57 SAME
+  src/Domain/TripStockReconciliationService.php live=a2c9e548 p28d=a2c9e548 SAME
+  src/Domain/VehiclePlanService.php live=1d83bc62 p28d=1d83bc62 SAME
+  src/Http/Controllers/TripLoadingController.php live=02c84b5b p28d=02c84b5b SAME
+  src/Http/Controllers/TripStockReconciliationController.php live=74ea1148 p28d=74ea1148 SAME
+  src/Http/Controllers/VehiclePlanController.php live=84e1586b p28d=84e1586b SAME
+  src/routes.php live=05dd55a2 p28d=6f0b080e CHANGED
+--- live: routes 05dd55a220d8fd91 OrderService cd5d101947fdab2d OrderController 36ef2dc0 index 781610b61b13cc4d index.php 52bb17d4 src 104
+--- P28d tools/6 (read-only):
+FAIL  installed backend files = package (8)
+FAIL  whole live src/ = expected after P28d (102 files; differences: 14)
+PASS  installed files readable by the web server (mode o+r; unreadable: 0)
+PASS  no staging leftovers (*.p28d.tmp: 0)
+PASS  public_html/index.php unchanged (52bb17d4…)
+FAIL  live index.html = P28d a8335be9e7b9ebef…
+PASS  no previously deployed public_html file removed (0)
+PASS  orders                       before 2194, now 2254 (may only grow through normal use)
+PASS  invoices                     before 1973, now 2029 (may only grow through normal use)
+PASS  order_items                  before 5538, now 5660 (may only grow through normal use)
+PASS  payments                     before 5, now 5 (may only grow through normal use)
+PASS  credit_notes                 before 0, now 0 (may only grow through normal use)
+PASS  stock_movements              before 5500, now 5640 (may only grow through normal use)
+PASS  delivery_rejection_returns   before 0, now 0 (may only grow through normal use)
+PASS  trip_return_expectations     before 0, now 0 (may only grow through normal use)
+PASS  vehicle_plans                before 20, now 20 (may only grow through normal use)
+FAIL  schema_migrations            before 32, now 34 (must be before + 1 (M14))
+PASS  M14 present: 3 tables, 7 columns, LOADED_CONFIRMED basis, ledger row
+PASS  loading gate is live (go-live 2026-10-22 19:19:15.725 UTC; latest control-log entry records it)
+PASS  database-level loading gate in place: trg_vp_loading_gate + trg_orders_loading_gate
+PASS  no emergency bypass window exists (the deployment never enables it)
+PASS  P28b/P28c control values unchanged (2026-10-18 04:40:03.111 / ACTIVE / DISABLED)
+PASS  existing plans unchanged by the deployment (20 of 20); none dispatched before go-live has loading evidence (no backfill)
+FAIL  HTTP GET / -> 200, body = index.html a8335be9e7b9ebef…
+PASS  HTTP GET of entry files + every new asset (65): 200 with the package's bytes (failures: 0)
+PASS  HTTP new P28d route without sign-in -> 401 (registered, protected) [401]
+PASS  HTTP dispatch without sign-in -> 401 [401]
+SERVER CHECK: FAILED — see RECOVERY.md (tools/9_rollback.sh only while no P28d record exists)
+--- staged tools:
+ad1a30e65446bba9  /home/u339720665/release_staging/P28D_LOADING_CONFIRMATION_2026-10-22/tools/9_rollback.sh
+4a49b89bf0e14dbe  /home/u339720665/release_staging/P28D_LOADING_CONFIRMATION_2026-10-22/tools/9_rollback.sh.superseded_by_P28D1
+9_rollback.sh.original: OK
+--- guarded --check (no override):
+P28d records: 0
+REFUSED: release backup(s) newer than /home/u339720665/sadms_release_backups/pre_p28d_20261022_191836Z exist — a later release (e.g. P29) was deployed after P28d: /home/u339720665/sadms_release_backups/pre_p29_20261022_201917Z /home/u339720665/sadms_release_backups/pre_p29_20261022_204929Z /home/u339720665/sadms_release_backups/pre_p29a_20261023_050432Z /home/u339720665/sadms_release_backups/pre_p29b_20261023_113658Z /home/u339720665/sadms_release_backups/pre_p32_20261025_131913Z 
+  Roll that release back with ITS OWN rollback first; only when it has been rolled back, rerun with --later-releases-rolled-back (every other check still applies).
+exit=7
+--- bypass:
+database time (UTC): 2026-10-25 13:20:54.212
+loading gate:        live since 2026-10-22 19:19:15.725 UTC
+emergency bypass:    OFF
+windows ever: 0 · dispatches that used a window: 0
++--------+----------------+----------------+--------------------------------+---------------+
+| ledger | loading_checks | bypass_windows | plans_dispatched_since_go_live | planned_plans |
++--------+----------------+----------------+--------------------------------+---------------+
+|     34 |              0 |              0 |                              0 |             7 |
++--------+----------------+----------------+--------------------------------+---------------+
++-------------------------+--------------------+
+| TRIGGER_NAME            | EVENT_OBJECT_TABLE |
++-------------------------+--------------------+
+| trg_vp_loading_gate     | vehicle_plans      |
+| trg_orders_loading_gate | orders             |
++-------------------------+--------------------+
++-------------+-------------------------+-------------------------+
+| writes_mode | legacy_cancel_exception | loading_gate_go_live_at |
++-------------+-------------------------+-------------------------+
+| ACTIVE      | DISABLED                | 2026-10-22 19:19:15.725 |
++-------------+-------------------------+-------------------------+

@@ -1,0 +1,24 @@
+19:20:08 UTC
+/ -> 200
+/api/v1/orders -> 401
+/api/v1/vehicle-plans/00000000-0000-0000-0000-000000000000/loading-checks -> 401
+POST dispatch (no sign-in) -> 401
+index.html served: a8335be9e7b9ebef
+error logs changed since backup: 0
+loading checks: 0
+bypass windows: 0
+plans with loading evidence: 0
+plans by status: DRAFT=1,PLANNED=7,DISPATCHED=9,COMPLETED=1,CANCELLED=2
+--------------
+SELECT CONCAT("control: ", go_live_at, " / ", write_mode, " / ", legacy_cancel_exception) FROM trip_reconciliation_control WHERE id=1
+--------------
+
+ERROR 1054 (42S22) at line 1: Unknown column 'write_mode' in 'SELECT'
+*************************** 1. row ***************************
+                     id: 1
+             go_live_at: 2026-10-18 04:40:03.111
+            writes_mode: ACTIVE
+legacy_cancel_exception: DISABLED
+loading_gate_go_live_at: 2026-10-22 19:19:15.725
+                   note: NULL
+             updated_at: 2026-10-22 19:19:15.725

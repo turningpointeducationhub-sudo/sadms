@@ -1,0 +1,45 @@
+total 7376
+drwx------  3 u339720665 o1006269566    4096 Oct 20 09:42 .
+drwx------ 48 u339720665 o1006269566    4096 Oct 20 09:42 ..
+-rw-------  1 u339720665 o1006269566    1325 Oct 20 09:42 BACKUP_SHA256SUMS
+-rw-------  1 u339720665 o1006269566     167 Oct 20 09:42 business_counts_before.tsv
+-rw-------  1 u339720665 o1006269566      40 Oct 20 09:42 control_row_before.tsv
+-rw-------  1 u339720665 o1006269566 6257602 Oct 20 09:42 db_full.sql.gz
+-rw-r--r--  1 u339720665 o1006269566    1192 Oct 19 03:25 index.html.bak_before_p28c
+-rw-------  1 u339720665 o1006269566  511333 Oct 20 09:42 public_html_sha256_before.txt
+drwx------  3 u339720665 o1006269566    4096 Oct 20 09:42 replaced_files
+-rw-------  1 u339720665 o1006269566       0 Oct 20 09:42 return_records_before.tsv
+-rw-------  1 u339720665 o1006269566  115114 Oct 20 09:42 schema_before_m13.sql
+-rw-------  1 u339720665 o1006269566  628168 Oct 20 09:42 src.tar.gz
+./business_counts_before.tsv: OK
+./control_row_before.tsv: OK
+./db_full.sql.gz: OK
+./index.html.bak_before_p28c: OK
+./public_html_sha256_before.txt: OK
+./replaced_files/src/Domain/DeliveryReturnService.php: OK
+./replaced_files/src/Domain/OrderService.php: OK
+./replaced_files/src/Domain/TripStockReconciliationService.php: OK
+./replaced_files/src/Http/Controllers/TripStockReconciliationController.php: OK
+./replaced_files/src/routes.php: OK
+./return_records_before.tsv: OK
+./schema_before_m13.sql: OK
+./src.tar.gz: OK
+gzip OK db_full.sql.gz
+gzip OK src.tar.gz
+-- Dump completed on 2026-10-20  9:42:42
+tables: 71
+orders	2096
+invoices	1864
+order_items	5314
+payments	5
+credit_notes	0
+stock_movements	5219
+delivery_rejection_returns	0
+trip_return_expectations	0
+schema_migrations	31
+
+2026-10-18 04:40:03.111	ACTIVE	DISABLED
+
+173bf5e741145c13
+715f94fbaf394daa
+99

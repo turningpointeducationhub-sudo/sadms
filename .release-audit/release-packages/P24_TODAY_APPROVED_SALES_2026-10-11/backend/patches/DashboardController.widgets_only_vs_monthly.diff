@@ -1,0 +1,49 @@
+--- snapshots/DashboardController.daily_monthly.php	2026-10-11 15:42:52
++++ tree/apps/api-php/src/Http/Controllers/DashboardController.php	2026-10-11 20:13:56
+@@ -382,14 +382,18 @@
+         $limit = max(3, min(20, (int) $request->query('limit', 5)));
+         [$scope, $scopeParams] = $this->scope();
+         $fulfilled = "'" . implode("','", OrderStatus::FULFILLED) . "'";
+-        $p = ['t' => Auth::tenantId(), 'a' => Clock::monthStart()] + $scopeParams;
++        // This IST month as a UTC range [00:00 IST on the 1st, 00:00 IST on the next 1st) — the same window as Monthly
++        // Sale (P24, see windows()); the old bare 'Y-m-01' started the month at 05:30 IST. Only the dates changed:
++        // scope, statuses, amounts and ranking are as before.
++        [$monthStart, $nextMonth] = self::windows(self::businessNow())['month'];
++        $p = ['t' => Auth::tenantId(), 'a' => $monthStart, 'b' => $nextMonth] + $scopeParams;
+ 
+         $topProducts = Database::select(
+             "SELECT oi.product_id, oi.product_name, oi.sku,
+                     SUM(oi.quantity) AS quantity, SUM(oi.weight_kg) AS weight, SUM(oi.line_total) AS revenue
+                FROM order_items oi JOIN orders o ON o.id = oi.order_id
+               WHERE o.tenant_id = :t AND o.deleted_at IS NULL AND o.status IN ($fulfilled)
+-                AND o.order_date >= :a $scope
++                AND o.order_date >= :a AND o.order_date < :b $scope
+               GROUP BY oi.product_id, oi.product_name, oi.sku
+               ORDER BY revenue DESC LIMIT $limit", $p);
+ 
+@@ -398,7 +402,7 @@
+                     SUM(o.total_amount) AS revenue, SUM(o.total_weight_kg) AS weight
+                FROM orders o JOIN retailers r ON r.id = o.retailer_id
+               WHERE o.tenant_id = :t AND o.deleted_at IS NULL AND o.status IN ($fulfilled)
+-                AND o.order_date >= :a $scope
++                AND o.order_date >= :a AND o.order_date < :b $scope
+               GROUP BY o.retailer_id, r.shop_name, r.code
+               ORDER BY revenue DESC LIMIT $limit", $p);
+ 
+@@ -409,13 +413,13 @@
+                JOIN sales_executives se ON se.id = o.sales_executive_id
+                JOIN users u ON u.id = se.user_id
+               WHERE o.tenant_id = :t AND o.deleted_at IS NULL AND o.status IN ($fulfilled)
+-                AND o.order_date >= :a
++                AND o.order_date >= :a AND o.order_date < :b
+               GROUP BY o.sales_executive_id, u.name, se.employee_code
+-              ORDER BY weight DESC LIMIT $limit", ['t' => Auth::tenantId(), 'a' => Clock::monthStart()]);
++              ORDER BY weight DESC LIMIT $limit", ['t' => Auth::tenantId(), 'a' => $monthStart, 'b' => $nextMonth]);
+ 
+         $statusBreakdown = Database::select(
+             "SELECT o.status, COUNT(*) AS n FROM orders o
+-              WHERE o.tenant_id = :t AND o.deleted_at IS NULL AND o.order_date >= :a $scope
++              WHERE o.tenant_id = :t AND o.deleted_at IS NULL AND o.order_date >= :a AND o.order_date < :b $scope
+               GROUP BY o.status", $p);
+ 
+         Response::json([

@@ -1,0 +1,46 @@
+start 19:18:26 UTC
+PASS  package checksums (SHA256SUMS)
+PASS  live src/ = deployed P28c state (100 files; differences: 0)
+PASS  live src/Domain/OrderService.php = baseline d29e7e1ae975eca4…
+PASS  live src/Domain/VehiclePlanService.php = baseline 084c0d04f755c8e2…
+PASS  live src/Domain/TripStockReconciliationService.php = baseline a784d3b383858625…
+PASS  live src/Http/Controllers/TripStockReconciliationController.php = baseline d72a5ea16e02977e…
+PASS  live src/Http/Controllers/VehiclePlanController.php = baseline d3b77b509d45a504…
+PASS  live src/routes.php = baseline 9cfeb476069604f0…
+PASS  new file src/Domain/TripLoadingService.php not present yet
+PASS  new file src/Http/Controllers/TripLoadingController.php not present yet
+PASS  live public_html/index.php = P25 52bb17d4… (not touched)
+PASS  live index.html = P28c or P28c1 (107f28e4845a0d35…)
+PASS  frontend assets: 63 to add, 0 name clashes with different content
+INFO  PHP on this server: 8.2.34 (local tests: 8.2.33 and 8.5.9; production last observed 8.2.34)
+PASS  PHP 8.2.x CLI (8.2.34)
+PASS  php -l src/Domain/TripLoadingService.php (package)
+PASS  php -l src/Http/Controllers/TripLoadingController.php (package)
+PASS  php -l src/Domain/OrderService.php (package)
+PASS  php -l src/Domain/VehiclePlanService.php (package)
+PASS  php -l src/Domain/TripStockReconciliationService.php (package)
+PASS  php -l src/Http/Controllers/TripStockReconciliationController.php (package)
+PASS  php -l src/Http/Controllers/VehiclePlanController.php (package)
+PASS  php -l src/routes.php (package)
+PASS  free disk > 1 GB (9814478 MB)
+PASS  migration ledger has 32 rows: M13 applied, M14 not yet
+PASS  P28d tables not present yet
+PASS  trip_return_expectations.quantity_basis has the expected single value (M14 appends LOADED_CONFIRMED)
+PASS  vehicle_plans has no P28d column yet
+PASS  database account may alter tables, create procedures and triggers
+PASS  no trigger on vehicle_plans / orders yet (M14 adds the two loading-gate triggers)
+PASS  P28b/P28c control row: go-live 2026-10-18 04:40:03.111, writes ACTIVE, legacy exception DISABLED (P28d does not change it)
+INFO  PLANNED plans (not dispatched) - each needs a real loading check before dispatch once P28d is live: 7
+INFO      VP/2026-27/00004  plan date 2026-09-05  planned 2026-09-07 07:43:07.000 UTC  orders 1
+INFO      VP/2026-27/00003  plan date 2026-09-07  planned 2026-09-08 18:18:34.000 UTC  orders 4
+INFO      VP/2026-27/00011  plan date 2026-09-19  planned 2026-09-19 10:45:08.000 UTC  orders 4
+INFO      VP/2026-27/00016  plan date 2026-10-10  planned 2026-10-10 10:09:50.000 UTC  orders 3
+INFO      VP/2026-27/00014  plan date 2026-10-11  planned 2026-10-10 08:34:07.000 UTC  orders 4
+INFO      VP/2026-27/00015  plan date 2026-10-11  planned 2026-10-10 10:05:57.000 UTC  orders 7
+INFO      VP/2026-27/00019  plan date 2026-10-11  planned 2026-10-11 15:52:43.000 UTC  orders 3
+INFO  Do not dispatch any of them only to avoid the new requirement (owner decision 2026-10-22).
+INFO  DRAFT plans: 1 · DISPATCHED (out now; stay 'Loading not recorded', no backfill): 9
+----
+PREFLIGHT: ALL PASS
+exit=0
+end 19:18:28 UTC

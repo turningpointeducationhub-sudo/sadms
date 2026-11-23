@@ -12,7 +12,9 @@ import { DeliveryEventHistory } from '@/components/vehiclePlans/DeliveryEventHis
 import { DeliveryProgressSummary } from '@/components/vehiclePlans/DeliveryProgressSummary';
 import { DeliveryRouteSection } from '@/components/vehiclePlans/DeliveryRouteSection';
 import { EligibleOrdersPicker } from '@/components/vehiclePlans/EligibleOrdersPicker';
+import { ageText, BypassWarning, LoadingCheckCard, loadingQueryKey, useLoadingState } from '@/components/vehiclePlans/LoadingCheckSection';
 import { PodEvidenceViewer, PodStatusBadge } from '@/components/vehiclePlans/PodEvidenceViewer';
+import { formatUtcAsIst, TripStockReconciliationSection } from '@/components/vehiclePlans/TripStockReconciliationSection';
 import {
   Badge, Button, Card, CardContent, CardHeader, CardTitle, Column, DataTable, EmptyState,
   ErrorState, LoadingBlock, PageHeader, StatCard,
@@ -20,6 +22,7 @@ import {
 import {
   Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
+import { useT } from '@/i18n';
 import { apiGet, apiPatch, apiPost, apiDelete, parseApiError } from '@/lib/api';
 import { reasonLabel } from '@/lib/deliveryReasons';
 import type { DriverOption } from '@/types/drivers';
@@ -64,6 +67,11 @@ export function VehiclePlanDetailPage() {
   const [editOpen, setEditOpen] = React.useState(false);
   const [addOrdersOpen, setAddOrdersOpen] = React.useState(false);
   const [addSelection, setAddSelection] = React.useState<Map<string, EligibleOrder>>(new Map());
+  // P35 — orders the server refused (save or start), listed until the next attempt.
+  const [addConflicts, setAddConflicts] = React.useState<string[]>([]);
+  const [addRefreshKey, setAddRefreshKey] = React.useState(0);
+  const [dispatchConflicts, setDispatchConflicts] = React.useState<string[]>([]);
+  const t = useT();
   const [removing, setRemoving] = React.useState<VehiclePlanOrder | null>(null);
   // Vehicle Planning Phase 6E3 — Admin POD review.
   const [podViewerOrder, setPodViewerOrder] = React.useState<VehiclePlanOrder | null>(null);
@@ -73,6 +81,9 @@ export function VehiclePlanDetailPage() {
   const [cancelOpen, setCancelOpen] = React.useState(false);
   const [cancelReason, setCancelReason] = React.useState('');
   const [completePlanOpen, setCompletePlanOpen] = React.useState(false);
+
+  // P28d — one retry key per opening of the dispatch dialog: a resent request is answered, never executed twice.
+  const dispatchKeyRef = React.useRef<string>(crypto.randomUUID());
 
   const detail = useQuery({
     queryKey: ['vehicle-plans', id],
@@ -108,19 +119,26 @@ export function VehiclePlanDetailPage() {
     onError: (error) => toast.error(parseApiError(error).message),
   });
 
+  // P35 — one request for the whole selection: the server adds all of them or none (never a partial add).
   const addOrders = useMutation({
-    mutationFn: async (orderIds: string[]) => {
-      for (const orderId of orderIds) {
-        await apiPost(`/vehicle-plans/${id}/orders`, { orderId });
-      }
-    },
+    mutationFn: (orderIds: string[]) => apiPost(`/vehicle-plans/${id}/orders`, { orderIds }),
     onSuccess: async () => {
       toast.success('Orders added.');
       await invalidate();
       setAddOrdersOpen(false);
       setAddSelection(new Map());
+      setAddConflicts([]);
     },
-    onError: (error) => toast.error(parseApiError(error).message),
+    onError: (error) => {
+      const parsed = parseApiError(error);
+      const conflictIds = parsed.details?.conflictOrderIds ?? [];
+      if (conflictIds.length > 0) {
+        setAddConflicts(parsed.details?.conflicts ?? []);
+        setAddSelection((prev) => new Map([...prev].filter(([orderId]) => !conflictIds.includes(orderId))));
+        setAddRefreshKey((k) => k + 1);
+      }
+      toast.error(conflictIds.length > 0 ? t('vp.conflictTitle') : parsed.message);
+    },
   });
 
   const removeOrder = useMutation({
@@ -141,8 +159,17 @@ export function VehiclePlanDetailPage() {
     onError: (error) => { toast.error(parseApiError(error).message); setPlanConfirmOpen(false); },
   });
 
+  // P28d — loading state (null from a backend without loading confirmation: dispatch then works exactly as before).
+  const planStatus = detail.data?.status;
+  const loading = useLoadingState(id, planStatus === 'PLANNED' || planStatus === 'DISPATCHED' || planStatus === 'COMPLETED');
+  const loadingState = loading.data ?? null;
+
   const dispatch = useMutation({
-    mutationFn: () => apiPost(`/vehicle-plans/${id}/dispatch`),
+    mutationFn: (opts: { emergencyBypass?: boolean } = {}) => (loadingState ? apiPost(`/vehicle-plans/${id}/dispatch`, {
+      idempotencyKey: dispatchKeyRef.current,
+      loadingCheckId: opts.emergencyBypass ? undefined : (loadingState.activeCheck?.id ?? undefined),
+      emergencyBypass: opts.emergencyBypass ? true : undefined,
+    }) : apiPost(`/vehicle-plans/${id}/dispatch`)),
     onSuccess: async () => {
       toast.success('Vehicle dispatched.');
       await invalidate();
@@ -152,9 +179,17 @@ export function VehiclePlanDetailPage() {
       // the ['orders', ...] cache, which nothing above touches, so it would
       // otherwise keep showing pre-dispatch data until a manual reload.
       await queryClient.invalidateQueries({ queryKey: ['orders'] });
+      await queryClient.invalidateQueries({ queryKey: loadingQueryKey(id) });
       setDispatchConfirmOpen(false);
     },
-    onError: (error) => { toast.error(parseApiError(error).message); setDispatchConfirmOpen(false); },
+    onError: async (error) => {
+      const parsed = parseApiError(error);
+      toast.error(parsed.message);
+      // P35 — every order that blocks the start is listed on the page until it is resolved.
+      setDispatchConflicts(parsed.details?.conflicts ?? []);
+      setDispatchConfirmOpen(false);
+      await queryClient.invalidateQueries({ queryKey: loadingQueryKey(id) });
+    },
   });
 
   const reopen = useMutation({
@@ -185,6 +220,11 @@ export function VehiclePlanDetailPage() {
   const isDispatched = plan.status === 'DISPATCHED';
   const isCompleted = plan.status === 'COMPLETED';
   const canCancel = isDraft || isPlanned;
+  // P28d — after the loading gate's go-live, Dispatch needs the current Matched check (or the emergency bypass in force).
+  const dispatchBlocked = Boolean(loadingState?.dispatchRequiresCheck && !loadingState.dispatchable && !loadingState.bypass);
+  const activeCheck = loadingState?.activeCheck ?? null;
+  const checkApplies = Boolean(activeCheck && activeCheck.applies);
+  const openDispatch = () => { dispatchKeyRef.current = crypto.randomUUID(); setDispatchConflicts([]); setDispatchConfirmOpen(true); };
 
   function moveOrder(index: number, direction: -1 | 1) {
     const orderIds = plan!.orders.map((o) => o.orderId);
@@ -328,7 +368,8 @@ export function VehiclePlanDetailPage() {
             {isPlanned && (
               <>
                 <Button variant="outline" onClick={() => setReopenConfirmOpen(true)}>Reopen to Draft</Button>
-                <Button onClick={() => setDispatchConfirmOpen(true)} disabled={dispatch.isPending}>Dispatch Vehicle</Button>
+                <Button onClick={openDispatch} disabled={dispatch.isPending || dispatchBlocked}
+                  title={dispatchBlocked ? (loadingState?.dispatchBlockedReason ?? undefined) : undefined}>Dispatch Vehicle</Button>
               </>
             )}
             {isDispatched && (
@@ -349,6 +390,16 @@ export function VehiclePlanDetailPage() {
       </div>
 
       {isCompleted && <CompletedPlanSummary plan={plan} />}
+
+      {dispatchConflicts.length > 0 && isPlanned && (
+        <div className="mb-4 rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive" role="alert">
+          <ul className="list-disc pl-5">{dispatchConflicts.map((line) => <li key={line}>{line}</li>)}</ul>
+          <p className="mt-1 text-xs">{t('vp.dispatchConflictHelp')}</p>
+        </div>
+      )}
+
+      {/* P28d — loading check before dispatch; after dispatch, what was recorded about loading. */}
+      {loadingState && (isPlanned || isDispatched || isCompleted) && <div className="mb-4"><LoadingCheckCard planId={plan.id} state={loadingState} /></div>}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
@@ -404,6 +455,9 @@ export function VehiclePlanDetailPage() {
 
       <DeliveryEventHistory planId={plan.id} history={plan.deliveryEvents} />
 
+      {/* P28a — read-only trip-wise stock reconciliation, once goods have left on this trip. */}
+      {(isDispatched || isCompleted) && <TripStockReconciliationSection planId={plan.id} />}
+
       <Card>
         <CardHeader><CardTitle>Product Loading Summary</CardTitle></CardHeader>
         <DataTable
@@ -439,14 +493,21 @@ export function VehiclePlanDetailPage() {
       />
 
       {/* ---- Add Orders ---- */}
-      <Dialog open={addOrdersOpen} onOpenChange={(open) => { setAddOrdersOpen(open); if (!open) setAddSelection(new Map()); }}>
+      <Dialog open={addOrdersOpen} onOpenChange={(open) => { setAddOrdersOpen(open); if (!open) { setAddSelection(new Map()); setAddConflicts([]); } }}>
         <DialogContent size="xl">
           <DialogHeader>
             <DialogTitle>Add Orders to {plan.planNumber}</DialogTitle>
-            <DialogDescription>Select more eligible orders to add to this DRAFT plan.</DialogDescription>
+            <DialogDescription>Select more ready orders to add to this DRAFT plan.</DialogDescription>
           </DialogHeader>
           <DialogBody>
-            <EligibleOrdersPicker selected={addSelection} onChange={setAddSelection} />
+            {addConflicts.length > 0 && (
+              <div className="mb-3 rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive" role="alert">
+                <p className="font-medium">{t('vp.conflictTitle')}</p>
+                <ul className="mt-1 list-disc pl-5">{addConflicts.map((line) => <li key={line}>{line}</li>)}</ul>
+                <p className="mt-1 text-xs">{t('vp.conflictHelp')}</p>
+              </div>
+            )}
+            <EligibleOrdersPicker selected={addSelection} onChange={setAddSelection} refreshKey={addRefreshKey} />
           </DialogBody>
           <DialogFooter>
             <Button variant="outline" onClick={() => setAddOrdersOpen(false)} disabled={addOrders.isPending}>Cancel</Button>
@@ -527,12 +588,33 @@ export function VehiclePlanDetailPage() {
             {plan.summary.orderCount > 30 && (
               <p className="font-medium text-amber-600">Large vehicle plan. Dispatch may take longer to complete.</p>
             )}
+            {loadingState && loadingState.dispatchRequiresCheck && (
+              <div className="mt-2 space-y-1.5 border-t border-border pt-2">
+                {activeCheck && checkApplies ? (
+                  <>
+                    <div><span className="text-muted-foreground">Loading check: </span>{activeCheck.label} · matched · {activeCheck.lineCount} line(s)</div>
+                    <div><span className="text-muted-foreground">Confirmed by: </span>{activeCheck.checkedByName ?? '—'}, {formatUtcAsIst(activeCheck.checkedAt)}</div>
+                    <div><span className="text-muted-foreground">Age: </span>checked {ageText(activeCheck.checkedAt)}</div>
+                    <p className="text-xs text-muted-foreground">If the plan or any quantity changed since {activeCheck.label}, dispatch is refused and you are asked to check loading again.</p>
+                  </>
+                ) : (
+                  <p className="font-medium text-destructive">{loadingState.dispatchBlockedReason ?? 'No current Matched loading check.'}</p>
+                )}
+                {loadingState.bypass && !checkApplies && <BypassWarning bypass={loadingState.bypass} />}
+              </div>
+            )}
           </DialogBody>
           <DialogFooter>
             <Button variant="outline" onClick={() => setDispatchConfirmOpen(false)} disabled={dispatch.isPending}>Cancel</Button>
-            <Button loading={dispatch.isPending} disabled={dispatch.isPending} onClick={() => dispatch.mutate()}>
-              Dispatch Vehicle
-            </Button>
+            {loadingState?.bypass && loadingState.dispatchRequiresCheck && !checkApplies ? (
+              <Button variant="destructive" loading={dispatch.isPending} disabled={dispatch.isPending} onClick={() => dispatch.mutate({ emergencyBypass: true })}>
+                Dispatch under emergency bypass
+              </Button>
+            ) : (
+              <Button loading={dispatch.isPending} disabled={dispatch.isPending || dispatchBlocked} onClick={() => dispatch.mutate({})}>
+                Dispatch Vehicle
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -86,7 +86,8 @@ try {
         }
 
         $user = Database::selectOne(
-            'SELECT u.*, se.id AS sales_executive_id, r.id AS retailer_id, d.id AS driver_id
+            'SELECT u.*, se.id AS sales_executive_id, r.id AS retailer_id, d.id AS driver_id,
+                    r.allow_direct_ordering AS retailer_portal_enabled
                FROM users u
                LEFT JOIN sales_executives se ON se.user_id = u.id AND se.deleted_at IS NULL
                LEFT JOIN retailers r         ON r.user_id  = u.id AND r.deleted_at IS NULL
@@ -97,6 +98,12 @@ try {
 
         if ($user === null || $user['status'] !== 'ACTIVE') {
             throw HttpException::unauthorized('This account is no longer active.');
+        }
+
+        // Same rule sign-in applies, checked on every request so switching the portal off (or deleting the shop)
+        // takes effect at once for a retailer who is already signed in (P25, finding S3).
+        if (!AuthController::retailerPortalOpen($user)) {
+            throw HttpException::unauthorized('Online ordering is not enabled for your account.');
         }
 
         /*

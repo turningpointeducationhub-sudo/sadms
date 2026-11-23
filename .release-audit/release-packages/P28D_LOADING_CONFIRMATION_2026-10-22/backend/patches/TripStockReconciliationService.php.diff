@@ -1,0 +1,50 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28c_shortage_loss_signoff/tree/apps/api-php/src/Domain/TripStockReconciliationService.php	2026-10-19 10:09:03
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28d_loading_confirmation/tree/apps/api-php/src/Domain/TripStockReconciliationService.php	2026-10-22 19:37:59
+@@ -618,8 +618,9 @@
+             'receiptsAllowed' => in_array($planStatus, ['DISPATCHED', 'COMPLETED'], true) && DeliveryReturnService::pausedMessage(true) === null && !$signedOff,
+             // P28b recovery mode: receipts (or all trip-reconciliation writes) paused by the office; reads continue.
+             'receiptsPausedMessage' => DeliveryReturnService::pausedMessage(true),
+-            // P28a: loading is never recorded. A later phase adds confirmations; until then nothing is labelled loaded.
+-            'loading' => ['evidence' => 'NOT_RECORDED', 'label' => 'Planned quantities only — physical loading is not recorded'],
++            // P28d: what dispatch recorded about loading (confirmed check, emergency bypass, or not recorded). Databases
++            // without M14 keep the P28a wording: there, loading is never recorded.
++            'loading' => self::loadingFor($planId, $tenantId),
+             'tripState' => $tripState,
+             'counts' => $counts,
+             'products' => $products,
+@@ -840,6 +841,35 @@
+     }
+ 
+     /** True when $qty has no more significant decimals than the unit allows (trailing zeros ignored). */
++    /** P28d — the trip's loading evidence and its wording on screen, print and Excel. */
++    private static function loadingFor(string $planId, string $tenantId): array
++    {
++        try {
++            $row = Database::selectOne(
++                'SELECT id, dispatched_at, loading_evidence, dispatch_loading_check_id FROM vehicle_plans WHERE id = :p AND tenant_id = :t',
++                ['p' => $planId, 't' => $tenantId]
++            );
++        } catch (\PDOException $e) {
++            if ($e->getCode() !== '42S22') {
++                throw $e;
++            }
++            $row = null;
++        }
++        if ($row === null) {
++            return ['evidence' => 'NOT_RECORDED', 'label' => 'Planned quantities only — physical loading is not recorded',
++                'excelNote' => '"Planned" is the trip plan. Physical loading is not recorded in this version, so no quantity here is a confirmed load.'];
++        }
++        $e = TripLoadingService::evidence($row);
++        $e['excelNote'] = match ($e['evidence']) {
++            'CONFIRMED' => '"Planned" is the trip plan. Loading was confirmed before dispatch (' . $e['checkLabel'] . ') with every line loaded as planned.',
++            'EMERGENCY_BYPASS' => '"Planned" is the trip plan. Loading was NOT verified: the trip was dispatched under the emergency bypass, without a loading check.',
++            'NOT_RECORDED' => '"Planned" is the trip plan. Physical loading was not recorded for this trip (dispatched before loading confirmation started), so no quantity here is a confirmed load.',
++            default => '"Planned" is the trip plan. Loading is checked before dispatch.',
++        };
++
++        return $e;
++    }
++
+     public static function fitsDecimals(string $qty, int $decimals): bool
+     {
+         $qty = trim($qty);

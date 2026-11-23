@@ -1,0 +1,434 @@
+--- /dev/null	2026-10-14 17:42:16
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/web/src/components/vehiclePlans/TripStockReconciliationSection.tsx	2026-10-13 19:06:03
+@@ -0,0 +1,431 @@
++import { formatNumber } from '@sfa/shared';
++import { useQuery } from '@tanstack/react-query';
++import { ChevronDown, ChevronRight, ClipboardCheck, FileSpreadsheet, Printer } from 'lucide-react';
++import * as React from 'react';
++import { createPortal } from 'react-dom';
++import { toast } from 'sonner';
++import { Badge, Button, Card, CardContent, CardHeader, CardTitle, EmptyState, ErrorState, LoadingBlock } from '@/components/ui';
++import { apiGet, getAccessToken, parseApiError } from '@/lib/api';
++import { reasonLabel } from '@/lib/deliveryReasons';
++import type {
++  TripAttempt, TripLine, TripLineState, TripOrder, TripProductTotal, TripReconciliationState, TripStockReconciliation,
++} from '@/types/tripStockReconciliation';
++
++/**
++ * P28a — Vehicle Plans → plan → Trip Stock Reconciliation. READ-ONLY: planned / delivered / not accepted / returned
++ * per trip, per product and unit, with drill-down to orders and delivery attempts, plus a printable report and an
++ * Excel download. Nothing here writes; receiving goods stays on the order's Delivery Reconciliation card.
++ *
++ * Never labels a quantity "loaded" (loading is not recorded in this version), never adds different units together,
++ * and shows "not attempted" as a calculation, not as a return record.
++ */
++
++type Tone = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
++
++const TRIP_STATE: Record<TripReconciliationState, { tone: Tone; label: string }> = {
++  NOT_DISPATCHED: { tone: 'neutral', label: 'Not dispatched' },
++  IN_TRANSIT: { tone: 'info', label: 'Trip in progress' },
++  OUTSTANDING: { tone: 'warning', label: 'Outstanding quantities' },
++  ALL_ACCOUNTED: { tone: 'success', label: 'All quantities accounted' },
++  INCONSISTENT: { tone: 'danger', label: 'Inconsistent quantities' },
++};
++
++const LINE_STATE: Record<TripLineState, { tone: Tone; label: string }> = {
++  DELIVERED: { tone: 'success', label: 'Delivered' },
++  ACCOUNTED: { tone: 'success', label: 'Accounted' },
++  AWAITING_RETURN: { tone: 'warning', label: 'Awaiting return' },
++  NOT_ATTEMPTED: { tone: 'danger', label: 'Not attempted' },
++  ON_VEHICLE: { tone: 'info', label: 'Trip in progress' },
++  ORDER_CANCELLED: { tone: 'neutral', label: 'Order cancelled' },
++  INCONSISTENT: { tone: 'danger', label: 'Inconsistent' },
++};
++
++/** The API sends UTC "YYYY-MM-DD HH:MM:SS(.mmm)" without a zone; parse it as UTC and show India time. */
++export function formatUtcAsIst(value: string | null): string {
++  if (!value) return '—';
++  const iso = value.includes('T') ? value : value.replace(' ', 'T');
++  const date = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : `${iso}Z`);
++  if (Number.isNaN(date.getTime())) return value;
++
++  return date.toLocaleString('en-IN', {
++    timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
++  });
++}
++
++/**
++ * Decimals to display: the unit's own, unless the recorded value has more (e.g. 2.5 BAG from an older return) — then
++ * up to 3, so a recorded quantity is never rounded on screen.
++ */
++export function displayDecimals(value: number, unitDecimals: number): number {
++  const scaled = Math.round(Math.abs(value) * 1000);
++  let needed = 3;
++  while (needed > 0 && scaled % 10 ** (4 - needed) === 0) needed -= 1;
++
++  return Math.max(unitDecimals, needed);
++}
++
++export function formatQty(value: number, unitDecimals: number): string {
++  return formatNumber(value, displayDecimals(value, unitDecimals));
++}
++
++function qty(value: number, unit: string | null, decimals: number) {
++  return (
++    <span className="tabular whitespace-nowrap">
++      {formatQty(value, decimals)}
++      {unit && <span className="ml-1 text-xs text-muted-foreground">{unit}</span>}
++    </span>
++  );
++}
++
++function attemptLabel(a: TripAttempt): string {
++  if (a.outcome === 'FULL') return 'Full Delivery';
++  if (a.outcome === 'PARTIAL') return 'Partial Delivery';
++  if (a.outcome === 'CANCELLED') return 'Cancel Delivery';
++  if (a.eventType === 'FAILED') return 'Failed';
++  if (a.eventType === 'SKIPPED') return 'Skipped';
++
++  return 'Delivered';
++}
++
++/** The order lines and attempts behind one product row. */
++function linesForProduct(orders: TripOrder[], p: TripProductTotal): Array<{ order: TripOrder; line: TripLine }> {
++  return orders.flatMap((order) => order.lines
++    .filter((line) => line.productId === p.productId && line.unit === p.unit)
++    .map((line) => ({ order, line })));
++}
++
++const PRINT_CSS = `
++@media screen { .tsr-print-root { display: none; } }
++@media print {
++  @page { size: A4 landscape; margin: 8mm; }
++  html, body { background: #fff !important; }
++  body > *:not(.tsr-print-root) { display: none !important; }
++  .tsr-print-root { display: block; color: #000; background: #fff; font-size: 9pt; }
++  .tsr-print-root table { width: 100%; border-collapse: collapse; margin-bottom: 4mm; }
++  .tsr-print-root th, .tsr-print-root td { border: 1px solid #000; padding: 1.2mm 1.6mm; text-align: left; vertical-align: top; }
++  .tsr-print-root th { background: #e5e7eb; font-size: 8pt; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
++  .tsr-print-root td.n, .tsr-print-root th.n { text-align: right; }
++  .tsr-print-root thead { display: table-header-group; }
++  .tsr-print-root tr { break-inside: avoid; }
++  .tsr-print-root h1 { font-size: 13pt; margin: 0 0 1mm; } .tsr-print-root h2 { font-size: 10.5pt; margin: 4mm 0 1.5mm; }
++  .tsr-print-root .sig { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12mm; margin-top: 12mm; }
++  .tsr-print-root .sig div { border-top: 1px solid #000; padding-top: 1mm; }
++}
++`;
++
++function PrintReport({ data }: { data: TripStockReconciliation }) {
++  const p = data.plan;
++
++  return (
++    <div className="tsr-print-root">
++      <h1>Trip Stock Reconciliation — {p.planNumber} ({p.planDate})</h1>
++      <div>Vehicle {p.vehicleRegistrationNumber} · Driver {p.driverName} · Godown {p.godownName ?? '—'}{p.godownCode ? ` (${p.godownCode})` : ''}</div>
++      <div>Trip {p.status}{p.completedAt ? ` · completed ${formatUtcAsIst(p.completedAt)}` : ''} · {TRIP_STATE[data.tripState].label} · {data.loading.label}</div>
++      <div>Printed {formatUtcAsIst(new Date().toISOString())} · read-only report, not a loading document (see Vehicle Plan Summary).</div>
++      <h2>Product summary</h2>
++      <table>
++        <thead><tr><th>Product</th><th>Unit</th><th className="n">Planned</th><th className="n">Delivered</th><th className="n">Not accepted</th><th className="n">Restocked</th><th className="n">Written off</th><th className="n">Pending return</th><th className="n">Not attempted</th><th className="n">Planned wt (KG)</th></tr></thead>
++        <tbody>
++          {data.products.map((r) => (
++            <tr key={`${r.productId}|${r.unit}`}>
++              <td>{r.productName} ({r.sku})</td><td>{r.unit}</td>
++              {[r.plannedQty, r.deliveredQty, r.notAcceptedQty, r.restockedQty, r.writtenOffQty, r.pendingReturnQty, r.notAttemptedQty].map((v, i) => (
++                <td key={i} className="n">{formatQty(v, r.unitDecimals)}</td>
++              ))}
++              <td className="n">{formatNumber(r.plannedWeightKg, 3)}</td>
++            </tr>
++          ))}
++        </tbody>
++      </table>
++      <div>No total across products: KG, BAG and PCS are different units. "Not attempted" is a calculation, not a return record.</div>
++      <h2>Order lines</h2>
++      <table>
++        <thead><tr><th>Stop</th><th>Order</th><th>Shop</th><th>Product</th><th>Unit</th><th className="n">Planned</th><th className="n">Delivered</th><th className="n">Not accepted</th><th className="n">Restocked</th><th className="n">Written off</th><th className="n">Pending</th><th className="n">Not attempted</th><th>State</th></tr></thead>
++        <tbody>
++          {data.orders.flatMap((o) => o.lines.map((l) => (
++            <tr key={`${o.orderId}-${l.orderItemId}`}>
++              <td>{o.stopSequence}</td><td>{o.orderNumber}</td><td>{o.retailerName}</td><td>{l.productName}</td><td>{l.unit}</td>
++              {[l.plannedQty, l.deliveredQty, l.notAcceptedQty, l.restockedQty, l.writtenOffQty, l.pendingReturnQty, l.notAttemptedQty].map((v, i) => (
++                <td key={i} className="n">{formatQty(v, l.unitDecimals)}</td>
++              ))}
++              <td>{LINE_STATE[l.state].label}</td>
++            </tr>
++          )))}
++        </tbody>
++      </table>
++      {data.returns.length > 0 && (
++        <>
++          <h2>Physical returns recorded</h2>
++          <table>
++            <thead><tr><th>When</th><th>Order</th><th>Product</th><th className="n">Qty</th><th>Disposition</th><th>Reason</th><th>Recorded by</th></tr></thead>
++            <tbody>
++              {data.returns.map((r) => (
++                <tr key={r.id}>
++                  <td>{formatUtcAsIst(r.createdAt)}</td><td>{r.orderNumber}</td><td>{r.productName}</td>
++                  <td className="n">{formatNumber(r.returnedQty, 3)} {r.unit}{r.breaksWholeUnitRule ? ' *' : ''}</td>
++                  <td>{r.disposition === 'RESTOCK' ? 'Restocked' : 'Written off'}{r.reversedAt ? ' (reversed)' : ''}</td><td>{r.reason}</td><td>{r.receivedByUserName ?? '—'}</td>
++                </tr>
++              ))}
++            </tbody>
++          </table>
++          {data.returns.some((r) => r.breaksWholeUnitRule) && <div>* Recorded before whole-unit checking was added; shown exactly as recorded.</div>}
++        </>
++      )}
++      <div className="sig"><div>Counted / verified by</div><div>Driver</div><div>Super Admin</div></div>
++    </div>
++  );
++}
++
++function AttemptList({ attempts, orderItemId }: { attempts: TripAttempt[]; orderItemId: string }) {
++  const relevant = attempts.filter((a) => a.lines.length === 0 || a.lines.some((l) => l.orderItemId === orderItemId));
++  if (relevant.length === 0) {
++    return <p className="text-xs text-muted-foreground">No delivery attempt recorded on this trip.</p>;
++  }
++
++  return (
++    <ul className="space-y-1">
++      {relevant.map((a) => {
++        const line = a.lines.find((l) => l.orderItemId === orderItemId);
++        const reason = reasonLabel(a.reason) ?? a.reason;
++
++        return (
++          <li key={a.eventId} className="text-xs">
++            <Badge tone="info">{attemptLabel(a)}</Badge>{' '}
++            <span className="text-muted-foreground">{formatUtcAsIst(a.occurredAt)} · {a.driverName ?? 'Driver'}</span>
++            {line
++              ? <> — delivered {formatNumber(line.deliveredQty, 3)} {line.unit}, not accepted {formatNumber(line.notAcceptedQty, 3)} {line.unit}</>
++              : <> — no product quantities recorded (older Failed/Skipped action)</>}
++            {reason && <span className="text-muted-foreground"> · {reason}</span>}
++            {a.notes && <span className="text-muted-foreground"> · “{a.notes}”</span>}
++          </li>
++        );
++      })}
++    </ul>
++  );
++}
++
++export function TripStockReconciliationSection({ planId }: { planId: string }) {
++  const query = useQuery({
++    queryKey: ['trip-stock-reconciliation', planId],
++    queryFn: () => apiGet<TripStockReconciliation>(`/vehicle-plans/${planId}/stock-reconciliation`),
++  });
++  const [open, setOpen] = React.useState<Set<string>>(new Set());
++  const [printing, setPrinting] = React.useState(false);
++  const [exporting, setExporting] = React.useState(false);
++
++  React.useEffect(() => {
++    if (!printing) return undefined;
++    const done = () => setPrinting(false);
++    window.addEventListener('afterprint', done);
++    const frame = window.requestAnimationFrame(() => window.print());
++    return () => { window.cancelAnimationFrame(frame); window.removeEventListener('afterprint', done); };
++  }, [printing]);
++
++  const toggle = (key: string) => setOpen((prev) => {
++    const next = new Set(prev);
++    if (next.has(key)) next.delete(key); else next.add(key);
++    return next;
++  });
++
++  /** Same authenticated-fetch-to-blob approach as VehiclePlanSummaryPage — the access token lives in memory. */
++  async function downloadExcel(planNumber: string) {
++    setExporting(true);
++    try {
++      const response = await fetch(`${import.meta.env.VITE_API_URL}/vehicle-plans/${planId}/stock-reconciliation/report.xlsx`, {
++        headers: { Authorization: `Bearer ${getAccessToken() ?? ''}` },
++        credentials: 'include',
++      });
++      if (!response.ok) {
++        const body = await response.json().catch(() => null);
++        throw new Error(body?.error?.message ?? 'Could not generate the Excel file.');
++      }
++      const objectUrl = URL.createObjectURL(await response.blob());
++      const link = document.createElement('a');
++      link.href = objectUrl;
++      link.download = `trip-stock-reconciliation_${planNumber.replace(/[^A-Za-z0-9_-]+/g, '-')}.xlsx`;
++      link.click();
++      URL.revokeObjectURL(objectUrl);
++    } catch (error) {
++      toast.error(error instanceof Error ? error.message : parseApiError(error).message);
++    } finally {
++      setExporting(false);
++    }
++  }
++
++  // A response without the read model's shape (e.g. an older backend without this endpoint) renders nothing rather
++  // than a broken card.
++  const raw = query.data as TripStockReconciliation | undefined;
++  const data = raw && raw.plan && Array.isArray(raw.products) && Array.isArray(raw.orders) ? raw : undefined;
++  if (query.isSuccess && data === undefined) return null;
++
++  return (
++    <Card className="mb-4">
++      <style>{PRINT_CSS}</style>
++      <CardHeader>
++        <CardTitle className="flex flex-wrap items-center justify-between gap-2">
++          <span className="flex items-center gap-2"><ClipboardCheck className="size-4 text-muted-foreground" /> Trip Stock Reconciliation</span>
++          {data && <Badge tone={TRIP_STATE[data.tripState].tone}>{TRIP_STATE[data.tripState].label}</Badge>}
++        </CardTitle>
++      </CardHeader>
++      <CardContent className="space-y-4">
++        {query.isLoading && <LoadingBlock />}
++        {query.isError && <ErrorState message={parseApiError(query.error).message} onRetry={() => void query.refetch()} />}
++        {data && (
++          <>
++            <div className="grid grid-cols-1 gap-x-6 gap-y-1 text-sm sm:grid-cols-2 lg:grid-cols-4">
++              <div><span className="text-muted-foreground">Vehicle: </span>{data.plan.vehicleRegistrationNumber}</div>
++              <div><span className="text-muted-foreground">Driver: </span>{data.plan.driverName}</div>
++              <div><span className="text-muted-foreground">Godown: </span>{data.plan.godownName ?? '—'}{data.plan.godownCode ? ` (${data.plan.godownCode})` : ''}</div>
++              <div><span className="text-muted-foreground">Trip: </span>{data.plan.status === 'COMPLETED' ? `Completed ${formatUtcAsIst(data.plan.completedAt)}` : data.plan.status.toLowerCase()}</div>
++            </div>
++            <div className="rounded-md border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
++              <p><b className="text-foreground">Read-only.</b> {data.loading.label}, so every quantity below is the trip <b>plan</b>, not a confirmed load. Receive goods on each order’s Delivery Reconciliation card.</p>
++              <p className="mt-1">“Not attempted” = planned − delivered − not accepted on this trip. It is a calculation, not a return record, and cannot be received in this version.</p>
++            </div>
++            <div className="flex flex-wrap gap-2">
++              <Button variant="outline" size="sm" onClick={() => setPrinting(true)} disabled={data.products.length === 0}><Printer /> Print / Save PDF</Button>
++              <Button variant="outline" size="sm" onClick={() => void downloadExcel(data.plan.planNumber)} disabled={exporting || data.products.length === 0}>
++                <FileSpreadsheet /> {exporting ? 'Preparing…' : 'Reconciliation Excel'}
++              </Button>
++            </div>
++
++            {data.products.length === 0 ? (
++              <EmptyState title="Nothing on this trip yet" description="Add orders to the plan to see its stock reconciliation." />
++            ) : (
++              <>
++                {/* Desktop / tablet table */}
++                <div className="hidden overflow-x-auto rounded-md border border-border md:block">
++                  <table className="w-full text-sm">
++                    <thead className="bg-muted/50 text-xs text-muted-foreground">
++                      <tr>
++                        <th className="px-2 py-2 text-left font-medium" />
++                        <th className="px-2 py-2 text-left font-medium">Product</th>
++                        <th className="px-2 py-2 text-right font-medium">Planned</th>
++                        <th className="px-2 py-2 text-right font-medium">Delivered</th>
++                        <th className="px-2 py-2 text-right font-medium">Not accepted</th>
++                        <th className="px-2 py-2 text-right font-medium">Restocked</th>
++                        <th className="px-2 py-2 text-right font-medium">Written off</th>
++                        <th className="px-2 py-2 text-right font-medium">Pending return</th>
++                        <th className="px-2 py-2 text-right font-medium">Not attempted</th>
++                        <th className="px-2 py-2 text-left font-medium">Status</th>
++                      </tr>
++                    </thead>
++                    <tbody>
++                      {data.products.map((p) => {
++                        const key = `${p.productId}|${p.unit}`;
++                        const expanded = open.has(key);
++                        const tone: Tone = p.outstandingLines > 0 ? 'warning' : 'success';
++
++                        return (
++                          <React.Fragment key={key}>
++                            <tr className="cursor-pointer border-t border-border hover:bg-muted/30" onClick={() => toggle(key)}>
++                              <td className="px-2 py-2 text-muted-foreground">{expanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}</td>
++                              <td className="px-2 py-2">
++                                <span className="font-medium">{p.productName}</span> <span className="text-xs text-muted-foreground">{p.sku}</span>
++                                <div className="text-xs text-muted-foreground">{p.orderCount} order line(s) · planned weight {formatNumber(p.plannedWeightKg, 3)} KG</div>
++                              </td>
++                              <td className="px-2 py-2 text-right">{qty(p.plannedQty, p.unit, p.unitDecimals)}</td>
++                              <td className="px-2 py-2 text-right">{qty(p.deliveredQty, p.unit, p.unitDecimals)}</td>
++                              <td className="px-2 py-2 text-right">{qty(p.notAcceptedQty, p.unit, p.unitDecimals)}</td>
++                              <td className="px-2 py-2 text-right">{qty(p.restockedQty, p.unit, p.unitDecimals)}</td>
++                              <td className="px-2 py-2 text-right">{qty(p.writtenOffQty, p.unit, p.unitDecimals)}</td>
++                              <td className="px-2 py-2 text-right">{qty(p.pendingReturnQty, p.unit, p.unitDecimals)}</td>
++                              <td className="px-2 py-2 text-right">{qty(p.notAttemptedQty, p.unit, p.unitDecimals)}</td>
++                              <td className="px-2 py-2"><Badge tone={tone}>{p.outstandingLines > 0 ? `${p.outstandingLines} outstanding` : 'Accounted'}</Badge>
++                                {p.cancelledOrderQty > 0 && <div className="mt-1 text-xs text-muted-foreground">{formatQty(p.cancelledOrderQty, p.unitDecimals)} {p.unit} on cancelled orders</div>}
++                              </td>
++                            </tr>
++                            {expanded && linesForProduct(data.orders, p).map(({ order, line }) => (
++                              <tr key={`${order.orderId}-${line.orderItemId}`} className="border-t border-border bg-muted/20 align-top">
++                                <td />
++                                <td className="px-2 py-2">
++                                  <div className="text-sm">↳ <span className="font-mono text-xs">{order.orderNumber}</span> · {order.retailerName} <span className="text-xs text-muted-foreground">(stop {order.stopSequence})</span></div>
++                                  {line.plannedSource === 'ORDER_QUANTITY_LEGACY' && <div className="text-xs text-muted-foreground">Older plan: planned = order quantity</div>}
++                                  {order.cancelledAfterDispatch && <div className="text-xs text-muted-foreground">Order cancelled after dispatch — its quantity was credited back to stock by the cancellation, without a physical receipt.</div>}
++                                  <div className="mt-1"><AttemptList attempts={order.attempts} orderItemId={line.orderItemId} /></div>
++                                </td>
++                                <td className="px-2 py-2 text-right">{qty(line.plannedQty, line.unit, line.unitDecimals)}</td>
++                                <td className="px-2 py-2 text-right">{qty(line.deliveredQty, line.unit, line.unitDecimals)}</td>
++                                <td className="px-2 py-2 text-right">{qty(line.notAcceptedQty, line.unit, line.unitDecimals)}</td>
++                                <td className="px-2 py-2 text-right">{qty(line.restockedQty, line.unit, line.unitDecimals)}</td>
++                                <td className="px-2 py-2 text-right">{qty(line.writtenOffQty, line.unit, line.unitDecimals)}</td>
++                                <td className="px-2 py-2 text-right">{qty(line.pendingReturnQty, line.unit, line.unitDecimals)}</td>
++                                <td className="px-2 py-2 text-right">{qty(line.notAttemptedQty, line.unit, line.unitDecimals)}</td>
++                                <td className="px-2 py-2"><Badge tone={LINE_STATE[line.state].tone}>{LINE_STATE[line.state].label}</Badge>
++                                  {line.legacyResolvedQty > 0 && <div className="mt-1 text-xs text-muted-foreground">{formatQty(line.legacyResolvedQty, line.unitDecimals)} {line.unit} resolved before return records existed</div>}
++                                </td>
++                              </tr>
++                            ))}
++                          </React.Fragment>
++                        );
++                      })}
++                    </tbody>
++                  </table>
++                </div>
++
++                {/* Mobile cards */}
++                <div className="space-y-3 md:hidden">
++                  {data.products.map((p) => {
++                    const key = `${p.productId}|${p.unit}`;
++                    const rows: Array<[string, number]> = [
++                      ['Planned', p.plannedQty], ['Delivered', p.deliveredQty], ['Not accepted', p.notAcceptedQty], ['Restocked', p.restockedQty],
++                      ['Written off', p.writtenOffQty], ['Pending return', p.pendingReturnQty], ['Not attempted', p.notAttemptedQty],
++                    ];
++
++                    return (
++                      <div key={key} className="rounded-md border border-border p-3">
++                        <div className="flex items-start justify-between gap-2">
++                          <div><p className="font-medium">{p.productName}</p><p className="text-xs text-muted-foreground">{p.sku} · {p.unit} · planned {formatNumber(p.plannedWeightKg, 3)} KG</p></div>
++                          <Badge tone={p.outstandingLines > 0 ? 'warning' : 'success'}>{p.outstandingLines > 0 ? `${p.outstandingLines} outstanding` : 'Accounted'}</Badge>
++                        </div>
++                        <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
++                          {rows.map(([label, value]) => (
++                            <React.Fragment key={label}><dt className="text-muted-foreground">{label}</dt><dd className="text-right">{qty(value, p.unit, p.unitDecimals)}</dd></React.Fragment>
++                          ))}
++                        </dl>
++                        <button type="button" className="mt-2 text-xs font-medium text-primary" onClick={() => toggle(key)}>
++                          {open.has(key) ? 'Hide orders' : `Show orders (${p.orderCount})`}
++                        </button>
++                        {open.has(key) && linesForProduct(data.orders, p).map(({ order, line }) => (
++                          <div key={`${order.orderId}-${line.orderItemId}`} className="mt-2 border-t border-border pt-2 text-xs">
++                            <p><span className="font-mono">{order.orderNumber}</span> · {order.retailerName} (stop {order.stopSequence}) <Badge tone={LINE_STATE[line.state].tone}>{LINE_STATE[line.state].label}</Badge></p>
++                            <p className="text-muted-foreground">Planned {formatQty(line.plannedQty, line.unitDecimals)} · delivered {formatQty(line.deliveredQty, line.unitDecimals)} · pending {formatQty(line.pendingReturnQty, line.unitDecimals)} · not attempted {formatQty(line.notAttemptedQty, line.unitDecimals)} {line.unit}</p>
++                            <div className="mt-1"><AttemptList attempts={order.attempts} orderItemId={line.orderItemId} /></div>
++                          </div>
++                        ))}
++                      </div>
++                    );
++                  })}
++                </div>
++                <p className="text-xs text-muted-foreground">Quantities are never added across products or units. Planned weight uses each order line’s recorded weight snapshot.</p>
++              </>
++            )}
++
++            {data.returns.length > 0 && (
++              <div>
++                <h3 className="mb-2 text-sm font-semibold">Physical returns recorded for this trip</h3>
++                <ul className="divide-y divide-border rounded-md border border-border text-sm">
++                  {data.returns.map((r) => (
++                    <li key={r.id} className="flex flex-wrap items-start justify-between gap-2 px-3 py-2">
++                      <div>
++                        <p><span className="font-medium">{r.productName}</span> · <span className="font-mono text-xs">{r.orderNumber}</span></p>
++                        <p className="text-xs text-muted-foreground">{formatNumber(r.returnedQty, 3)} {r.unit} — {r.reason}</p>
++                        <p className="text-xs text-muted-foreground">{r.receivedByUserName ?? 'Unknown user'} · {formatUtcAsIst(r.createdAt)}</p>
++                        {r.breaksWholeUnitRule && <p className="text-xs text-amber-700 dark:text-amber-400">Recorded before whole-unit checking was added — shown exactly as recorded.</p>}
++                      </div>
++                      <div className="flex gap-1">
++                        <Badge tone={r.disposition === 'RESTOCK' ? 'success' : 'neutral'}>{r.disposition === 'RESTOCK' ? 'Restocked' : 'Written off'}</Badge>
++                        {r.reversedAt && <Badge tone="neutral">Reversed</Badge>}
++                      </div>
++                    </li>
++                  ))}
++                </ul>
++              </div>
++            )}
++            {printing && createPortal(<PrintReport data={data} />, document.body)}
++          </>
++        )}
++      </CardContent>
++    </Card>
++  );
++}

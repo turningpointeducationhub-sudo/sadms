@@ -1,4 +1,5 @@
 import { ReactNode } from 'react';
+import { translate } from '@/i18n';
 
 /**
  * Small standalone component that displays GPS location as a map link.
@@ -33,7 +34,7 @@ export function AttendanceLocationLink({
   // meridian) — coercing first would silently turn "no GPS on this punch"
   // into a confident-looking (0, 0) map link.
   if (isMissing(latitude) || isMissing(longitude)) {
-    return <span className="text-xs text-muted-foreground">Location unavailable</span>;
+    return <span className="text-xs text-muted-foreground">{translate('loc.unavailable')}</span>;
   }
 
   const latNum = Number(latitude);
@@ -45,7 +46,7 @@ export function AttendanceLocationLink({
   const isValidLng = Number.isFinite(lngNum) && lngNum >= -180 && lngNum <= 180;
 
   if (!isValidLat || !isValidLng) {
-    return <span className="text-xs text-muted-foreground">Location unavailable</span>;
+    return <span className="text-xs text-muted-foreground">{translate('loc.unavailable')}</span>;
   }
 
   // Build Google Maps URL
@@ -69,7 +70,7 @@ export function AttendanceLocationLink({
         rel="noopener noreferrer"
         className="text-primary underline"
       >
-        View Map
+        {translate('loc.viewMap')}
       </a>
       {accuracyBadge}
     </div>

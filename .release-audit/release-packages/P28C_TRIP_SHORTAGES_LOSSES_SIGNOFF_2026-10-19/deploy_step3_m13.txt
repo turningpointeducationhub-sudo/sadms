@@ -1,0 +1,11 @@
+09:43:25
+applying M13 (a7bc70145207da94…) to u339720665_sadms
+new tables: 6
+new columns: 4
+stock_movements.type has RETURN_CORRECTION: 1
+triggers on delivery_rejection_returns: trg_drr_source_id,trg_drr_loss_needs_shortage
+existing return records unchanged: 0 (shortage_id set on 0)
+ledger total: 32
+EXPECTED: new tables 6 · new columns 4 · RETURN_CORRECTION 1 · triggers trg_drr_source_id,trg_drr_loss_needs_shortage · shortage_id set on 0 · ledger total 32
+exit=0
+09:43:25

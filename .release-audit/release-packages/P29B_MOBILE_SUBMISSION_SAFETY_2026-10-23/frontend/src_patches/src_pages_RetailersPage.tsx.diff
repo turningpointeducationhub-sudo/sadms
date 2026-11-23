@@ -1,0 +1,41 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P29a_shop_selector_all_retailers/tree/apps/web/src/pages/RetailersPage.tsx	2026-10-22 23:54:06
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P29b_mobile_submission_safety/tree/apps/web/src/pages/RetailersPage.tsx	2026-10-23 14:23:17
+@@ -16,7 +16,8 @@
+ import { useDebounced, useListParams } from '@/hooks/useListParams';
+ import { useMyBeatToday } from '@/hooks/useMyBeatToday';
+ import { useOptions } from '@/hooks/useOptions';
+-import { apiList, apiPost, parseApiError, resolveImageUrl } from '@/lib/api';
++import { apiErrorCode, apiList, apiPost, parseApiError, resolveImageUrl } from '@/lib/api';
++import { clearSubmissionKey, retailerFingerprint, submissionKeyFor } from '@/lib/submissionKey';
+ import { useAuth } from '@/store/auth';
+ 
+ interface RetailerAddress {
+@@ -118,6 +119,8 @@
+     endpoint: '/retailers',
+     queryKey: ['retailers'],
+     label: 'Retailer',
++    // P29b — only a create carries a submission key; an edit keeps the existing messages.
++    safeRetryLabel: editing ? undefined : 'Create retailer',
+     onSuccess: () => {
+       setFormOpen(false);
+       setEditing(null);
+@@ -515,7 +518,18 @@
+ 
+           const payload = { ...withLocation, imageUrl: imageUrlDraft === '' ? null : imageUrlDraft };
+ 
+-          editing ? crud.update.mutate({ id: editing.id, data: payload }) : crud.create.mutate(payload);
++          if (editing) {
++            crud.update.mutate({ id: editing.id, data: payload });
++          } else {
++            // P29b — the same shop submitted again (after a lost answer or a reload) reuses its key: no second shop.
++            const fingerprint = retailerFingerprint(payload);
++            crud.create.mutate({ ...payload, submissionKey: submissionKeyFor('retailer', fingerprint) }, {
++              onSuccess: () => clearSubmissionKey('retailer', fingerprint),
++              onError: (error) => {
++                if (apiErrorCode(error) === 'SUBMISSION_KEY_REUSED') clearSubmissionKey('retailer', fingerprint);
++              },
++            });
++          }
+         }}
+         renderExtra={() => (
+           <>

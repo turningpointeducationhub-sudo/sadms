@@ -1,0 +1,261 @@
+--- P30_native_language/tree/apps/api-php/src/Domain/CaSalesExportProfile.php	2026-10-25 18:51:33
++++ P33_ca_export_template_v4/tree/apps/api-php/src/Domain/CaSalesExportProfile.php	2026-10-27 01:08:28
+@@ -6,24 +6,32 @@
+  * The CA / Tally sales-import column profile — the ONE place the export's shape is decided. The workbook writer
+  * and the on-screen preview both read it.
+  *
+- * Source: the CA's reference file "SALES IMPORT (2).csv" — 44 columns A..AR: 35 named columns (A..AI) followed by
+- * 9 unnamed ones (AJ..AR). Its sample transactions and its numbered 1..44 footer row are not part of the layout.
++ * Source: the client's "ca final sheet required by client.numbers" (received 2026-10-27; exported to .xlsx for
++ * reference) — one table of 29 named columns A..AC. The table's first row is a formatted but EMPTY header row and
++ * the 29 headers sit in its second row; that layout is kept (row 1 empty, headers in row 2, data from row 3). The
++ * table title shown above it by Numbers ("Table 1") and its sample transactions are not part of the layout.
+  *
+- * v3 (2026-10-13): the CA's full template layout. The 21 fields of the client-confirmed v2 contract keep their
+- * values and move to their template positions; every other template column is written as a header only and its
+- * cells are always truly empty — never filled from SADMS, even where related data exists (HSN, discount, cess…).
+- * Headers are exact (spelling, capitalisation and punctuation preserved, including "P.O. Ddate").
++ * v4 (2026-10-27): the client's final sheet, followed as supplied (client instruction). Compared with v3 (44 columns)
++ * it drops pcode, P.O. No., P.O. Ddate, Stock Item Gst Rate, Discount, HSN DESC and the 9 unnamed columns, heads
++ * column A "N of Recipient" exactly as the sheet does, and newly fills HSN, GST State Code, Place Of Supply (State)
++ * and Cess Amount from recorded invoice data. Columns with no recorded SADMS fact keep their header and have blank
++ * cells. Headers are exact (spelling, capitalisation and punctuation preserved).
+  *
+- * The format settings below (sheet name, date and number display, first-row placement of invoice-level values)
+- * are implementation defaults retained at the client's request, pending a successful CA test import.
++ * Formatting is the sheet's own (see TEMPLATE_* below): sheet name "Sheet 1", widths, row heights, fonts, borders,
++ * alignment, "General" numbers, text identifiers, and the invoice date as the text "22-Apr-25". PIN, GST state code
++ * and HSN are numbers as in the sheet — except a value with a leading zero or a non-digit, which stays text so no
++ * digit is lost. Total Invoice Value and Rounded off stay on the first item row (the single-item sheet does not say).
+  *
+  * VERSION every change to this file: the version string is stored with each generated batch, and old batches
+  * keep their own version and original bytes — they are never regenerated in a newer layout.
+  */
+ final class CaSalesExportProfile
+ {
+-    public const VERSION = 'ca-sales-v3;cols=44;layout=ca-template;inv=first_row';
++    public const VERSION = 'ca-sales-v4;cols=29;layout=ca-final;hdr=row2;inv=first_row';
+ 
++    /** As in the client's sheet: row 1 is left empty, headers are in row 2, invoice rows start in row 3. */
++    public const HEADER_ROW = 2;
++
+     /**
+      * Total Invoice Value and Rounded off are invoice-level figures, written on the first item row of each
+      * invoice only and left empty on the rest — summing either column counts each invoice exactly once.
+@@ -31,97 +39,88 @@
+      */
+     public const INVOICE_LEVEL_VALUES = 'FIRST_ROW'; // 'FIRST_ROW' | 'EVERY_ROW'
+ 
+-    public const SHEET_NAME = 'Sales Import';
++    /** The sheet's own name. */
++    public const SHEET_NAME = 'Sheet 1';
+ 
+-    /** Real Excel date cells shown like the reference file ("21-Nov-25"). */
+-    public const DATE_FORMAT = 'dd-mmm-yy';
++    /** The invoice date is TEXT in the sheet ("22-Apr-25"): PHP format d-M-y (two-digit day, English month, two-digit year). */
++    public const DATE_TEXT_FORMAT = 'd-M-y';
+ 
+-    /**
+-     * Display formats only — the cell holds the exact stored value. Amounts are stored to 2 dp, so "0.00" never
+-     * hides a digit. Rates use "0.00#" so a half-rate such as 0.125 (from 0.25 %) is not displayed as 0.13.
+-     */
+-    public const AMOUNT_FORMAT = '0.00';
+-    public const RATE_FORMAT = '0.00#';
+-    public const QTY_FORMAT = 'General';
++    /** Column widths of the sheet (Excel character units), A..AC. */
++    public const TEMPLATE_WIDTHS = ['A' => 19.8359, 'B' => 36.7109, 'C' => 47.9922, 'D' => 44.8828, 'F' => 22.9766, 'Q' => 38.3125];
++    public const TEMPLATE_DEFAULT_WIDTH = 16.3516;
+ 
+-    /**
+-     * Width given to each unnamed template column (AJ..AR) — Excel's standard column width. Those columns hold no
+-     * header and no value, so this column definition is what declares them in the file. Readers that list only
+-     * populated columns may still report the data range as A..AI.
+-     */
+-    public const UNNAMED_COLUMN_WIDTH = 8.43;
++    /** Row heights of the sheet (points): its empty first row, its header row, its item rows. */
++    public const TEMPLATE_HEIGHTS = ['empty' => 20.25, 'header' => 26.55, 'item' => 13.35];
+ 
++    /** The sheet's colours (from its palette) and fonts. */
++    public const TEMPLATE_COLOURS = ['grid' => 'FFA5A5A5', 'dark' => 'FF3F3F3F', 'empty_fill' => 'FFBDC0BF', 'header_text' => 'FFDD0706', 'text' => 'FF000000'];
++    public const TEMPLATE_FONTS = ['sheet' => ['Helvetica Neue', 10], 'cells' => ['Times Roman', 11]];
++    /** The sheet's print setup and defaults: margins (inches), portrait at 72 %, centred page-number footer, default row/column size. */
++    public const TEMPLATE_PAGE = ['margins' => ['left' => 0.5, 'right' => 0.5, 'top' => 0.75, 'bottom' => 0.75, 'header' => 0.277778, 'footer' => 0.277778],
++        'scale' => 72, 'footer' => '&C&"Helvetica Neue,Regular"&12&K000000&P', 'default_row_height' => 19.9, 'default_col_width' => 16.3333];
++
+     /**
+      * Columns, in output order = template order: [template column number, exact header, field key, cell type].
+-     * Cell types: text (explicit string cell), number (numeric cell), date (Excel date cell), blank (header only;
+-     * every data cell is left truly empty). An unnamed template column has an empty header and no header cell.
++     * Cell types: text (string cell), number (numeric cell, General), date (the invoice date as text, right-aligned),
++     * code (identifier: numeric like the sheet when all digits without a leading zero, otherwise text), blank (header
++     * only; no SADMS fact, every data cell has no value).
+      */
+     private const COLUMNS = [
+-        [1,  'GSTIN/UIN of Recipient',  'gstin',           'text'],
++        [1,  'N of Recipient',          'gstin',           'text'],
+         [2,  'Party Name',              'party_name',      'text'],
+-        [3,  'pcode',                   'pcode',           'blank'],
+-        [4,  'Add1',                    'add1',            'text'],
+-        [5,  'Add2',                    'add2',            'blank'],
+-        [6,  'Add3',                    'add3',            'blank'],
+-        [7,  'City',                    'city',            'text'],
+-        [8,  'Pin_Code',                'pin_code',        'text'],
+-        [9,  'P.O. No.',                'po_no',           'blank'],
+-        [10, 'P.O. Ddate',              'po_date',         'blank'],
+-        [11, 'Invoice Number',          'invoice_number',  'text'],
+-        [12, 'Invoice date',            'invoice_date',    'date'],
+-        [13, 'Total Invoice Value',     'total_value',     'number'],
+-        [14, 'Place Of Supply (State)', 'place_of_supply', 'blank'],
+-        [15, 'GST State Code',          'gst_state_code',  'blank'],
+-        [16, 'Reverse Charge',          'reverse_charge',  'blank'],
+-        [17, 'Invoice Type',            'invoice_type',    'blank'],
+-        [18, 'E-Commerce GSTIN',        'ecommerce_gstin', 'blank'],
+-        [19, 'Cess Amount',             'cess_amount',     'blank'],
+-        [20, 'stock item name',         'item_name',       'text'],
+-        [21, 'Stock Item Gst Rate',     'item_gst_rate',   'number'],
+-        [22, 'Qty',                     'qty',             'number'],
+-        [23, 'Unit',                    'unit',            'text'],
+-        [24, 'Item Rate',               'item_rate',       'number'],
+-        [25, 'Discount',                'discount',        'blank'],
+-        [26, 'Taxable Value',           'taxable_value',   'number'],
+-        [27, 'HSN',                     'hsn',             'blank'],
+-        [28, 'IGST Rate',               'igst_rate',       'number'],
+-        [29, 'IGST Amt',                'igst_amt',        'number'],
+-        [30, 'CGST Rate',               'cgst_rate',       'number'],
+-        [31, 'CGST Amt',                'cgst_amt',        'number'],
+-        [32, 'SGST Rate',               'sgst_rate',       'number'],
+-        [33, 'SGST Amt',                'sgst_amt',        'number'],
+-        [34, 'Rounded off',             'rounded_off',     'number'],
+-        [35, 'HSN DESC',                'hsn_desc',        'blank'],
+-        [36, '',                        'unnamed_36',      'blank'],
+-        [37, '',                        'unnamed_37',      'blank'],
+-        [38, '',                        'unnamed_38',      'blank'],
+-        [39, '',                        'unnamed_39',      'blank'],
+-        [40, '',                        'unnamed_40',      'blank'],
+-        [41, '',                        'unnamed_41',      'blank'],
+-        [42, '',                        'unnamed_42',      'blank'],
+-        [43, '',                        'unnamed_43',      'blank'],
+-        [44, '',                        'unnamed_44',      'blank'],
++        [3,  'Add1',                    'add1',            'text'],
++        [4,  'Add2',                    'add2',            'blank'],
++        [5,  'Add3',                    'add3',            'blank'],
++        [6,  'City',                    'city',            'text'],
++        [7,  'Pin_Code',                'pin_code',        'code'],
++        [8,  'Invoice Number',          'invoice_number',  'text'],
++        [9,  'Invoice date',            'invoice_date',    'date'],
++        [10, 'Total Invoice Value',     'total_value',     'number'],
++        [11, 'Place Of Supply (State)', 'place_of_supply', 'text'],
++        [12, 'GST State Code',          'gst_state_code',  'code'],
++        [13, 'Reverse Charge',          'reverse_charge',  'blank'],
++        [14, 'Invoice Type',            'invoice_type',    'blank'],
++        [15, 'E-Commerce GSTIN',        'ecommerce_gstin', 'blank'],
++        [16, 'Cess Amount',             'cess_amount',     'number'],
++        [17, 'stock item name',         'item_name',       'text'],
++        [18, 'Qty',                     'qty',             'number'],
++        [19, 'Unit',                    'unit',            'text'],
++        [20, 'Item Rate',               'item_rate',       'number'],
++        [21, 'Taxable Value',           'taxable_value',   'number'],
++        [22, 'HSN',                     'hsn',             'code'],
++        [23, 'IGST Rate',               'igst_rate',       'number'],
++        [24, 'IGST Amt',                'igst_amt',        'number'],
++        [25, 'CGST Rate',               'cgst_rate',       'number'],
++        [26, 'CGST Amt',                'cgst_amt',        'number'],
++        [27, 'SGST Rate',               'sgst_rate',       'number'],
++        [28, 'SGST Amt',                'sgst_amt',        'number'],
++        [29, 'Rounded off',             'rounded_off',     'number'],
+     ];
+ 
+-    private const BLANK_SOURCE = 'Left empty (CA template column) — never filled from SADMS';
+-    private const UNNAMED_SOURCE = 'Unnamed CA template column — left empty';
+-
+     /** Where each column comes from — shown in the app beside the preview, never written into the workbook. */
+     private const SOURCES = [
+         'gstin' => 'Buyer GSTIN frozen at issue (invoice_issue_snapshots); legacy invoices: current retailers.gstin. Empty = unregistered',
+         'party_name' => 'Shop name frozen at issue; legacy invoices: current retailers.shop_name',
+         'add1' => 'Address line 1 only of the invoice\'s delivery address, frozen at issue; legacy: current address line 1. Line 2 is never appended',
++        'add2' => 'Left empty — address line 2 is not frozen at issue and is not printed on the invoice',
++        'add3' => 'Left empty — SADMS has no third address line',
+         'city' => 'City of the delivery address, frozen at issue; legacy: current',
+-        'pin_code' => 'PIN of the delivery address, frozen at issue; legacy: current (text, leading zeros kept)',
++        'pin_code' => 'PIN of the delivery address, frozen at issue; legacy: current. Number like the sheet; text if it has a leading zero or a non-digit',
+         'invoice_number' => 'Invoice number as issued (invoices.invoice_number)',
+-        'invoice_date' => 'India business date frozen at issue; legacy: Asia/Kolkata date of invoices.invoice_date',
++        'invoice_date' => 'India business date frozen at issue; legacy: Asia/Kolkata date of invoices.invoice_date. Text "22-Apr-25" as in the sheet',
+         'total_value' => 'Frozen invoice total (invoices.total_amount) — first item row only',
++        'place_of_supply' => 'State name of the code in GST State Code (statutory GST state-code list). Empty when the code is missing or not in the list',
++        'gst_state_code' => 'Place of supply frozen on the invoice at issue (invoices.place_of_supply). Number like the sheet (27); codes 01-09 stay text',
++        'reverse_charge' => 'Left empty — SADMS does not record reverse charge',
++        'invoice_type' => 'Left empty — SADMS does not record a Tally invoice type',
++        'ecommerce_gstin' => 'Left empty — SADMS does not record an e-commerce operator',
++        'cess_amount' => 'Line cess as recorded (order_items.cess_amount), every item row like the other tax amounts. An invoice with non-zero cess is still blocked',
+         'item_name' => 'Product name as captured on the order line (order_items.product_name), Unicode as stored',
+-        'item_gst_rate' => 'GST rate captured on the order line (order_items.tax_rate)',
+         'qty' => 'Quantity on the order line',
+         'unit' => 'Unit code captured on the order line',
+         'item_rate' => 'Unit price captured on the order line (order_items.unit_price) — may be GST-inclusive or before discount',
+         'taxable_value' => 'Line taxable value as stored (order_items.taxable_amount) — already after the line discount',
++        'hsn' => 'HSN code captured on the order line when the order was placed (order_items.hsn_code). Number like the sheet; text if it has a leading zero. Empty when none was recorded',
+         'igst_rate' => 'Line GST rate on an inter-state invoice; 0 on an intra-state invoice',
+         'igst_amt' => 'Line IGST as recorded (order_items.igst_amount) — never recalculated',
+         'cgst_rate' => 'Half the line GST rate on an intra-state invoice; 0 on an inter-state invoice',
+@@ -131,6 +130,21 @@
+         'rounded_off' => 'Frozen invoice round-off (invoices.round_off) — first item row only',
+     ];
+ 
++    /**
++     * GST state / union-territory codes in force (GSTN list), spelled as on the GST portal. Codes no longer issued
++     * (25 Daman and Diu, 28 undivided Andhra Pradesh) and non-state codes (97, 99) are deliberately absent: such an
++     * invoice keeps its code and gets an empty state name, with a warning.
++     */
++    private const GST_STATES = [
++        '01' => 'Jammu and Kashmir', '02' => 'Himachal Pradesh', '03' => 'Punjab', '04' => 'Chandigarh', '05' => 'Uttarakhand',
++        '06' => 'Haryana', '07' => 'Delhi', '08' => 'Rajasthan', '09' => 'Uttar Pradesh', '10' => 'Bihar', '11' => 'Sikkim',
++        '12' => 'Arunachal Pradesh', '13' => 'Nagaland', '14' => 'Manipur', '15' => 'Mizoram', '16' => 'Tripura', '17' => 'Meghalaya',
++        '18' => 'Assam', '19' => 'West Bengal', '20' => 'Jharkhand', '21' => 'Odisha', '22' => 'Chhattisgarh', '23' => 'Madhya Pradesh',
++        '24' => 'Gujarat', '26' => 'Dadra and Nagar Haveli and Daman and Diu', '27' => 'Maharashtra', '29' => 'Karnataka', '30' => 'Goa',
++        '31' => 'Lakshadweep', '32' => 'Kerala', '33' => 'Tamil Nadu', '34' => 'Puducherry', '35' => 'Andaman and Nicobar Islands',
++        '36' => 'Telangana', '37' => 'Andhra Pradesh', '38' => 'Ladakh',
++    ];
++
+     /** @return list<array{original:int,header:string,key:string,type:string,letter:string,source:string}> */
+     public static function columns(): array
+     {
+@@ -138,8 +152,7 @@
+         foreach (self::COLUMNS as $i => [$original, $header, $key, $type]) {
+             $columns[] = ['original' => $original, 'header' => $header, 'key' => $key, 'type' => $type,
+                 'letter' => self::letter($i + 1),
+-                'source' => self::SOURCES[$key] ?? ($type !== 'blank' ? throw new \LogicException("No source for $key")
+-                    : ($header === '' ? self::UNNAMED_SOURCE : self::BLANK_SOURCE))];
++                'source' => self::SOURCES[$key] ?? throw new \LogicException("No source for $key")];
+         }
+ 
+         return $columns;
+@@ -157,18 +170,23 @@
+         return self::VERSION;
+     }
+ 
++    /** State name for a stored 2-digit GST state code; null when the code is empty or not a current state code. */
++    public static function gstStateName(?string $code): ?string
++    {
++        return $code === null ? null : (self::GST_STATES[trim($code)] ?? null);
++    }
++
+     /**
+-     * What still needs the CA, shown in the app. Every column decision is now client-confirmed; only the
+-     * importer test itself remains.
++     * What is still open, shown in the app. The layout follows the client's sheet as supplied; only the importer test remains.
+      *
+      * @return list<array{key:string,title:string,detail:string}>
+      */
+     public static function openDecisions(): array
+     {
+         return [
+-            ['key' => 'ca_test_import', 'title' => 'Awaiting the CA\'s test import',
+-                'detail' => 'The CA\'s full 44-column template layout (A..AR); only the 21 client-confirmed fields are filled, every other column is left empty. Sheet "' . self::SHEET_NAME . '", Excel dates shown as dd-mmm-yy, '
+-                    . 'amounts shown to 2 decimals and totals on the first item row are implementation defaults until the CA imports a test file successfully.'],
++            ['key' => 'ca_test_import', 'title' => 'Not yet imported into Tally',
++                'detail' => 'The file follows the client\'s final sheet (29 columns A..AC, row 1 empty, headers in row 2, sheet "' . self::SHEET_NAME . '"). '
++                    . 'Treat it as unconfirmed until the CA reports a successful test import.'],
+         ];
+     }
+ 

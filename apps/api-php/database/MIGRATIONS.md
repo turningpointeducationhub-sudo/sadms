@@ -48,9 +48,3 @@ guard defect during their own pre-execution review and were repaired (see
 above are the repaired revisions actually executed, not the original packaged files.
 
 Rules: (1) take a backup first; (2) apply one file at a time, in filename order; (3) after applying, re-run the reconciliation and record the result; (4) never edit an applied migration — add a new file.
-
-## Pending — not applied to production
-
-| File | Change | Production state | Objects |
-|---|---|---|---|
-| `2026_11_21_tally_sync.sql` | Tally sync agent: `tally_sync_jobs`, `tally_sync_job_deps`, `tally_agent_tokens` (additive, re-runnable; rollback guidance in `2026_11_21_tally_sync.ROLLBACK.sql`; see `docs/TALLY_SYNC.md`) | **NOT APPLIED** — local build 2026-11-21, not deployed | 0/3 |

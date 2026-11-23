@@ -24,7 +24,15 @@ import { useDebounced } from '@/hooks/useListParams';
 
 import { useOptions } from '@/hooks/useOptions';
 
-import { apiGet, apiList, apiPost, parseApiError, resolveImageUrl } from '@/lib/api';
+import { apiErrorCode, apiGet, apiList, apiPost, resolveImageUrl, submitErrorMessage } from '@/lib/api';
+
+import {
+  StaleSubmissionError, clearSubmissionKey, startNewSubmission, submissionKeyFor, submissionOwner,
+} from '@/lib/submissionKey';
+
+import { clearDraft, loadDraft, saveDraft } from '@/lib/submissionDraft';
+
+import { translate, useT } from '@/i18n';
 
 import { useAuth } from '@/store/auth';
 
@@ -67,6 +75,19 @@ interface ProductOption {
 }
 
 
+
+
+
+/** P30 — an order whose "Place order" answer was lost, kept for this tab until the server confirms it (lib/submissionDraft). */
+interface OrderDraft {
+
+  retailerId: string;
+
+  notes: string;
+
+  lines: CartLine[];
+
+}
 
 
 
@@ -217,6 +238,8 @@ function QuantityField({
 
 export function NewOrderPage() {
 
+  const t = useT();
+
   const navigate = useNavigate();
 
   const queryClient = useQueryClient();
@@ -225,9 +248,21 @@ export function NewOrderPage() {
 
   const isRetailer = user?.role === 'RETAILER';
 
+  const owner = submissionOwner(user);
+
+  // P30 — after a crash screen, a reload or coming back, an order whose save was not confirmed is offered back as it
+  // was (Review step) with a notice; nothing is sent until the person taps Place order again (same submission key).
+  const [restoredDraft] = React.useState(() => {
+    const draft = loadDraft<OrderDraft>('order', owner);
+    return draft && draft.lines.length > 0 ? draft : null;
+  });
+
+  // 'restored': offered back after a crash/reload; 'stale': its key expired — check first, then an explicit choice to place it as new
+  const [draftNotice, setDraftNotice] = React.useState<'none' | 'restored' | 'stale'>(restoredDraft !== null ? 'restored' : 'none');
 
 
-  const [retailerId, setRetailerId] = React.useState(isRetailer ? (user?.retailerId ?? '') : '');
+
+  const [retailerId, setRetailerId] = React.useState(restoredDraft?.retailerId ?? (isRetailer ? (user?.retailerId ?? '') : ''));
 
   const [retailerSearch, setRetailerSearch] = React.useState('');
 
@@ -235,11 +270,11 @@ export function NewOrderPage() {
 
   const [search, setSearch] = React.useState('');
 
-  const [notes, setNotes] = React.useState('');
+  const [notes, setNotes] = React.useState(restoredDraft?.notes ?? '');
 
-  const [lines, setLines] = React.useState<CartLine[]>([]);
+  const [lines, setLines] = React.useState<CartLine[]>(restoredDraft?.lines ?? []);
 
-  const [stage, setStage] = React.useState<OrderStage>('SELECT_RETAILER');
+  const [stage, setStage] = React.useState<OrderStage>(restoredDraft ? 'REVIEW' : 'SELECT_RETAILER');
 
 
   const debouncedSearch = useDebounced(search);
@@ -266,6 +301,15 @@ export function NewOrderPage() {
       (row) => row.label.toLowerCase().includes(term) || (row.sublabel ?? '').toLowerCase().includes(term),
     );
   }, [retailers.data, debouncedRetailerSearch]);
+
+  // A new search term shows a new list, so start it from its first match —
+  // otherwise a list scrolled down for the previous term opens part-way
+  // through the new results. Only the list scrolls; the page stays put.
+  const retailerListRef = React.useRef<HTMLDivElement>(null);
+
+  React.useLayoutEffect(() => {
+    if (retailerListRef.current) retailerListRef.current.scrollTop = 0;
+  }, [debouncedRetailerSearch]);
 
   const selectedRetailerOption = (retailers.data ?? []).find((row) => row.id === retailerId);
 
@@ -310,9 +354,28 @@ export function NewOrderPage() {
 
 
 
+  // P29b — what this order is (shop, lines, note). The same order entered again — after a lost answer, a failed
+  // screen or a reload — has the same fingerprint, so it carries the same submission key and the server answers with
+  // the order already placed instead of placing it twice.
+  const orderFingerprint = (): string => JSON.stringify([
+    retailerId,
+    notes || null,
+    lines.map((line) => [line.product.id, String(line.quantity)]).sort(),
+  ]);
+
+
+
   const placeOrder = useMutation({
 
-    mutationFn: () => apiPost<{ id: string; orderNumber: string }>('/orders', {
+    mutationFn: (fingerprint: string) => {
+
+      // first, so an expired earlier try stops here (StaleSubmissionError) instead of being sent as a new order
+      const submissionKey = submissionKeyFor('order', fingerprint, owner);
+
+      // kept until the server confirms, so a crash or reload cannot lose what was being placed
+      saveDraft<OrderDraft>('order', owner, { retailerId, notes, lines });
+
+      return apiPost<{ id: string; orderNumber: string; replayed?: boolean }>('/orders', {
 
       retailerId,
 
@@ -320,11 +383,29 @@ export function NewOrderPage() {
 
       items: lines.map((line) => ({ productId: line.product.id, quantity: line.quantity })),
 
-    }),
+      submissionKey,
 
-    onSuccess: async (order) => {
+      });
 
-      toast.success(`Order ${order.orderNumber} placed.`);
+    },
+
+    onSuccess: async (order, fingerprint) => {
+
+      clearSubmissionKey('order', fingerprint, owner);
+
+      clearDraft('order');
+
+      setDraftNotice('none');
+
+      if (order.replayed) {
+
+        toast.success(translate('order.alreadyPlaced', { number: order.orderNumber }));
+
+      } else {
+
+        toast.success(translate('order.placed', { number: order.orderNumber }));
+
+      }
 
       await queryClient.invalidateQueries({ queryKey: ['orders'] });
 
@@ -334,7 +415,21 @@ export function NewOrderPage() {
 
     },
 
-    onError: (error) => toast.error(parseApiError(error).message),
+    onError: (error, fingerprint) => {
+
+      if (error instanceof StaleSubmissionError) {
+        // kept as it is, never sent: only the explicit choice in the notice starts a new submission
+        saveDraft<OrderDraft>('order', owner, { retailerId, notes, lines });
+        setDraftNotice('stale');
+        toast.error(translate('order.staleBody', { confirm: translate('order.staleConfirm') }));
+        return;
+      }
+
+      if (apiErrorCode(error) === 'SUBMISSION_KEY_REUSED') clearSubmissionKey('order', fingerprint, owner);
+
+      toast.error(submitErrorMessage(error, translate('order.place'), translate('nav.orders')));
+
+    },
 
   });
 
@@ -481,12 +576,55 @@ export function NewOrderPage() {
 
     <>
 
+      {/* P30 — an order whose save was not confirmed, offered back; nothing is sent until Place order is tapped again. */}
+      {draftNotice !== 'none' && (
+        <div role="status" className="mb-4 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm" data-testid="order-draft-notice">
+          <p className="font-medium">{t('order.draftTitle')}</p>
+          <p className="mt-1 text-muted-foreground">
+            {draftNotice === 'stale' ? t('order.staleBody', { confirm: t('order.staleConfirm') }) : t('order.draftBody')}
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" className="h-11 sm:h-8" onClick={() => navigate('/orders')}>{t('order.draftCheck')}</Button>
+            {draftNotice === 'stale' && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-11 sm:h-8"
+                loading={placeOrder.isPending}
+                onClick={() => {
+                  const fingerprint = orderFingerprint();
+                  startNewSubmission('order', fingerprint, owner);
+                  placeOrder.mutate(fingerprint);
+                }}
+              >
+                {t('order.staleConfirm')}
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-11 sm:h-8"
+              onClick={() => {
+                clearDraft('order');
+                setDraftNotice('none');
+                setLines([]);
+                setNotes('');
+                setRetailerId(isRetailer ? (user?.retailerId ?? '') : '');
+                setStage('SELECT_RETAILER');
+              }}
+            >
+              {t('order.draftDiscard')}
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Step indicator */}
       <div className="space-y-1 mb-4">
         {([
-          { n: 1, label: 'Select Retailer', key: 'SELECT_RETAILER' },
-          { n: 2, label: 'Select Products', key: 'PRODUCT_SELECTION' },
-          { n: 3, label: 'Review Order', key: 'REVIEW' },
+          { n: 1, label: t('order.stepRetailer'), key: 'SELECT_RETAILER' },
+          { n: 2, label: t('order.stepProducts'), key: 'PRODUCT_SELECTION' },
+          { n: 3, label: t('order.stepReview'), key: 'REVIEW' },
         ] as const).map(({ n, label, key }) => {
           const status = stepStatus(key);
           return (
@@ -513,65 +651,66 @@ export function NewOrderPage() {
           shop count scrolling a dropdown does not scale the way filtering
           a short typed term does. */}
       {stage === 'SELECT_RETAILER' && !isRetailer && (
-        <Field label="Retailer" htmlFor="retailer-search" required className="mb-4">
+        <Field label={t('order.retailer')} htmlFor="retailer-search" required className="mb-4">
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
             <Input
               id="retailer-search"
               className="pl-8"
-              placeholder={selectedRetailerOption ? selectedRetailerOption.label : 'Search by shop name or owner…'}
+              placeholder={selectedRetailerOption ? selectedRetailerOption.label : t('order.searchRetailerPlaceholder')}
               value={retailerSearch}
               onChange={(event) => setRetailerSearch(event.target.value)}
-              aria-label="Search retailers"
+              aria-label={t('order.searchRetailers')}
             />
           </div>
 
-          <div className="mt-2 max-h-56 overflow-y-auto rounded-md border border-border">
-            {retailers.isLoading ? (
-              <p className="p-3 text-sm text-muted-foreground">Loading retailers…</p>
-            ) : (
-              <>
-                {filteredRetailers.length === 0 ? (
-                  <p className="p-3 text-sm text-muted-foreground">
-                    {retailerSearch.trim() === '' ? 'No retailers found.' : `No shop matches "${retailerSearch.trim()}".`}
-                  </p>
-                ) : (
-                  <ul className="divide-y divide-border">
-                    {filteredRetailers.map((row) => (
-                      <li key={row.id}>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRetailerId(row.id);
-                            setRetailerSearch('');
-                          }}
-                          className={`flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-sm transition-colors hover:bg-muted ${
-                            row.id === retailerId ? 'bg-primary/5 font-medium' : ''
-                          }`}
-                        >
-                          <span className="truncate">{row.label}</span>
-                          {row.sublabel && (
-                            <span className="shrink-0 text-xs text-muted-foreground">{row.sublabel}</span>
-                          )}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
+          {/* One bordered box: only the list scrolls; the create action is a
+              footer outside the scroll area, so it stays in view while
+              scrolling, searching, loading or when nothing matches. */}
+          <div className="mt-2 flex flex-col overflow-hidden rounded-md border border-border">
+            <div ref={retailerListRef} className="max-h-56 overflow-y-auto overscroll-contain">
+              {retailers.isLoading ? (
+                <p className="p-3 text-sm text-muted-foreground">{t('order.loadingRetailers')}</p>
+              ) : filteredRetailers.length === 0 ? (
+                <p className="p-3 text-sm text-muted-foreground">
+                  {retailerSearch.trim() === '' ? t('order.noRetailers') : t('order.noShopMatches', { search: retailerSearch.trim() })}
+                </p>
+              ) : (
+                <ul className="divide-y divide-border">
+                  {filteredRetailers.map((row) => (
+                    <li key={row.id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRetailerId(row.id);
+                          setRetailerSearch('');
+                        }}
+                        className={`flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-sm transition-colors hover:bg-muted ${
+                          row.id === retailerId ? 'bg-primary/5 font-medium' : ''
+                        }`}
+                      >
+                        <span className="truncate">{row.label}</span>
+                        {row.sublabel && (
+                          <span className="shrink-0 text-xs text-muted-foreground">{row.sublabel}</span>
+                        )}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
 
-                {/* Always reachable, not only once a search comes up empty —
-                    the shop the executive wants may simply not exist yet
-                    and they should not have to type a doomed search first. */}
-                <button
-                  type="button"
-                  onClick={() => setRetailerCreateOpen(true)}
-                  className="flex w-full items-center gap-1.5 border-t border-border px-3 py-2.5 text-left text-sm font-medium text-primary hover:bg-primary/5"
-                >
-                  <Plus className="size-4 shrink-0" />
-                  Create New Retailer
-                </button>
-              </>
-            )}
+            {/* Always reachable, not only once a search comes up empty —
+                the shop the executive wants may simply not exist yet
+                and they should not have to type a doomed search first. */}
+            <button
+              type="button"
+              onClick={() => setRetailerCreateOpen(true)}
+              className="flex w-full shrink-0 items-center gap-1.5 border-t border-border bg-background px-3 py-2.5 text-left text-sm font-medium text-primary hover:bg-primary/5"
+            >
+              <Plus className="size-4 shrink-0" />
+              {t('order.createRetailer')}
+            </button>
           </div>
         </Field>
       )}
@@ -597,7 +736,7 @@ export function NewOrderPage() {
 
           <div className="flex items-center gap-2">
 
-            <span className="font-medium">Shop Name:</span>
+            <span className="font-medium">{t('order.shopName')}</span>
             <span>{selectedRetailer.shopName}</span>
 
           </div>
@@ -605,7 +744,7 @@ export function NewOrderPage() {
           {selectedRetailer.ownerName && (
             <div className="flex items-center gap-2">
 
-              <span className="font-medium">Owner:</span>
+              <span className="font-medium">{t('order.owner')}</span>
               <span>{selectedRetailer.ownerName}</span>
 
             </div>
@@ -613,7 +752,7 @@ export function NewOrderPage() {
 
           <div className="flex items-center gap-2">
 
-            <span className="font-medium">Mobile:</span>
+            <span className="font-medium">{t('order.mobile')}</span>
             <span>{selectedRetailer.phone}</span>
 
           </div>
@@ -621,7 +760,7 @@ export function NewOrderPage() {
           {addressText && (
             <div className="flex items-center gap-2">
 
-              <span className="font-medium">Address:</span>
+              <span className="font-medium">{t('order.address')}</span>
               <span>{addressText}</span>
 
             </div>
@@ -633,9 +772,9 @@ export function NewOrderPage() {
 
       <PageHeader
 
-        title="New order"
+        title={t('order.title')}
 
-        description="Prices, tax and stock are re-checked on the server when the order is placed."
+        description={t('order.description')}
 
         actions={
 
@@ -643,7 +782,7 @@ export function NewOrderPage() {
 
             <Button variant="outline" onClick={() => navigate('/orders')}>
 
-              <ArrowLeft /> Back
+              <ArrowLeft /> {t('common.back')}
 
             </Button>
 
@@ -653,7 +792,7 @@ export function NewOrderPage() {
                 disabled={!selectedRetailer || placeOrder.isPending}
                 onClick={() => setStage('PRODUCT_SELECTION')}
               >
-                Take Order
+                {t('order.takeOrder')}
               </Button>
             )}
 
@@ -673,14 +812,14 @@ export function NewOrderPage() {
             <div className="flex items-center justify-between gap-2">
               <span className="font-medium">{selectedRetailer?.shopName}</span>
               <Button variant="outline" size="sm" className="h-11 sm:h-8" onClick={() => setStage('SELECT_RETAILER')}>
-                Change Retailer
+                {t('order.changeRetailer')}
               </Button>
             </div>
             {selectedRetailer?.ownerName && (
-              <div className="text-muted-foreground">Owner: {selectedRetailer.ownerName}</div>
+              <div className="text-muted-foreground">{t('order.owner')} {selectedRetailer.ownerName}</div>
             )}
-            <div className="text-muted-foreground">Mobile: {selectedRetailer?.phone}</div>
-            {addressText && <div className="text-muted-foreground break-words">Address: {addressText}</div>}
+            <div className="text-muted-foreground">{t('order.mobile')} {selectedRetailer?.phone}</div>
+            {addressText && <div className="text-muted-foreground break-words">{t('order.address')} {addressText}</div>}
           </div>
 
           <div className="grid gap-4 xl:grid-cols-3">
@@ -693,7 +832,7 @@ export function NewOrderPage() {
 
             <CardHeader>
 
-              <CardTitle>Catalogue</CardTitle>
+              <CardTitle>{t('order.catalogue')}</CardTitle>
 
             </CardHeader>
 
@@ -707,13 +846,13 @@ export function NewOrderPage() {
 
                   className="pl-8"
 
-                  placeholder="Search by name, SKU or barcode…"
+                  placeholder={t('order.searchCataloguePlaceholder')}
 
                   value={search}
 
                   onChange={(event) => setSearch(event.target.value)}
 
-                  aria-label="Search catalogue"
+                  aria-label={t('order.searchCatalogue')}
 
                 />
 
@@ -727,7 +866,7 @@ export function NewOrderPage() {
 
               ) : productList.length === 0 ? (
 
-                <EmptyState title="No products match" description="Try a different search term." />
+                <EmptyState title={t('order.noProducts')} description={t('order.noProductsHint')} />
 
               ) : (
 
@@ -754,11 +893,11 @@ export function NewOrderPage() {
                      */
                     const packingInfo =
                       product.unit?.code === 'KG' && product.bagSizeKg
-                        ? `Bag size: ${formatNumber(product.bagSizeKg, 0)} KG`
+                        ? t('order.bagSizeKg', { n: formatNumber(product.bagSizeKg, 0) })
                         : product.unit?.code === 'PCS' && product.bagSizePieces
-                          ? `Pieces per bag: ${formatNumber(product.bagSizePieces, 0)} PCS`
+                          ? t('order.piecesPerBag', { n: formatNumber(product.bagSizePieces, 0) })
                           : product.packSize > 1
-                            ? `Pack size: ${formatNumber(product.packSize, 0)} units/case`
+                            ? t('order.packSize', { n: formatNumber(product.packSize, 0) })
                             : null;
 
                     // Both the +/- buttons and the typed field funnel through
@@ -813,7 +952,7 @@ export function NewOrderPage() {
                               {product.taxRate && ` · GST ${product.taxRate.rate}%`}
                               {' · '}
                               <span className={outOfStock ? 'font-medium text-destructive' : ''}>
-                                {outOfStock ? 'Out of stock' : `${formatNumber(product.stockQty)} in stock`}
+                                {outOfStock ? t('order.outOfStock') : t('order.inStock', { n: formatNumber(product.stockQty) })}
                               </span>
                             </p>
                             {packingInfo && (
@@ -831,7 +970,7 @@ export function NewOrderPage() {
                               className="h-11 w-11 sm:h-8 sm:w-8"
                               variant="ghost"
                               disabled={outOfStock || currentQty <= minQty}
-                              aria-label="Decrease quantity"
+                              aria-label={t('order.decrease')}
                               onClick={() => setPickerQuantity(Math.max(minQty, currentQty - 1))}
                             >
                               <Minus />
@@ -842,14 +981,14 @@ export function NewOrderPage() {
                               min={minQty}
                               max={maxQty}
                               onCommit={setPickerQuantity}
-                              ariaLabel={`Quantity for ${product.name}`}
+                              ariaLabel={t('order.quantityFor', { name: product.name })}
                             />
                             <Button
                               size="sm"
                               className="h-11 w-11 sm:h-8 sm:w-8"
                               variant="ghost"
                               disabled={outOfStock || currentQty >= maxQty}
-                              aria-label="Increase quantity"
+                              aria-label={t('order.increase')}
                               onClick={() => setPickerQuantity(Math.min(maxQty, currentQty + 1))}
                             >
                               <Plus />
@@ -862,7 +1001,7 @@ export function NewOrderPage() {
                             disabled={outOfStock}
                             onClick={() => addLine(product, currentQty)}
                           >
-                            <Plus /> {inCart ? `×${inCart.quantity}` : 'Add'}
+                            <Plus /> {inCart ? `×${inCart.quantity}` : t('order.add')}
                           </Button>
                         </div>
                       </li>
@@ -890,7 +1029,7 @@ export function NewOrderPage() {
 
                 >
 
-                  Load more products
+                  {t('order.loadMoreProducts')}
 
                 </Button>
 
@@ -912,7 +1051,7 @@ export function NewOrderPage() {
 
             <CardHeader>
 
-              <CardTitle>Order details</CardTitle>
+              <CardTitle>{t('order.details')}</CardTitle>
 
             </CardHeader>
 
@@ -930,9 +1069,9 @@ export function NewOrderPage() {
 
                 }`}>
 
-                  Credit remaining: <span className="font-medium">{formatCurrency(creditRemaining ?? 0)}</span>
+                  {t('order.creditRemaining')} <span className="font-medium">{formatCurrency(creditRemaining ?? 0)}</span>
 
-                  {overCredit && <p className="mt-0.5 font-medium">This order exceeds the credit limit and will be rejected.</p>}
+                  {overCredit && <p className="mt-0.5 font-medium">{t('order.overCredit')}</p>}
 
                 </div>
 
@@ -940,7 +1079,7 @@ export function NewOrderPage() {
 
 
 
-              <Field label="Notes" htmlFor="notes">
+              <Field label={t('order.notes')} htmlFor="notes">
 
                 <Input
 
@@ -950,7 +1089,7 @@ export function NewOrderPage() {
 
                   onChange={(event) => setNotes(event.target.value)}
 
-                  placeholder="Delivery instructions…"
+                  placeholder={t('order.notesPlaceholder')}
 
                   maxLength={1000}
 
@@ -968,7 +1107,7 @@ export function NewOrderPage() {
 
             <CardHeader>
 
-              <CardTitle>Cart ({lines.length})</CardTitle>
+              <CardTitle>{t('order.cart', { n: lines.length })}</CardTitle>
 
             </CardHeader>
 
@@ -980,9 +1119,9 @@ export function NewOrderPage() {
 
                   icon={<ShoppingCart className="size-7" />}
 
-                  title="Cart is empty"
+                  title={t('order.cartEmpty')}
 
-                  description="Add products from the catalogue."
+                  description={t('order.cartEmptyHint')}
 
                 />
 
@@ -1028,7 +1167,7 @@ export function NewOrderPage() {
 
                           className="h-11 w-11 sm:size-7"
 
-                          aria-label="Decrease quantity"
+                          aria-label={t('order.decrease')}
 
                           onClick={() => setQuantity(line.product.id, line.quantity - 1)}
 
@@ -1053,7 +1192,7 @@ export function NewOrderPage() {
 
                           onCommit={(next) => setQuantity(line.product.id, next)}
 
-                          ariaLabel={`Quantity for ${line.product.name}`}
+                          ariaLabel={t('order.quantityFor', { name: line.product.name })}
 
                         />
 
@@ -1065,7 +1204,7 @@ export function NewOrderPage() {
 
                           className="h-11 w-11 sm:size-7"
 
-                          aria-label="Increase quantity"
+                          aria-label={t('order.increase')}
 
                           disabled={line.quantity >= line.product.stockQty}
 
@@ -1085,7 +1224,7 @@ export function NewOrderPage() {
 
                           className="ml-auto h-11 w-11 sm:size-7 text-destructive"
 
-                          aria-label={`Remove ${line.product.name}`}
+                          aria-label={t('order.remove', { name: line.product.name })}
 
                           onClick={() => setQuantity(line.product.id, 0)}
 
@@ -1103,7 +1242,7 @@ export function NewOrderPage() {
 
                         <Badge tone="danger" className="mt-1.5">
 
-                          Only {formatNumber(line.product.stockQty)} in stock
+                          {t('order.onlyInStock', { n: formatNumber(line.product.stockQty) })}
 
                         </Badge>
 
@@ -1127,7 +1266,7 @@ export function NewOrderPage() {
 
                 <div className="flex justify-between text-muted-foreground">
 
-                  <span>Taxable value</span>
+                  <span>{t('order.taxable')}</span>
 
                   <span className="tabular">{formatCurrency(totals.taxable)}</span>
 
@@ -1143,7 +1282,7 @@ export function NewOrderPage() {
 
                 <div className="flex justify-between border-t border-border pt-1.5 text-base font-semibold">
 
-                  <span>Total</span>
+                  <span>{t('order.total')}</span>
 
                   <span className="tabular">{formatCurrency(totals.gross)}</span>
 
@@ -1151,7 +1290,7 @@ export function NewOrderPage() {
 
                 <div className="flex justify-between pt-1 text-xs text-muted-foreground">
 
-                  <span>{formatNumber(totals.units)} units</span>
+                  <span>{t('order.units', { n: formatNumber(totals.units) })}</span>
 
                   <span>
 
@@ -1177,7 +1316,7 @@ export function NewOrderPage() {
               disabled={lines.length === 0}
               onClick={() => setStage('REVIEW')}
             >
-              Submit Order
+              {t('order.submit')}
             </Button>
           </div>
 
@@ -1191,16 +1330,16 @@ export function NewOrderPage() {
           {/* Retailer being ordered from */}
           <Card>
             <CardHeader>
-              <CardTitle>Retailer</CardTitle>
+              <CardTitle>{t('order.retailer')}</CardTitle>
             </CardHeader>
             <CardContent className="space-y-1 text-sm">
-              <div><span className="font-medium">Shop Name:</span> {selectedRetailer?.shopName}</div>
+              <div><span className="font-medium">{t('order.shopName')}</span> {selectedRetailer?.shopName}</div>
               {selectedRetailer?.ownerName && (
-                <div><span className="font-medium">Owner:</span> {selectedRetailer.ownerName}</div>
+                <div><span className="font-medium">{t('order.owner')}</span> {selectedRetailer.ownerName}</div>
               )}
-              <div><span className="font-medium">Mobile:</span> {selectedRetailer?.phone}</div>
+              <div><span className="font-medium">{t('order.mobile')}</span> {selectedRetailer?.phone}</div>
               {addressText && (
-                <div><span className="font-medium">Address:</span> {addressText}</div>
+                <div><span className="font-medium">{t('order.address')}</span> {addressText}</div>
               )}
             </CardContent>
           </Card>
@@ -1208,7 +1347,7 @@ export function NewOrderPage() {
           {/* Selected products */}
           <Card>
             <CardHeader>
-              <CardTitle>Order items ({lines.length})</CardTitle>
+              <CardTitle>{t('order.items', { n: lines.length })}</CardTitle>
             </CardHeader>
             <CardContent className="p-0">
               <ul className="divide-y divide-border">
@@ -1230,7 +1369,7 @@ export function NewOrderPage() {
                         {formatCurrency(line.product.retailerPrice)} × {line.quantity}
                         {line.product.taxRate && ` · GST ${line.product.taxRate.rate}%`}
                       </span>
-                      <span>{line.quantity} units</span>
+                      <span>{t('order.units', { n: line.quantity })}</span>
                     </div>
                   </li>
                 ))}
@@ -1242,7 +1381,7 @@ export function NewOrderPage() {
           <Card>
             <CardContent className="space-y-1.5 p-4 text-sm">
               <div className="flex justify-between text-muted-foreground">
-                <span>Taxable value</span>
+                <span>{t('order.taxable')}</span>
                 <span className="tabular">{formatCurrency(totals.taxable)}</span>
               </div>
               <div className="flex justify-between text-muted-foreground">
@@ -1250,11 +1389,11 @@ export function NewOrderPage() {
                 <span className="tabular">{formatCurrency(totals.tax)}</span>
               </div>
               <div className="flex justify-between border-t border-border pt-1.5 text-base font-semibold">
-                <span>Total</span>
+                <span>{t('order.total')}</span>
                 <span className="tabular">{formatCurrency(totals.gross)}</span>
               </div>
               <div className="flex justify-between pt-1 text-xs text-muted-foreground">
-                <span>{formatNumber(totals.units)} units</span>
+                <span>{t('order.units', { n: formatNumber(totals.units) })}</span>
                 <span>{formatNumber(totals.weight, 3)} KG</span>
               </div>
             </CardContent>
@@ -1263,11 +1402,11 @@ export function NewOrderPage() {
           {/* Mobile-only dynamic summary */}
           <div className="rounded-md border p-3 text-sm xl:hidden">
             <div className="flex items-center justify-between">
-              <span>Cart ({lines.length})</span>
+              <span>{t('order.cart', { n: lines.length })}</span>
               <span className="font-semibold tabular">{formatCurrency(totals.gross)}</span>
             </div>
             <div className="text-xs text-muted-foreground">
-              {formatNumber(totals.units)} units • {formatNumber(totals.weight, 3)} KG
+              {t('order.units', { n: formatNumber(totals.units) })} • {formatNumber(totals.weight, 3)} KG
             </div>
           </div>
 
@@ -1278,15 +1417,15 @@ export function NewOrderPage() {
               className="flex-1 h-11 sm:h-9"
               onClick={() => setStage('PRODUCT_SELECTION')}
             >
-              Edit Order
+              {t('order.edit')}
             </Button>
             <Button
               className="flex-1 h-11 sm:h-9"
               disabled={lines.length === 0 || placeOrder.isPending}
               loading={placeOrder.isPending}
-              onClick={() => placeOrder.mutate()}
+              onClick={() => placeOrder.mutate(orderFingerprint())}
             >
-              Place Order
+              {t('order.place')}
             </Button>
           </div>
 

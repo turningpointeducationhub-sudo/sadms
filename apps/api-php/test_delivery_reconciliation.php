@@ -781,7 +781,7 @@ check('Q. no N+1 — a fixed number of query call-sites, none inside a per-item/
     // All additive queries are fixed, single-shot, never scaling with
     // item/attempt/return count.
     $callSites = preg_match_all('/Database::(select|selectOne)\(/', $forOrderSource);
-    assertSame(11, $callSites, 'expected exactly 11 Database::select/selectOne call sites in forOrder() (Phase 7E3G: 6->8, Phase 7E4: 8->9, Phase 7F1: 9->11)');
+    assertSame(12, $callSites, 'expected exactly 12 Database::select/selectOne call sites in forOrder() (Phase 7E3G: 6->8, Phase 7E4: 8->9, Phase 7F1: 9->11, P28b expected returns: 11->12)');
 
     // The two per-row loops that DO exist (building $items from $orderItems,
     // building $attempts from $eventRows) must contain zero Database:: calls

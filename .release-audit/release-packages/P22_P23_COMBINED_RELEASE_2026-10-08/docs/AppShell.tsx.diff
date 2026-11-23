@@ -1,0 +1,90 @@
+--- baseline/apps/web/src/components/layout/AppShell.tsx	2026-10-04 13:25:05
++++ tree/apps/web/src/components/layout/AppShell.tsx	2026-10-07 19:26:05
+@@ -5,6 +5,7 @@
+ } from 'lucide-react';
+ import * as React from 'react';
+ import { NavLink, useNavigate, useLocation } from 'react-router-dom';
++import { ASSISTANT_ROLES, AskSadmsBarButton, AskSadmsButton, AskSadmsPanel } from '@/components/assistant/AskSadms';
+ import { BeatChangeSheet } from '@/components/beat/BeatChangeSheet';
+ import { NotificationBell } from '@/components/layout/NotificationBell';
+ import { ToastDock } from '@/components/layout/ToastDock';
+@@ -213,6 +214,9 @@
+ 
+   const [mobileOpen, setMobileOpen] = React.useState(false);
+   const [menuOpen, setMenuOpen] = React.useState(false);
++  // P22 — Ask SADMS stays open across navigation (it is help for the page the user moves to).
++  const [assistantOpen, setAssistantOpen] = React.useState(false);
++  const showAssistant = !!user && (ASSISTANT_ROLES as readonly string[]).includes(user.role);
+ 
+   // Close the mobile drawer on navigation, or it covers the page just opened.
+   React.useEffect(() => {
+@@ -304,7 +308,7 @@
+         </div>
+       </aside>
+ 
+-      <div className="flex min-w-0 flex-1 flex-col lg:pl-64">
++      <div className={cn('flex min-w-0 flex-1 flex-col lg:pl-64', showAssistant && assistantOpen && 'lg:pr-[400px]')}>
+         <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border bg-card/95 px-4 backdrop-blur">
+           <Button
+             variant="ghost"
+@@ -334,6 +338,10 @@
+           )}
+ 
+           <div className="ml-auto flex items-center gap-1.5">
++            {showAssistant && (
++              <AskSadmsButton open={assistantOpen} onClick={() => setAssistantOpen((o) => !o)} desktopOnly={showMobileHome} />
++            )}
++
+             <Button variant="ghost" size="icon" onClick={toggle} aria-label="Toggle theme">
+               {isDark ? <Sun /> : <Moon />}
+             </Button>
+@@ -428,6 +436,10 @@
+         </main>
+       </div>
+ 
++      {showAssistant && (
++        <AskSadmsPanel open={assistantOpen} onClose={() => setAssistantOpen(false)} hasMobileHomeBar={showMobileHome} />
++      )}
++
+       {/*
+         Persistent mobile Home — Admin + Sales Executive (Retailer has its
+         own separate portal). One thumb-reach back to the dashboard from
+@@ -441,19 +453,25 @@
+           style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+           aria-label="Return to dashboard"
+         >
+-          <NavLink
+-            to="/"
+-            end
+-            className={({ isActive }) =>
+-              cn(
+-                'flex h-14 w-full items-center justify-center gap-2 text-sm font-medium transition-colors active:bg-accent',
+-                isActive ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
+-              )
+-            }
+-          >
+-            <Home className="size-5 shrink-0" />
+-            Home
+-          </NavLink>
++          <div className="flex">
++            <NavLink
++              to="/"
++              end
++              className={({ isActive }) =>
++                cn(
++                  'flex h-14 flex-1 items-center justify-center gap-2 text-sm font-medium transition-colors active:bg-accent',
++                  isActive ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
++                )
++              }
++            >
++              <Home className="size-5 shrink-0" />
++              Home
++            </NavLink>
++            {/* P22 — Ask SADMS for Admin/SE phones: the header has no room left at 360 px. */}
++            {showAssistant && (
++              <AskSadmsBarButton open={assistantOpen} onClick={() => setAssistantOpen((o) => !o)} />
++            )}
++          </div>
+         </nav>
+       )}
+     </div>

@@ -1,0 +1,27 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28d_loading_confirmation/tree/apps/api-php/src/routes.php	2026-10-22 19:37:31
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P29_shop_order_report/tree/apps/api-php/src/routes.php	2026-10-22 23:35:22
+@@ -41,6 +41,7 @@
+ use App\Http\Controllers\ReportController;
+ use App\Http\Controllers\RetailerController;
+ use App\Http\Controllers\SalesExecutiveController;
++use App\Http\Controllers\ShopOrderReportController;
+ use App\Http\Controllers\TripStockReconciliationController;
+ use App\Http\Controllers\TripLoadingController;
+ use App\Http\Controllers\UploadController;
+@@ -429,6 +430,16 @@
+ $router->get('/reports/vehicle-plan-summary/order-details', [$vehiclePlanSummary, 'orderDetails'], ['SUPER_ADMIN']);
+ $router->get('/reports/vehicle-plan-summary/client-report.xlsx', [$vehiclePlanSummary, 'clientReportExport'], ['SUPER_ADMIN']);
+ 
++// ---- Shop-wise Order Report (P29) --------------------------------------
++// SUPER_ADMIN only (re-checked in ShopOrderReportController and ShopOrderReportService); tenant from the session
++// only, a shop of another company is "not found". Entirely read-only: no table is written, not even an audit row.
++// Screen and both downloads read through ShopOrderReportService, so their figures cannot differ.
++$shopOrders = new ShopOrderReportController();
++$router->get('/reports/shop-orders/shops', [$shopOrders, 'shops'], ['SUPER_ADMIN']);
++$router->get('/reports/shop-orders', [$shopOrders, 'report'], ['SUPER_ADMIN']);
++$router->get('/reports/shop-orders/summary.xlsx', [$shopOrders, 'summaryExport'], ['SUPER_ADMIN']);
++$router->get('/reports/shop-orders/details.xlsx', [$shopOrders, 'detailsExport'], ['SUPER_ADMIN']);
++
+ // ---- Order Summary detailed export -------------------------------------
+ // SUPER_ADMIN only — a step above even the admin-and-executive-scoped
+ // /reports/sales above, per the Order Summary page it belongs to.

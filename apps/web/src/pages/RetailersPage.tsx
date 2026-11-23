@@ -1,12 +1,14 @@
 import { formatCurrency, formatNumber, GST_STATE_CODES } from '@sfa/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ImageOff, Pencil, Plus, Search, Store, Trash2 } from 'lucide-react';
+import { ClipboardList, ImageOff, Pencil, Plus, Search, Store, Trash2 } from 'lucide-react';
 import * as React from 'react';
+import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { AttendanceLocationLink } from '@/components/attendance/AttendanceLocationLink';
 import { ConfirmDialog, ResourceForm } from '@/components/forms/ResourceForm';
 import { ImageUpload } from '@/components/forms/ImageUpload';
 import { LocationCapture, type CapturedLocation } from '@/components/forms/LocationCapture';
+import { clearRetailerDraft, loadRetailerDraft, saveRetailerDraft } from '@/components/retailers/retailerDraft';
 import { buildRetailerFields } from '@/components/retailers/retailerFields';
 import {
   Badge, Button, Card, Column, DataTable, EmptyState, Input, PageHeader, Pagination, Select,
@@ -15,7 +17,11 @@ import { useCrud } from '@/hooks/useCrud';
 import { useDebounced, useListParams } from '@/hooks/useListParams';
 import { useMyBeatToday } from '@/hooks/useMyBeatToday';
 import { useOptions } from '@/hooks/useOptions';
-import { apiList, apiPost, parseApiError, resolveImageUrl } from '@/lib/api';
+import { apiErrorCode, apiList, apiPost, parseApiError, resolveImageUrl } from '@/lib/api';
+import {
+  StaleSubmissionError, clearSubmissionKey, retailerFingerprint, startNewSubmission, submissionKeyFor, submissionOwner,
+} from '@/lib/submissionKey';
+import { translate, useT } from '@/i18n';
 import { useAuth } from '@/store/auth';
 
 interface RetailerAddress {
@@ -50,6 +56,7 @@ interface RetailerRow {
 }
 
 export function RetailersPage() {
+  const t = useT();
   // Newest-created retailer first by default — same convention OrdersPage
   // uses (`sort: 'orderDate', order: 'desc'`). The `sort` value itself never
   // reaches the backend's allow-list (RetailerController::SORTABLE is
@@ -61,6 +68,9 @@ export function RetailersPage() {
   // in place and silently reversed the list to oldest-first.
   const params = useListParams({ sort: 'createdAt', order: 'desc' });
   const isExecutive = useAuth((state) => state.user?.role === 'SALES_EXECUTIVE');
+  const isSuperAdmin = useAuth((state) => state.user?.role === 'SUPER_ADMIN');
+  const owner = useAuth((state) => submissionOwner(state.user));
+  const navigate = useNavigate();
 
   const [searchInput, setSearchInput] = React.useState(params.search);
   const debouncedSearch = useDebounced(searchInput);
@@ -80,6 +90,8 @@ export function RetailersPage() {
    * payload manually, same pattern as `locationDraft`.
    */
   const [imageUrlDraft, setImageUrlDraft] = React.useState('');
+  // P30 — this shop's earlier try expired unconfirmed: held here, sent only by the explicit "save as new" choice
+  const [stale, setStale] = React.useState<{ payload: Record<string, unknown>; fingerprint: string } | null>(null);
 
   const queryClient = useQueryClient();
 
@@ -114,7 +126,12 @@ export function RetailersPage() {
   const crud = useCrud<RetailerRow>({
     endpoint: '/retailers',
     queryKey: ['retailers'],
-    label: 'Retailer',
+    label: t('entity.retailer'),
+    // P29b — only a create carries a submission key; an edit keeps the existing messages.
+    safeRetryLabel: editing ? undefined : t('rf.create'),
+    listLabel: t('nav.retailers'),
+    createdMessage: t('rf.created'),
+    alreadySavedMessage: t('rf.alreadySaved'),
     onSuccess: () => {
       setFormOpen(false);
       setEditing(null);
@@ -123,6 +140,27 @@ export function RetailersPage() {
   });
 
   const isCreating = editing === null;
+
+  // P30 — a shop whose save was not confirmed, offered back when the New retailer form opens (see retailerDraft.ts).
+  const pending = React.useMemo(() => (formOpen && isCreating ? loadRetailerDraft(owner) : null), [formOpen, isCreating, owner]);
+  React.useEffect(() => {
+    if (pending) {
+      setLocationDraft(pending.location);
+      setImageUrlDraft(pending.imageUrl);
+    }
+  }, [pending]);
+  React.useEffect(() => {
+    if (!formOpen) setStale(null);
+  }, [formOpen]);
+
+  function createRetailer(payload: Record<string, unknown>, fingerprint: string, submissionKey: string) {
+    crud.create.mutate({ ...payload, submissionKey }, {
+      onSuccess: () => { clearSubmissionKey('retailer', fingerprint, owner); clearRetailerDraft(); setStale(null); },
+      onError: (error) => {
+        if (apiErrorCode(error) === 'SUBMISSION_KEY_REUSED') clearSubmissionKey('retailer', fingerprint, owner);
+      },
+    });
+  }
 
   /**
    * The default address, when one already exists — the only case in which
@@ -152,13 +190,14 @@ export function RetailersPage() {
       });
     },
     onSuccess: async () => {
-      toast.success('Location updated.');
+      toast.success(translate('rf.locationUpdated'));
       await queryClient.invalidateQueries({ queryKey: ['retailers'] });
     },
     onError: (error) => toast.error(parseApiError(error).message),
   });
 
   const retailerFields = buildRetailerFields({
+    t,
     isExecutive,
     isCreating,
     executiveOptions: executives.asSelect(true),
@@ -169,7 +208,7 @@ export function RetailersPage() {
   const columns: Column<RetailerRow>[] = [
     {
       key: 'shop',
-      header: 'Shop',
+      header: t('rl.shop'),
       sortKey: 'shopName',
       render: (row) => (
         <div className="flex min-w-0 items-center gap-2.5">
@@ -205,13 +244,13 @@ export function RetailersPage() {
     },
     {
       key: 'code',
-      header: 'Code',
+      header: t('rl.code'),
       sortKey: 'code',
       render: (row) => <span className="font-mono text-xs">{row.code}</span>,
     },
     {
       key: 'phone',
-      header: 'Contact',
+      header: t('rl.contact'),
       render: (row) => <span className="font-mono text-xs">{row.phone}</span>,
     },
     {
@@ -221,12 +260,12 @@ export function RetailersPage() {
         row.gstin ? (
           <span className="font-mono text-xs">{row.gstin}</span>
         ) : (
-          <Badge tone="warning">Unregistered</Badge>
+          <Badge tone="warning">{t('rl.unregistered')}</Badge>
         ),
     },
     {
       key: 'location',
-      header: 'Location',
+      header: t('rl.location'),
       render: (row) => {
         const address = row.addresses.find((a) => a.isDefault) ?? row.addresses[0];
 
@@ -251,7 +290,7 @@ export function RetailersPage() {
     },
     {
       key: 'executive',
-      header: 'Salesperson',
+      header: t('rf.salesperson'),
       render: (row) =>
         row.salesExecutive ? (
           <div className="min-w-0">
@@ -259,37 +298,37 @@ export function RetailersPage() {
             <p className="truncate text-xs text-muted-foreground">{row.salesExecutive.employeeCode}</p>
           </div>
         ) : (
-          <Badge tone="danger">Unassigned</Badge>
+          <Badge tone="danger">{t('rf.unassigned')}</Badge>
         ),
     },
     {
       key: 'beat',
-      header: 'Beat',
+      header: t('rf.beat'),
       render: (row) => <span className="text-sm">{row.route?.name ?? '—'}</span>,
     },
     {
       key: 'credit',
-      header: 'Credit limit',
+      header: t('rl.creditLimit'),
       sortKey: 'creditLimit',
       align: 'right',
       render: (row) => (
         <div>
           <p className="text-sm">{formatCurrency(row.creditLimit)}</p>
-          <p className="text-xs text-muted-foreground">{row.creditDays}d terms</p>
+          <p className="text-xs text-muted-foreground">{t('rl.creditDays', { n: row.creditDays })}</p>
         </div>
       ),
     },
     {
       key: 'portal',
-      header: 'Portal',
+      header: t('rl.portal'),
       render: (row) =>
-        row.allowDirectOrdering ? <Badge tone="info">Enabled</Badge> : <span className="text-xs text-muted-foreground">—</span>,
+        row.allowDirectOrdering ? <Badge tone="info">{t('rl.enabled')}</Badge> : <span className="text-xs text-muted-foreground">—</span>,
     },
     {
       key: 'status',
-      header: 'Status',
+      header: t('rl.status'),
       render: (row) => (
-        <Badge tone={row.isActive ? 'success' : 'neutral'}>{row.isActive ? 'Active' : 'Inactive'}</Badge>
+        <Badge tone={row.isActive ? 'success' : 'neutral'}>{row.isActive ? t('rf.active') : t('rl.inactive')}</Badge>
       ),
     },
     {
@@ -298,10 +337,22 @@ export function RetailersPage() {
       align: 'right',
       render: (row) => (
         <div className="flex justify-end gap-1">
+          {/* P29 — opens the Shop-wise Order Report with this shop preselected (Super Admin only, as the report). */}
+          {isSuperAdmin && (
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={t('rl.viewReportFor', { name: row.shopName })}
+              title={t('rl.viewReport')}
+              onClick={() => navigate(`/shop-order-report?shopId=${encodeURIComponent(row.id)}`)}
+            >
+              <ClipboardList className="size-4" />
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="icon"
-            aria-label={`Edit ${row.shopName}`}
+            aria-label={t('rl.editShop', { name: row.shopName })}
             onClick={() => {
               crud.clearFieldErrors();
               setLocationDraft(null);
@@ -318,7 +369,7 @@ export function RetailersPage() {
             <Button
               variant="ghost"
               size="icon"
-              aria-label={`Delete ${row.shopName}`}
+              aria-label={t('rl.deleteShop', { name: row.shopName })}
               className="text-destructive hover:bg-destructive/10"
               onClick={() => setDeleting(row)}
             >
@@ -333,11 +384,11 @@ export function RetailersPage() {
   return (
     <>
       <PageHeader
-        title="Retailer master"
+        title={t('rl.title')}
         description={
           isExecutive
-            ? `${formatNumber(retailers.data?.meta.total ?? 0)} shops assigned to you`
-            : `${formatNumber(retailers.data?.meta.total ?? 0)} shops across all beats`
+            ? t('rl.countMine', { n: formatNumber(retailers.data?.meta.total ?? 0) })
+            : t('rl.countAll', { n: formatNumber(retailers.data?.meta.total ?? 0) })
         }
         actions={
           <Button
@@ -349,7 +400,7 @@ export function RetailersPage() {
               setFormOpen(true);
             }}
           >
-            <Plus /> New retailer
+            <Plus /> {t('rf.new')}
           </Button>
         }
       />
@@ -360,10 +411,10 @@ export function RetailersPage() {
             <Search className="pointer-events-none absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
             <Input
               className="pl-8"
-              placeholder="Search shop, owner, phone, code or GSTIN…"
+              placeholder={t('rl.searchPlaceholder')}
               value={searchInput}
               onChange={(event) => setSearchInput(event.target.value)}
-              aria-label="Search retailers"
+              aria-label={t('order.searchRetailers')}
             />
           </div>
 
@@ -372,9 +423,9 @@ export function RetailersPage() {
               className="w-auto min-w-[170px]"
               value={params.filters.salesExecutiveId ?? ''}
               onChange={(event) => params.update({ salesExecutiveId: event.target.value })}
-              aria-label="Filter by salesperson"
+              aria-label={t('rl.filterSalesperson')}
             >
-              <option value="">All salespersons</option>
+              <option value="">{t('rl.allSalespersons')}</option>
               {(executives.data ?? []).map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.label}
@@ -387,22 +438,22 @@ export function RetailersPage() {
             className="w-auto min-w-[150px]"
             value={params.filters.gstStatus ?? ''}
             onChange={(event) => params.update({ gstStatus: event.target.value })}
-            aria-label="Filter by GST status"
+            aria-label={t('rl.filterGst')}
           >
-            <option value="">Any GST status</option>
-            <option value="registered">GST registered</option>
-            <option value="unregistered">Unregistered</option>
+            <option value="">{t('rl.anyGst')}</option>
+            <option value="registered">{t('rl.gstRegistered')}</option>
+            <option value="unregistered">{t('rl.unregistered')}</option>
           </Select>
 
           <Select
             className="w-auto min-w-[130px]"
             value={params.filters.isActive ?? ''}
             onChange={(event) => params.update({ isActive: event.target.value })}
-            aria-label="Filter by status"
+            aria-label={t('rl.filterStatus')}
           >
-            <option value="">Any status</option>
-            <option value="true">Active</option>
-            <option value="false">Inactive</option>
+            <option value="">{t('rl.anyStatus')}</option>
+            <option value="true">{t('rf.active')}</option>
+            <option value="false">{t('rl.inactive')}</option>
           </Select>
         </div>
 
@@ -418,8 +469,8 @@ export function RetailersPage() {
           empty={
             <EmptyState
               icon={<Store className="size-8" />}
-              title="No retailers found"
-              description="Try clearing your filters, or register the first shop."
+              title={t('rl.emptyTitle')}
+              description={t('rl.emptyHint')}
             />
           }
         />
@@ -438,6 +489,7 @@ export function RetailersPage() {
       </Card>
 
       <ResourceForm
+        screenCentred
         open={formOpen}
         onOpenChange={(open) => {
           setFormOpen(open);
@@ -451,11 +503,11 @@ export function RetailersPage() {
           }
         }}
         recordKey={editing?.id ?? null}
-        title={editing ? `Edit ${editing.shopName}` : 'New retailer'}
+        title={editing ? t('rl.editShop', { name: editing.shopName }) : t('rf.new')}
         description={
           isCreating
-            ? 'Register a shop in the distribution network.'
-            : 'Delivery addresses are managed separately from this form.'
+            ? (stale ? t('rf.staleBody', { confirm: t('rf.staleConfirm') }) : pending ? t('rf.draftNotice') : t('rf.newDescription'))
+            : t('rl.editDescription')
         }
         size="xl"
         fields={retailerFields}
@@ -484,11 +536,12 @@ export function RetailersPage() {
                 // on Beat B unless I deliberately pick another". No effect
                 // for Admin, whose routeId field starts empty as before.
                 routeId: myBeat.data?.activeBeat?.id ?? myBeat.data?.defaultBeat?.id ?? '',
+                ...(pending?.values ?? {}),
               }
         }
         fieldErrors={crud.fieldErrors}
         isSaving={crud.isSaving}
-        submitLabel={editing ? 'Save changes' : 'Create retailer'}
+        submitLabel={editing ? t('common.saveChanges') : t('rf.create')}
         onSubmit={(values) => {
           // Location and the shop image are both captured outside the field
           // grid (see the imageUrlDraft/locationDraft comments above), so
@@ -500,13 +553,51 @@ export function RetailersPage() {
 
           const payload = { ...withLocation, imageUrl: imageUrlDraft === '' ? null : imageUrlDraft };
 
-          editing ? crud.update.mutate({ id: editing.id, data: payload }) : crud.create.mutate(payload);
+          if (editing) {
+            crud.update.mutate({ id: editing.id, data: payload });
+          } else {
+            // P29b — the same shop submitted again (after a lost answer or a reload) reuses its key: no second shop.
+            const fingerprint = retailerFingerprint(payload);
+            let submissionKey: string;
+            try {
+              submissionKey = submissionKeyFor('retailer', fingerprint, owner);
+            } catch (error) {
+              // an expired earlier try of this shop: not sent again silently as a new one (see StaleSubmissionError)
+              if (!(error instanceof StaleSubmissionError)) throw error;
+              saveRetailerDraft(owner, { values, location: locationDraft, imageUrl: imageUrlDraft });
+              setStale({ payload, fingerprint });
+              toast.error(translate('rf.staleBody', { confirm: translate('rf.staleConfirm') }));
+              return;
+            }
+            saveRetailerDraft(owner, { values, location: locationDraft, imageUrl: imageUrlDraft });
+            createRetailer(payload, fingerprint, submissionKey);
+          }
         }}
         renderExtra={() => (
           <>
+            {isCreating && stale && (
+              <div className="mt-6">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  loading={crud.isSaving}
+                  onClick={() => createRetailer(stale.payload, stale.fingerprint, startNewSubmission('retailer', stale.fingerprint, owner))}
+                >
+                  {t('rf.staleConfirm')}
+                </Button>
+              </div>
+            )}
+            {pending && (
+              <div className="mt-6">
+                <Button type="button" variant="outline" size="sm" onClick={() => { clearRetailerDraft(); setFormOpen(false); }}>
+                  {t('rf.draftDiscard')}
+                </Button>
+              </div>
+            )}
             <div className="mt-6">
               <h3 className="mb-3 border-b border-border pb-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Location
+                {t('rl.location')}
               </h3>
 
               {isCreating ? (
@@ -528,7 +619,7 @@ export function RetailersPage() {
                 />
               ) : (
                 <p className="text-xs text-muted-foreground">
-                  Add a delivery address for this shop before capturing its location.
+                  {t('rl.addAddressFirst')}
                 </p>
               )}
             </div>
@@ -536,7 +627,7 @@ export function RetailersPage() {
             {/* Photo is last, directly after Location — client requirement. */}
             <div className="mt-6">
               <h3 className="mb-3 border-b border-border pb-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Shop image
+                {t('rf.shopImage')}
               </h3>
               <ImageUpload
                 id="retailer-image"
@@ -556,8 +647,8 @@ export function RetailersPage() {
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
-        title="Delete retailer?"
-        description={`"${deleting?.shopName}" will be removed. Orders in progress will block the delete; its code and GSTIN become free to reuse.`}
+        title={t('rl.deleteTitle')}
+        description={t('rl.deleteDescription', { name: deleting?.shopName ?? '' })}
         isPending={crud.remove.isPending}
         onConfirm={() => deleting && crud.remove.mutate({ id: deleting.id })}
       />

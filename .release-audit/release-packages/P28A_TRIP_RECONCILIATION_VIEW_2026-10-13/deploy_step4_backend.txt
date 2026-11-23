@@ -1,0 +1,10 @@
+started 2026-10-15T06:26:25.553Z
+installed src/Domain/TripStockReconciliationService.php 06:26:25Z
+installed src/Http/Controllers/TripStockReconciliationController.php 06:26:25Z
+installed src/Domain/DeliveryReconciliationService.php 06:26:25Z
+installed src/Domain/DeliveryReturnService.php 06:26:25Z
+installed src/Domain/VehiclePlanService.php 06:26:25Z
+installed src/routes.php 06:26:25Z
+verify:
+installed files = package
+exit 0

@@ -1,0 +1,47 @@
+700 .
+total 7696
+drwx------  3 u339720665 o1006269566    4096 Oct 22 19:18 .
+drwx------ 49 u339720665 o1006269566    4096 Oct 22 19:18 ..
+-rw-------  1 u339720665 o1006269566    1547 Oct 22 19:18 BACKUP_SHA256SUMS
+-rw-------  1 u339720665 o1006269566     184 Oct 22 19:18 business_counts_before.tsv
+-rw-------  1 u339720665 o1006269566      40 Oct 22 19:18 control_row_before.tsv
+-rw-------  1 u339720665 o1006269566 6537216 Oct 22 19:18 db_full.sql.gz
+-rw-r--r--  1 u339720665 o1006269566    1192 Oct 20 09:43 index.html.bak_before_p28d
+-rw-------  1 u339720665 o1006269566     967 Oct 22 19:18 planned_plans_at_backup.txt
+-rw-------  1 u339720665 o1006269566  517637 Oct 22 19:18 public_html_sha256_before.txt
+drwx------  3 u339720665 o1006269566    4096 Oct 22 19:18 replaced_files
+-rw-------  1 u339720665 o1006269566  128036 Oct 22 19:18 schema_before_m14.sql
+-rw-------  1 u339720665 o1006269566  647907 Oct 22 19:18 src.tar.gz
+-rw-------  1 u339720665 o1006269566    1224 Oct 22 19:18 vehicle_plans_before.tsv
+--- BACKUP_SHA256SUMS:
+./business_counts_before.tsv: OK
+./control_row_before.tsv: OK
+./db_full.sql.gz: OK
+./index.html.bak_before_p28d: OK
+./planned_plans_at_backup.txt: OK
+./public_html_sha256_before.txt: OK
+./replaced_files/src/Domain/OrderService.php: OK
+./replaced_files/src/Domain/TripStockReconciliationService.php: OK
+./replaced_files/src/Domain/VehiclePlanService.php: OK
+./replaced_files/src/Http/Controllers/TripStockReconciliationController.php: OK
+./replaced_files/src/Http/Controllers/VehiclePlanController.php: OK
+./replaced_files/src/routes.php: OK
+./schema_before_m14.sql: OK
+./src.tar.gz: OK
+./vehicle_plans_before.tsv: OK
+listed 15
+gzip OK db_full.sql.gz
+gzip OK src.tar.gz
+-- Dump completed on 2026-10-22 19:18:37
+tables in dump: 77
+PHP files in src.tar.gz: 100
+INFO  PLANNED plans (not dispatched) - each needs a real loading check before dispatch once P28d is live: 7
+INFO      VP/2026-27/00004  plan date 2026-09-05  planned 2026-09-07 07:43:07.000 UTC  orders 1
+INFO      VP/2026-27/00003  plan date 2026-09-07  planned 2026-09-08 18:18:34.000 UTC  orders 4
+INFO      VP/2026-27/00011  plan date 2026-09-19  planned 2026-09-19 10:45:08.000 UTC  orders 4
+INFO      VP/2026-27/00016  plan date 2026-10-10  planned 2026-10-10 10:09:50.000 UTC  orders 3
+INFO      VP/2026-27/00014  plan date 2026-10-11  planned 2026-10-10 08:34:07.000 UTC  orders 4
+INFO      VP/2026-27/00015  plan date 2026-10-11  planned 2026-10-10 10:05:57.000 UTC  orders 7
+INFO      VP/2026-27/00019  plan date 2026-10-11  planned 2026-10-11 15:52:43.000 UTC  orders 3
+INFO  Do not dispatch any of them only to avoid the new requirement (owner decision 2026-10-22).
+INFO  DRAFT plans: 1 · DISPATCHED (out now; stay 'Loading not recorded', no backfill): 9

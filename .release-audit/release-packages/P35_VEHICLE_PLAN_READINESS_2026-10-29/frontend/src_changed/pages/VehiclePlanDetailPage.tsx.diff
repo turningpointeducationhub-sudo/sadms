@@ -1,0 +1,115 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P35_vehicle_plan_readiness/baseline_web_src_P34/pages/VehiclePlanDetailPage.tsx	2026-10-28 19:04:44
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P35_vehicle_plan_readiness/tree/apps/web/src/pages/VehiclePlanDetailPage.tsx	2026-10-28 19:21:10
+@@ -22,6 +22,7 @@
+ import {
+   Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+ } from '@/components/ui/dialog';
++import { useT } from '@/i18n';
+ import { apiGet, apiPatch, apiPost, apiDelete, parseApiError } from '@/lib/api';
+ import { reasonLabel } from '@/lib/deliveryReasons';
+ import type { DriverOption } from '@/types/drivers';
+@@ -66,6 +67,11 @@
+   const [editOpen, setEditOpen] = React.useState(false);
+   const [addOrdersOpen, setAddOrdersOpen] = React.useState(false);
+   const [addSelection, setAddSelection] = React.useState<Map<string, EligibleOrder>>(new Map());
++  // P35 — orders the server refused (save or start), listed until the next attempt.
++  const [addConflicts, setAddConflicts] = React.useState<string[]>([]);
++  const [addRefreshKey, setAddRefreshKey] = React.useState(0);
++  const [dispatchConflicts, setDispatchConflicts] = React.useState<string[]>([]);
++  const t = useT();
+   const [removing, setRemoving] = React.useState<VehiclePlanOrder | null>(null);
+   // Vehicle Planning Phase 6E3 — Admin POD review.
+   const [podViewerOrder, setPodViewerOrder] = React.useState<VehiclePlanOrder | null>(null);
+@@ -113,19 +119,26 @@
+     onError: (error) => toast.error(parseApiError(error).message),
+   });
+ 
++  // P35 — one request for the whole selection: the server adds all of them or none (never a partial add).
+   const addOrders = useMutation({
+-    mutationFn: async (orderIds: string[]) => {
+-      for (const orderId of orderIds) {
+-        await apiPost(`/vehicle-plans/${id}/orders`, { orderId });
+-      }
+-    },
++    mutationFn: (orderIds: string[]) => apiPost(`/vehicle-plans/${id}/orders`, { orderIds }),
+     onSuccess: async () => {
+       toast.success('Orders added.');
+       await invalidate();
+       setAddOrdersOpen(false);
+       setAddSelection(new Map());
++      setAddConflicts([]);
+     },
+-    onError: (error) => toast.error(parseApiError(error).message),
++    onError: (error) => {
++      const parsed = parseApiError(error);
++      const conflictIds = parsed.details?.conflictOrderIds ?? [];
++      if (conflictIds.length > 0) {
++        setAddConflicts(parsed.details?.conflicts ?? []);
++        setAddSelection((prev) => new Map([...prev].filter(([orderId]) => !conflictIds.includes(orderId))));
++        setAddRefreshKey((k) => k + 1);
++      }
++      toast.error(conflictIds.length > 0 ? t('vp.conflictTitle') : parsed.message);
++    },
+   });
+ 
+   const removeOrder = useMutation({
+@@ -170,7 +183,10 @@
+       setDispatchConfirmOpen(false);
+     },
+     onError: async (error) => {
+-      toast.error(parseApiError(error).message);
++      const parsed = parseApiError(error);
++      toast.error(parsed.message);
++      // P35 — every order that blocks the start is listed on the page until it is resolved.
++      setDispatchConflicts(parsed.details?.conflicts ?? []);
+       setDispatchConfirmOpen(false);
+       await queryClient.invalidateQueries({ queryKey: loadingQueryKey(id) });
+     },
+@@ -208,7 +224,7 @@
+   const dispatchBlocked = Boolean(loadingState?.dispatchRequiresCheck && !loadingState.dispatchable && !loadingState.bypass);
+   const activeCheck = loadingState?.activeCheck ?? null;
+   const checkApplies = Boolean(activeCheck && activeCheck.applies);
+-  const openDispatch = () => { dispatchKeyRef.current = crypto.randomUUID(); setDispatchConfirmOpen(true); };
++  const openDispatch = () => { dispatchKeyRef.current = crypto.randomUUID(); setDispatchConflicts([]); setDispatchConfirmOpen(true); };
+ 
+   function moveOrder(index: number, direction: -1 | 1) {
+     const orderIds = plan!.orders.map((o) => o.orderId);
+@@ -374,6 +390,13 @@
+       </div>
+ 
+       {isCompleted && <CompletedPlanSummary plan={plan} />}
++
++      {dispatchConflicts.length > 0 && isPlanned && (
++        <div className="mb-4 rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive" role="alert">
++          <ul className="list-disc pl-5">{dispatchConflicts.map((line) => <li key={line}>{line}</li>)}</ul>
++          <p className="mt-1 text-xs">{t('vp.dispatchConflictHelp')}</p>
++        </div>
++      )}
+ 
+       {/* P28d — loading check before dispatch; after dispatch, what was recorded about loading. */}
+       {loadingState && (isPlanned || isDispatched || isCompleted) && <div className="mb-4"><LoadingCheckCard planId={plan.id} state={loadingState} /></div>}
+@@ -470,14 +493,21 @@
+       />
+ 
+       {/* ---- Add Orders ---- */}
+-      <Dialog open={addOrdersOpen} onOpenChange={(open) => { setAddOrdersOpen(open); if (!open) setAddSelection(new Map()); }}>
++      <Dialog open={addOrdersOpen} onOpenChange={(open) => { setAddOrdersOpen(open); if (!open) { setAddSelection(new Map()); setAddConflicts([]); } }}>
+         <DialogContent size="xl">
+           <DialogHeader>
+             <DialogTitle>Add Orders to {plan.planNumber}</DialogTitle>
+-            <DialogDescription>Select more eligible orders to add to this DRAFT plan.</DialogDescription>
++            <DialogDescription>Select more ready orders to add to this DRAFT plan.</DialogDescription>
+           </DialogHeader>
+           <DialogBody>
+-            <EligibleOrdersPicker selected={addSelection} onChange={setAddSelection} />
++            {addConflicts.length > 0 && (
++              <div className="mb-3 rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive" role="alert">
++                <p className="font-medium">{t('vp.conflictTitle')}</p>
++                <ul className="mt-1 list-disc pl-5">{addConflicts.map((line) => <li key={line}>{line}</li>)}</ul>
++                <p className="mt-1 text-xs">{t('vp.conflictHelp')}</p>
++              </div>
++            )}
++            <EligibleOrdersPicker selected={addSelection} onChange={setAddSelection} refreshKey={addRefreshKey} />
+           </DialogBody>
+           <DialogFooter>
+             <Button variant="outline" onClick={() => setAddOrdersOpen(false)} disabled={addOrders.isPending}>Cancel</Button>

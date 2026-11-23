@@ -74,6 +74,8 @@ export interface DetailItem {
   retailerPhone: string | null;
   areaAddress: string;
   orderNumber: string;
+  /** P37 — issued invoice number(s) of the order; empty = not generated. */
+  invoiceNumbers?: string[];
   orderStatus: string;
   productName: string;
   sku: string;
@@ -221,7 +223,7 @@ function ClientReportSheet({
                 <td className={cn('text-center', stick(1))}>{row.srNo}</td>
                 <td className={stick(2)}>{row.salesman ?? ''}</td>
                 <td className={cn('whitespace-nowrap', stick(3))}>
-                  {row.invoiceNumbers.length > 0 ? row.invoiceNumbers.join(', ') : <span title="No invoice issued yet">—</span>}
+                  {row.invoiceNumbers.length > 0 ? row.invoiceNumbers.join(', ') : <span className="text-muted-foreground" title="No invoice issued yet">Not generated</span>}
                   {row.splitAcrossTrips && <span title="Also on another trip — BILL AMT. is the full order value"> †</span>}
                 </td>
                 <td className={cn('vps-shop', stick(4))}>{row.shopName}</td>
@@ -267,7 +269,7 @@ function ClientReportSheet({
 
 const DETAIL_HEADERS = [
   'Sr No', 'Vehicle Plan No', 'Plan Date', 'Plan Status', 'Vehicle Number', 'Driver Name', 'Stop Sequence',
-  'Retailer Name', 'Retailer Code', 'Retailer Mobile', 'Area / Address', 'Order No', 'Order Status',
+  'Retailer Name', 'Retailer Code', 'Retailer Mobile', 'Area / Address', 'Order No', 'Invoice Number', 'Order Status',
   'Product Name', 'SKU', 'Unit', 'Ordered Quantity', 'Item Weight (KG)', 'Order Total Amount',
   'Planned This Trip Quantity', 'Planned This Trip Weight (KG)',
 ];
@@ -294,6 +296,7 @@ function DetailedItemsTable({ items }: { items: DetailItem[] }) {
               <td className="px-2 py-1.5">{item.retailerPhone ?? ''}</td>
               <td className="px-2 py-1.5">{item.areaAddress}</td>
               <td className="px-2 py-1.5 font-mono">{item.orderNumber}</td>
+              <td className="px-2 py-1.5 font-mono">{item.invoiceNumbers && item.invoiceNumbers.length > 0 ? item.invoiceNumbers.join(', ') : <span className="font-sans text-muted-foreground">Not generated</span>}</td>
               <td className="px-2 py-1.5">{item.orderStatus}</td>
               <td className="px-2 py-1.5">{item.productName}</td>
               <td className="px-2 py-1.5">{item.sku}</td>

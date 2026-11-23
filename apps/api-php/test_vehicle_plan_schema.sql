@@ -299,3 +299,46 @@ CREATE TABLE IF NOT EXISTS delivery_events (
     (event_type <> 'ARRIVED' AND order_id IS NOT NULL AND stop_arrival_flag IS NULL)
   )
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- P28b (2026-10-13) — the parts of migration M12 this suite's code paths need (Complete Plan writes expected
+-- returns). This database has no delivery_rejection_returns table, so only these two statements apply,
+-- without foreign keys (this minimal schema lacks some referenced tables; production M12 has them).
+CREATE TABLE IF NOT EXISTS trip_return_expectations (
+  id                     CHAR(36)      NOT NULL,
+  tenant_id              CHAR(36)      NOT NULL,
+  vehicle_plan_id        CHAR(36)      NOT NULL,
+  vehicle_plan_order_id  CHAR(36)      NOT NULL,
+  order_id               CHAR(36)      NOT NULL,
+  order_item_id          CHAR(36)      NOT NULL,
+  product_id             CHAR(36)      NOT NULL,
+  unit_code              VARCHAR(10)   NOT NULL,
+  planned_qty            DECIMAL(14,3) NOT NULL,
+  delivered_qty          DECIMAL(14,3) NOT NULL,
+  not_accepted_qty       DECIMAL(14,3) NOT NULL,
+  expected_qty           DECIMAL(14,3) NOT NULL,
+  source                 ENUM('UNACTIONED_AT_COMPLETION') NOT NULL DEFAULT 'UNACTIONED_AT_COMPLETION',
+  quantity_basis         ENUM('PLANNED_LOADING_NOT_RECORDED') NOT NULL DEFAULT 'PLANNED_LOADING_NOT_RECORDED',
+  created_by_user_id     CHAR(36)      NOT NULL,
+  created_at             DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_tre_membership_item (vehicle_plan_order_id, order_item_id),
+  KEY ix_tre_tenant_plan (tenant_id, vehicle_plan_id),
+  KEY ix_tre_tenant_order (tenant_id, order_id),
+  KEY ix_tre_tenant_order_item (tenant_id, order_item_id),
+  CONSTRAINT chk_tre_expected_positive CHECK (expected_qty > 0),
+  CONSTRAINT chk_tre_equation CHECK (expected_qty = planned_qty - delivered_qty - not_accepted_qty)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+ALTER TABLE vehicle_plans ADD COLUMN IF NOT EXISTS trip_returns_recorded_at DATETIME(3) NULL AFTER completion_snapshot;
+
+-- P28b (2026-10-14) — M12's control row (go-live cut-off, recovery mode, legacy exception), same definition.
+CREATE TABLE IF NOT EXISTS trip_reconciliation_control (
+  id                       TINYINT UNSIGNED NOT NULL,
+  go_live_at               DATETIME(3) NULL,
+  writes_mode              ENUM('ACTIVE','RECEIPTS_PAUSED','ALL_PAUSED') NOT NULL DEFAULT 'ACTIVE',
+  legacy_cancel_exception  ENUM('DISABLED','ENABLED') NOT NULL DEFAULT 'DISABLED',
+  note                     VARCHAR(500) NULL,
+  updated_at               DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  CONSTRAINT chk_trc_single_row CHECK (id = 1)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+INSERT IGNORE INTO trip_reconciliation_control (id) VALUES (1);

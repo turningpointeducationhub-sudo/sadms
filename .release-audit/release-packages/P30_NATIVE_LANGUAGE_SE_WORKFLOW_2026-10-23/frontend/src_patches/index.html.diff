@@ -1,0 +1,18 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P32_today_bookings_cards/tree/apps/web/index.html	2026-10-23 16:00:25
++++ index.html	2026-10-25 18:51:44
+@@ -1,10 +1,14 @@
+ <!doctype html>
+-<html lang="en" class="h-full">
++<html lang="en" class="h-full" translate="no">
+   <head>
+     <meta charset="UTF-8" />
+     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+     <meta name="theme-color" content="#1e5f8e" />
+     <meta name="description" content="Sales Force Automation & Order Management System" />
++    <!-- P30: SADMS shows itself in English, हिंदी or मराठी (menu → Language). Browser page translation rewrites the page
++         underneath the app and breaks its screens, so SADMS asks browsers not to translate it — whichever language is
++         chosen. A request, not a guarantee: a browser or a person can still translate; the app then shows how to stop it. -->
++    <meta name="google" content="notranslate" />
+     <title>SFA · Distribution Management</title>
+     <script>
+       // Applied before first paint so a dark-mode user never sees a white

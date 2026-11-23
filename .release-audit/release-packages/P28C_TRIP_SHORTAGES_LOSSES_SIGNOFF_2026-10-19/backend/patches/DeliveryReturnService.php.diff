@@ -1,0 +1,46 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28b1_trip_product_status_label/tree/apps/api-php/src/Domain/DeliveryReturnService.php	2026-10-17 23:30:10
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28c_shortage_loss_signoff/tree/apps/api-php/src/Domain/DeliveryReturnService.php	2026-10-19 10:06:47
+@@ -25,7 +25,9 @@
+  * record at all the pre-7F1 return_status roll-up stays authoritative (legacy fallback).
+  *
+  * Dispositions: RESTOCK (saleable, +stock once via Stock::increase REJECTED_RETURN), DAMAGED_RECEIVED (physically back,
+- * NOT saleable, no stock movement — held until a later decision, P28c), WRITTEN_OFF (never back, no stock movement).
++ * NOT saleable, no stock movement — held until a decision, P28c). WRITTEN_OFF (never back, no stock movement) is no longer
++ * accepted from either entry point (P28c, O1): TripReconciliationActionsService::approveLoss() writes it, always linked to
++ * a declared shortage; exact replays of earlier write-off requests still answer; historical write-offs stay as recorded.
+  *
+  * Permanent closure (7E4) and physical return are independent: a CLOSED_WITH_SHORTFALL order may still receive goods.
+  * A CANCELLED order refuses every return (P26, finding G2): its cancellation already credited the full quantity.
+@@ -132,6 +134,15 @@
+                 }
+                 // P28b recovery mode: a replay above writes nothing and still answers; a new receipt waits for resume.
+                 self::assertWritesAllowed(true);
++                // P28c (owner decision O1): no direct Write Off any more — goods that did not come back are declared as a
++                // shortage and the loss approved on Trip Stock Reconciliation. An exact replay of an earlier write-off
++                // request was answered above; historical write-offs stay as recorded.
++                foreach ($normalizedItems as $i) {
++                    if ($i['disposition'] === 'WRITTEN_OFF') {
++                        throw HttpException::validation(['items' => ['Write Off has been replaced: declare a shortage and approve the loss on Trip Stock Reconciliation. Nothing was recorded.']],
++                            'Write Off has been replaced by Declare Shortage → Approve Loss on Trip Stock Reconciliation.');
++                    }
++                }
+                 if ($godown !== null) {
+                     self::assertGodown($godown, $tenantId);
+                 }
+@@ -255,6 +266,16 @@
+             }
+         }
+ 
++        // P28c — a trip whose physical stock reconciliation is signed off takes no further entry until it is reopened.
++        $planIds = array_values(array_unique(array_filter(array_map(static fn (array $s): ?string => $s['vehicle_plan_id'], $sources))));
++        if ($planIds !== []) {
++            $ph = implode(',', array_fill(0, count($planIds), '?'));
++            $signed = Database::selectOne("SELECT plan_number FROM vehicle_plans WHERE tenant_id = ? AND id IN ($ph) AND stock_reconciled_at IS NOT NULL LIMIT 1", array_merge([$tenantId], $planIds));
++            if ($signed !== null) {
++                throw HttpException::conflict('Trip ' . $signed['plan_number'] . ' is signed off. Reopen the reconciliation first; nothing was changed.');
++            }
++        }
++
+         // P26, finding G2 — a CANCELLED order's full quantity was already credited back by the cancellation.
+         foreach ($orders as $o) {
+             if ($o['status'] === 'CANCELLED') {

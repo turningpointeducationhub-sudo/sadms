@@ -1,0 +1,34 @@
+PASS  installed backend files = package (9)
+PASS  whole live src/ = expected after P28b (99 files; differences: 0)
+PASS  installed files readable by the web server (mode o+r; unreadable: 0)
+PASS  no staging leftovers (*.p28b.tmp: 0)
+PASS  public_html/index.php unchanged (52bb17d4…)
+PASS  live index.html = P28b 332720930561270a…
+PASS  entry assets present on disk (missing: 0)
+PASS  no previously deployed public_html file removed (0)
+PASS  orders                       before 2004, now 2004 (may only grow through normal use)
+PASS  invoices                     before 1780, now 1780 (may only grow through normal use)
+PASS  order_items                  before 5068, now 5068 (may only grow through normal use)
+PASS  payments                     before 5, now 5 (may only grow through normal use)
+PASS  credit_notes                 before 0, now 0 (may only grow through normal use)
+PASS  stock_movements              before 4996, now 4996 (may only grow through normal use)
+PASS  delivery_rejection_returns   before 0, now 0 (may only grow through normal use)
+PASS  delivery_events              before 14, now 14 (may only grow through normal use)
+PASS  schema_migrations            before 30, now 31 (must be before + 1 (M12))
+PASS  M12 present: table, trigger, unique key, ledger row
+PASS  control row: go-live recorded (2026-10-18 04:40:03.111), writes ACTIVE
+INFO  legacy cancellation exception: DISABLED (stays DISABLED unless the owner approved it — step 7)
+PASS  every return record has its source_id
+PASS  existing return records unchanged (0 of 0)
+INFO  legacy report: schema: M12 present (pre-P28b = completed without a P28b record)
+INFO  legacy report: A  OPEN — no receipt path in P28b         orders 0, lines 0, never-attempted quantity -
+INFO  legacy report: B  RELEASED for re-planning (carry-over)    orders 0, lines 0, never-attempted quantity -
+INFO  legacy report: C  CLOSED (shortfall recorded)              orders 0, lines 0, never-attempted quantity -
+INFO  legacy report: INFO  attempt lines with not-accepted goods still pending return (receivable with Receive Rejected Return): 2
+INFO  legacy report: RESULT: no open legacy never-attempted goods (A = 0)
+PASS  open legacy never-attempted orders: 0
+INFO  superseded rollback tools to retire: 3 · problems: 0 (dry run — rerun with --apply) — retire them in step 8
+----
+SERVER CHECK: ALL PASS
+exit=0
+04:40:35

@@ -1,0 +1,19 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P32_today_bookings_cards/tree/apps/web/src/components/layout/NotificationBell.tsx	2026-10-11 15:15:13
++++ src/components/layout/NotificationBell.tsx	2026-10-25 18:51:44
+@@ -3,6 +3,7 @@
+ import * as React from 'react';
+ import { Badge, Button, EmptyState, LoadingBlock } from '@/components/ui';
+ import { apiGet, apiPost } from '@/lib/api';
++import { translate } from '@/i18n';
+ import { cn } from '@/lib/utils';
+ 
+ interface NotificationItem {
+@@ -70,7 +71,7 @@
+       <Button
+         variant="ghost"
+         size="icon"
+-        aria-label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}
++        aria-label={unread > 0 ? translate('notif.unread', { n: unread }) : translate('notif.label')}
+         onClick={() => setOpen((value) => !value)}
+         className="relative"
+       >

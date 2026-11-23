@@ -1,0 +1,118 @@
+{
+  "version": "2026-10-07.1",
+  "maintenance": "Typed-text rules for the SADMS Help Assistant (no AI). Each intent lists phrases in English, Hindi, Marathi and Romanized form, lower-case. Latin phrases match at the start of a word (\"owe\" also matches \"owes\"); Devanagari phrases match anywhere. Longer phrases score more. When two intents score the same, the higher priority wins; if priority is also equal, the user is asked to choose. Help topics are matched from the keywords in sadms_guide.json; list a topic under \"covers\" when a live intent should answer it instead. Run php test_assistant_knowledge.php after editing.",
+  "intents": [
+    {
+      "id": "collectible",
+      "roles": ["SUPER_ADMIN", "SALES_EXECUTIVE", "DRIVER"],
+      "needs": "order",
+      "priority": 3,
+      "phrases": ["collect only", "can i collect", "how much can", "only ₹", "only rs", "kitna le", "kitna collect", "kiti ghe", "kiti gheu", "सिर्फ ₹", "केवल ₹", "फक्त ₹", "कितना ले", "किती घेऊ", "वसूल", "add payment", "payment add", "how much payment"],
+      "covers": ["collectible_amount"]
+    },
+    {
+      "id": "order_detail",
+      "roles": ["SUPER_ADMIN", "SALES_EXECUTIVE", "DRIVER"],
+      "needs": "order",
+      "priority": 2,
+      "phrases": ["status", "where is", "details", "this order", "is order", "ya order", "kahan hai", "kuthe aahe", "स्थिति", "स्थिती", "कहाँ है", "कुठे आहे", "या ऑर्डर", "इस ऑर्डर"]
+    },
+    {
+      "id": "order_blocked",
+      "roles": ["SUPER_ADMIN", "SALES_EXECUTIVE"],
+      "priority": 3,
+      "phrases": ["blocked", "can't place", "cant place", "cannot place", "can't order", "not able to order", "not moving", "stuck", "credit limit", "why can't i place", "order nahi ho", "nahi ho raha", "hot nahi", "kyu ruka", "ka adla", "ऑर्डर नहीं हो", "नहीं हो रहा", "होत नाही", "रुका", "अडल", "अडक", "क्रेडिट लिमिट", "क्रेडिट मर्यादा"],
+      "covers": ["place_order"]
+    },
+    {
+      "id": "retailer_balance",
+      "roles": ["SUPER_ADMIN", "SALES_EXECUTIVE"],
+      "priority": 2,
+      "phrases": ["owe", "outstanding", "balance due", "dues", "how much due", "baki", "baaki", "bakaya", "udhar", "udhaar", "thakbaki", "बाकी", "बकाया", "थकबाकी", "उधार", "उधारी", "देणे", "येणे"],
+      "covers": ["retailer_balance"]
+    },
+    {
+      "id": "pending_orders",
+      "roles": ["SUPER_ADMIN", "SALES_EXECUTIVE"],
+      "priority": 3,
+      "phrases": ["pending", "open orders", "not delivered", "lambit", "pralambit", "लंबित", "प्रलंबित", "बाकी ऑर्डर"]
+    },
+    {
+      "id": "my_orders",
+      "roles": ["SUPER_ADMIN", "SALES_EXECUTIVE"],
+      "priority": 1,
+      "phrases": ["my orders", "recent orders", "latest orders", "order list", "mere order", "maze order", "majhe order", "मेरे ऑर्डर", "माझ्या ऑर्डर", "माझे ऑर्डर"],
+      "covers": ["order_status"]
+    },
+    {
+      "id": "remaining_deliveries",
+      "roles": ["DRIVER"],
+      "priority": 3,
+      "phrases": ["remaining", "left to deliver", "still to deliver", "what is left", "pending deliver", "kitne baki", "kiti baki", "baki delivery", "बाकी", "उरले", "शिल्लक", "बची"]
+    },
+    {
+      "id": "my_trips",
+      "roles": ["DRIVER"],
+      "priority": 2,
+      "phrases": ["trip", "my deliveries", "assigned", "route today", "ट्रिप", "रूट", "माझ्या डिलिव्हरी", "मेरी डिलीवरी"],
+      "covers": ["driver_route"]
+    },
+    {
+      "id": "today_summary",
+      "roles": ["SUPER_ADMIN", "SALES_EXECUTIVE", "DRIVER"],
+      "priority": 1,
+      "phrases": ["today", "summary", "what happened", "aaj", "aaj ka", "आज", "सारांश"]
+    },
+    {
+      "id": "upi_help",
+      "roles": ["SUPER_ADMIN", "SALES_EXECUTIVE", "DRIVER"],
+      "priority": 3,
+      "phrases": ["upi", "qr", "यूपीआई", "क्यूआर", "क्यू आर"],
+      "covers": ["upi_qr", "company_settings"]
+    },
+    {
+      "id": "ca_export",
+      "roles": ["SUPER_ADMIN"],
+      "priority": 3,
+      "phrases": ["tally", "ca export", "ca/tally", "export", "gst export", "टैली", "टॅली", "एक्सपोर्ट", "सीए"],
+      "covers": ["ca_export"]
+    },
+    {
+      "id": "payment_help",
+      "roles": ["DRIVER"],
+      "priority": 1,
+      "phrases": ["payment type", "how to take payment", "payment kaise", "payment kasa", "cash", "nakad", "rokh", "नकद", "कैश", "कॅश", "रोख"]
+    },
+    {
+      "id": "help:partial_delivery",
+      "roles": ["SUPER_ADMIN", "SALES_EXECUTIVE", "DRIVER"],
+      "priority": 3,
+      "regex": ["\\d+\\s*(out of|of|में से|mein se|me se|पैकी|paiki)\\s*\\d+"],
+      "phrases": ["partial", "part of the order", "some bags", "kuch hi", "kam maal", "थोडा माल", "आंशिक", "अंशतः"]
+    },
+    {
+      "id": "help:cancel_delivery",
+      "roles": ["SUPER_ADMIN", "SALES_EXECUTIVE", "DRIVER"],
+      "priority": 3,
+      "phrases": ["refused", "refuse", "cancel delivery", "did not take", "shop closed", "nahi liya", "nahi ghetla", "नहीं लिया", "घेतला नाही", "नाकार", "मना कर", "दुकान बंद"]
+    },
+    {
+      "id": "help:returns_reconciliation",
+      "roles": ["SUPER_ADMIN", "SALES_EXECUTIVE", "DRIVER"],
+      "priority": 3,
+      "phrases": ["return", "returned", "wapas", "parat", "वापस", "परत", "रिटर्न"]
+    },
+    {
+      "id": "help:pending_cheque",
+      "roles": ["SUPER_ADMIN", "SALES_EXECUTIVE", "DRIVER"],
+      "priority": 2,
+      "phrases": ["cheque", "check bounce", "bounced", "चेक", "धनादेश"]
+    },
+    {
+      "id": "menu",
+      "roles": ["SUPER_ADMIN", "SALES_EXECUTIVE", "DRIVER"],
+      "priority": 0,
+      "phrases": ["menu", "help", "hello", "hi", "namaste", "namaskar", "start", "मदद", "मदत", "नमस्ते", "नमस्कार"]
+    }
+  ]
+}

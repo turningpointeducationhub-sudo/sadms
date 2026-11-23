@@ -1,0 +1,28 @@
+PASS  installed backend files = package (6)
+PASS  whole live src/ = expected after P28c (100 files; differences: 0)
+PASS  installed files readable by the web server (mode o+r; unreadable: 0)
+INFO  modes of the installed files:  87 644;
+PASS  no staging leftovers (*.p28c.tmp: 0)
+PASS  public_html/index.php unchanged (52bb17d4…)
+PASS  live index.html = P28c 107f28e4845a0d35…
+PASS  no previously deployed public_html file removed (0)
+PASS  orders                       before 2096, now 2096 (may only grow through normal use)
+PASS  invoices                     before 1864, now 1864 (may only grow through normal use)
+PASS  order_items                  before 5314, now 5314 (may only grow through normal use)
+PASS  payments                     before 5, now 5 (may only grow through normal use)
+PASS  credit_notes                 before 0, now 0 (may only grow through normal use)
+PASS  stock_movements              before 5219, now 5219 (may only grow through normal use)
+PASS  delivery_rejection_returns   before 0, now 0 (may only grow through normal use)
+PASS  trip_return_expectations     before 0, now 0 (may only grow through normal use)
+PASS  schema_migrations            before 31, now 32 (must be before + 1 (M13))
+PASS  M13 present: 6 tables, trigger after trg_drr_source_id, RETURN_CORRECTION type, ledger row
+PASS  P28b control row unchanged (2026-10-18 04:40:03.111 / ACTIVE / DISABLED)
+PASS  existing return records unchanged (0 of 0), none given a shortage
+PASS  HTTP GET / -> 200, body = index.html 107f28e4845a0d35…
+PASS  HTTP GET of entry files + every new asset (65): 200 with the package's bytes (failures: 0)
+PASS  HTTP new P28c route without sign-in -> 401 (registered, protected) [401]
+INFO  superseded rollback tools to retire: 1 · problems: 0 (dry run — rerun with --apply) — retire in step 8
+----
+SERVER CHECK: ALL PASS
+exit=0
+09:44:04

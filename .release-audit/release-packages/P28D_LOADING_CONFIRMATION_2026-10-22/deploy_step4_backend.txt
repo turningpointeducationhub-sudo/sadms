@@ -1,0 +1,15 @@
+start 19:19:14 UTC
+loading gate ON at 2026-10-22 19:19:15.725 UTC (database-enforced from now on)
+installed src/Domain/TripLoadingService.php 19:19:15Z
+installed src/Http/Controllers/TripLoadingController.php 19:19:15Z
+installed src/Domain/OrderService.php 19:19:15Z
+installed src/Domain/VehiclePlanService.php 19:19:15Z
+installed src/Domain/TripStockReconciliationService.php 19:19:15Z
+installed src/Http/Controllers/TripStockReconciliationController.php 19:19:15Z
+installed src/Http/Controllers/VehiclePlanController.php 19:19:15Z
+installed src/routes.php 19:19:15Z
+installed files = package (mode 644)
+waiting until the web server answers with the new code (PHP opcache revalidation)…
+new code answering after 1 s · bypass windows: 0 (must be 0)
+exit=0
+end 19:19:16 UTC

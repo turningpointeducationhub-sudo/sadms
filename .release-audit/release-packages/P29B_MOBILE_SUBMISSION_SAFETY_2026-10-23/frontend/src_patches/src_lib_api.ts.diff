@@ -1,0 +1,94 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P29a_shop_selector_all_retailers/tree/apps/web/src/lib/api.ts	2026-08-30 15:42:11
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P29b_mobile_submission_safety/tree/apps/web/src/lib/api.ts	2026-10-23 16:01:51
+@@ -150,9 +150,39 @@
+   return config;
+ });
+ 
+-api.interceptors.response.use(
+-  (response) => response,
++/**
++ * P29b — whether this server has said it recognises submission keys (header `X-SADMS-Submission-Keys: 1`, sent by the
++ * retailer list/options and the order/retailer create endpoints). Only then may a failed save say "tapping again is safe".
++ * Held for this page load only: after a reload the first list request establishes it again, so a server rolled back to a
++ * version without the protection is never described as having it.
++ */
++let submissionKeysConfirmed = false;
++
++export function serverConfirmsSubmissionKeys(): boolean {
++  return submissionKeysConfirmed;
++}
++
++/** Test hook: forget the confirmation (as after a page reload). */
++export function resetSubmissionKeySupport(): void {
++  submissionKeysConfirmed = false;
++}
++
++/** Reads the capability header from a response's headers (AxiosHeaders or a plain object). */
++export function noteCapabilities(headers: unknown): void {
++  const h = headers as { get?: (k: string) => unknown; [k: string]: unknown } | undefined;
++  const value = typeof h?.get === 'function' ? h.get('x-sadms-submission-keys') : h?.['x-sadms-submission-keys'];
++  if (value === '1' || value === 1) submissionKeysConfirmed = true;
++}
++
++api.interceptors.response.use(
++  (response) => {
++    noteCapabilities(response.headers);
++
++    return response;
++  },
+   async (error: AxiosError<{ error?: { code: string; message: string } }>) => {
++    noteCapabilities(error.response?.headers);
++
+     const original = error.config as InternalAxiosRequestConfig & { _retried?: boolean };
+ 
+     if (error.response?.status === 401 && original && !original._retried && !isAuthUrl(original.url)) {
+@@ -259,9 +289,49 @@
+   }
+ 
+   return { message: error instanceof Error ? error.message : 'Something went wrong.' };
++}
++
++/** The API's error code (e.g. `SUBMISSION_KEY_REUSED`), when the server answered with one. */
++export function apiErrorCode(error: unknown): string | undefined {
++  if (error instanceof ApiError) return error.code;
++  if (axios.isAxiosError(error)) {
++    return (error.response?.data as { error?: { code?: string } } | undefined)?.error?.code;
++  }
++
++  return undefined;
+ }
+ 
+ /**
++ * P29b — the message for a failed save from a form that sends a submission key (lib/submissionKey.ts).
++ *
++ * A refusal the person can act on — session expired, not permitted, a field to correct, out of stock — keeps the
++ * server's own words. A lost or failed answer (no connection, timeout, server error) is different: the save may or
++ * may not have happened, so the message says exactly that, and — only when this server has confirmed the protection —
++ * that tapping again is safe: the server answers a repeat of a saved submission with the saved record.
++ */
++export function submitErrorMessage(error: unknown, retryLabel: string, listName: string): string {
++  if (axios.isAxiosError(error)) {
++    const status = error.response?.status;
++
++    if (!error.response || error.code === 'ECONNABORTED' || (status !== undefined && status >= 500)) {
++      const cause = error.code === 'ECONNABORTED'
++        ? 'The server took too long to answer'
++        : !error.response
++          ? 'No connection to the server'
++          : 'The server had a problem';
++
++      // "Safe to tap again" only when this server has confirmed it recognises submission keys (see above).
++      return serverConfirmsSubmissionKeys()
++        ? `${cause}, so it is not certain whether this was saved. Tap "${retryLabel}" again when you have signal — `
++          + 'if it was already saved, SADMS shows it instead of saving it twice.'
++        : `${cause}, so it is not certain whether this was saved. Check the ${listName} list before entering it again.`;
++    }
++  }
++
++  return parseApiError(error).message;
++}
++
++/**
+  * Turn a stored image reference into something an <img> can load.
+  *
+  * Uploads are stored as an API-relative path (`/files/2026/08/<uuid>.jpg`)

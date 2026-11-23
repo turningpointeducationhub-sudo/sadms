@@ -1,0 +1,18 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28b1_trip_product_status_label/tree/apps/api-php/src/routes.php	2026-10-13 19:39:54
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28c_shortage_loss_signoff/tree/apps/api-php/src/routes.php	2026-10-19 10:10:03
+@@ -169,6 +169,15 @@
+ // delivery_rejection_returns, products.stock_qty + stock_movements (saleable only), the return_status display cache and
+ // audit_logs; never invoices, payments, credit notes or order status.
+ $router->post('/vehicle-plans/{id}/stock-reconciliation/receipts', [new TripStockReconciliationController(), 'receipt'], ['SUPER_ADMIN']);
++// P28c — shortages, loss approval, damaged decisions, linked loss recovery, corrections, sign-off / reopen (Super Admin).
++$router->post('/vehicle-plans/{id}/stock-reconciliation/shortages', [new TripStockReconciliationController(), 'declareShortage'], ['SUPER_ADMIN']);
++$router->post('/vehicle-plans/{id}/stock-reconciliation/shortages/{shortageId}/withdraw', [new TripStockReconciliationController(), 'withdrawShortage'], ['SUPER_ADMIN']);
++$router->post('/vehicle-plans/{id}/stock-reconciliation/losses', [new TripStockReconciliationController(), 'approveLoss'], ['SUPER_ADMIN']);
++$router->post('/vehicle-plans/{id}/stock-reconciliation/damaged-decisions', [new TripStockReconciliationController(), 'damagedDecision'], ['SUPER_ADMIN']);
++$router->post('/vehicle-plans/{id}/stock-reconciliation/recoveries', [new TripStockReconciliationController(), 'recovery'], ['SUPER_ADMIN']);
++$router->post('/vehicle-plans/{id}/stock-reconciliation/corrections', [new TripStockReconciliationController(), 'correction'], ['SUPER_ADMIN']);
++$router->post('/vehicle-plans/{id}/stock-reconciliation/sign-off', [new TripStockReconciliationController(), 'signOff'], ['SUPER_ADMIN']);
++$router->post('/vehicle-plans/{id}/stock-reconciliation/reopen', [new TripStockReconciliationController(), 'reopen'], ['SUPER_ADMIN']);
+ 
+ // ---- Driver Portal (Vehicle Planning Phase 5D read + Phase 6B delivery
+ // actions) ---------------------------------------------------------------

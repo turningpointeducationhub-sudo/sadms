@@ -1,0 +1,142 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P32_today_bookings_cards/tree/apps/web/src/components/retailers/retailerFields.ts	2026-09-01 23:10:56
++++ src/components/retailers/retailerFields.ts	2026-10-25 18:51:44
+@@ -1,4 +1,5 @@
+ import type { FormFieldConfig } from '@/components/forms/ResourceForm';
++import { type MessageKey, translate } from '@/i18n';
+ 
+ /**
+  * Single source of truth for the retailer form's field list — shared by
+@@ -7,10 +8,15 @@
+  * in the app, never two that could quietly drift apart.
+  */
+ 
+-export const SHOP_TYPES = [
+-  'kirana', 'supermarket', 'wholesaler', 'pharmacy', 'cosmetics', 'stationery', 'hotel', 'other',
+-].map((value) => ({ value, label: value.charAt(0).toUpperCase() + value.slice(1) }));
++const SHOP_TYPE_VALUES = ['kirana', 'supermarket', 'wholesaler', 'pharmacy', 'cosmetics', 'stationery', 'hotel', 'other'] as const;
+ 
++/** P30 — labels in the interface language; the stored values (kirana, …) never change. */
++export function shopTypes(t: (key: MessageKey) => string = translate) {
++  return SHOP_TYPE_VALUES.map((value) => ({ value, label: t(`shopType.${value}` as MessageKey) }));
++}
++
++export const SHOP_TYPES = shopTypes();
++
+ /**
+  * Matches production's existing convention exactly ("Pune", not
+  * "Pune City" or a lowercase variant — confirmed against live retailer
+@@ -22,13 +28,21 @@
+   { value: 'PCMC', label: 'PCMC' },
+ ];
+ 
++/** P30 — city names shown in the interface language; the stored value stays 'Pune' / 'PCMC'. */
++function cityOptions(t: (key: MessageKey) => string) {
++  return [{ value: 'Pune', label: t('city.pune') }, { value: 'PCMC', label: 'PCMC' }];
++}
++
+ export function buildRetailerFields({
+   isExecutive,
+   isCreating,
+   executiveOptions,
+   beatOptions,
+   allowedBeatOptions,
++  t = translate,
+ }: {
++  /** P30 — labels in the interface language (useT() from the form's page). */
++  t?: (key: MessageKey) => string;
+   isExecutive: boolean;
+   isCreating: boolean;
+   executiveOptions: Array<{ value: string; label: string }>;
+@@ -37,6 +51,12 @@
+       the shared My Beat Today state) — never every company beat. */
+   allowedBeatOptions: Array<{ value: string; label: string }>;
+ }): FormFieldConfig[] {
++  const assignment = t('rf.section.assignment');
++  const shop = t('rf.section.shop');
++  const statutory = t('rf.section.statutory');
++  const address = t('rf.section.address');
++  const terms = t('rf.section.terms');
++
+   return [
+     // Assignment leads the form (client request: Salesperson + Beat/route
+     // are the first thing entered, ahead of shop details) — same field
+@@ -48,12 +68,12 @@
+     // An executive's shops are always their own; the server enforces it too
+     // (RetailerController::store forces salesExecutiveId server-side for a
+     // non-admin caller regardless of what — if anything — this sends).
+-    { name: 'salesExecutiveId', label: 'Salesperson', type: 'select', section: 'Assignment',
+-      emptyLabel: 'Unassigned', options: executiveOptions, visible: () => !isExecutive },
++    { name: 'salesExecutiveId', label: t('rf.salesperson'), type: 'select', section: assignment,
++      emptyLabel: t('rf.unassigned'), options: executiveOptions, visible: () => !isExecutive },
+     // span: 2 (1 + 2 = 3) fills the lg row exactly, same trick Shop
+     // name/Owner name already use — no bare trailing grid cell.
+-    { name: 'routeId', label: 'Beat / route', type: 'select', span: 2, section: 'Assignment',
+-      emptyLabel: 'Not on a beat', options: beatOptions, visible: () => !isExecutive },
++    { name: 'routeId', label: t('rf.beatRoute'), type: 'select', span: 2, section: assignment,
++      emptyLabel: t('rf.notOnBeat'), options: beatOptions, visible: () => !isExecutive },
+ 
+     /*
+      * Sales Executive, creating only: their own allotted beats, never the
+@@ -65,38 +85,38 @@
+      * Deliberately excluded from edit — an existing retailer's beat is not
+      * touched by this change, same as it wasn't before.
+      */
+-    { name: 'routeId', label: 'Beat', type: 'select', required: true, span: 'full', section: 'Assignment',
+-      emptyLabel: 'Select a beat…', options: allowedBeatOptions, visible: () => isExecutive && isCreating },
++    { name: 'routeId', label: t('rf.beat'), type: 'select', required: true, span: 'full', section: assignment,
++      emptyLabel: t('rf.selectBeat'), options: allowedBeatOptions, visible: () => isExecutive && isCreating },
+ 
+-    { name: 'shopName', label: 'Shop name', required: true, maxLength: 160, span: 2, section: 'Shop' },
+-    { name: 'ownerName', label: 'Owner name', maxLength: 120, section: 'Shop' },
+-    { name: 'phone', label: 'Mobile number', type: 'tel', required: true, maxLength: 10, section: 'Shop',
+-      hint: '10 digits, starting 6–9.' },
+-    { name: 'shopType', label: 'Shop type', type: 'select', options: SHOP_TYPES, section: 'Shop' },
++    { name: 'shopName', label: t('rf.shopName'), required: true, maxLength: 160, span: 2, section: shop },
++    { name: 'ownerName', label: t('rf.ownerName'), maxLength: 120, section: shop },
++    { name: 'phone', label: t('rf.mobile'), type: 'tel', required: true, maxLength: 10, section: shop,
++      hint: t('rf.mobileHint') },
++    { name: 'shopType', label: t('rf.shopType'), type: 'select', options: shopTypes(t), section: shop },
+ 
+-    { name: 'gstin', label: 'GSTIN', maxLength: 15, uppercase: true, section: 'Statutory',
+-      hint: 'Validated including the check digit. Leave blank if unregistered.' },
++    { name: 'gstin', label: 'GSTIN', maxLength: 15, uppercase: true, section: statutory,
++      hint: t('rf.gstinHint') },
+ 
+     // Address is create-only in the full RetailersPage form (the API exposes
+     // a separate /retailers/:id/addresses endpoint for edits — see that
+     // page's own note on this), and unconditionally shown here since this
+     // component is always in create mode.
+-    { name: 'address.addressLine1', label: 'Address line 1', required: true, maxLength: 191, span: 2,
+-      section: 'Address', visible: () => isCreating },
+-    { name: 'address.city', label: 'City', type: 'select', required: true, span: 2,
+-      section: 'Address', visible: () => isCreating, options: CITY_OPTIONS },
++    { name: 'address.addressLine1', label: t('rf.addressLine1'), required: true, maxLength: 191, span: 2,
++      section: address, visible: () => isCreating },
++    { name: 'address.city', label: t('rf.city'), type: 'select', required: true, span: 2,
++      section: address, visible: () => isCreating, options: cityOptions(t) },
+ 
+-    { name: 'creditLimit', label: 'Credit limit (₹)', type: 'number', min: 0, step: '0.01',
+-      section: 'Terms', visible: () => !isExecutive },
+-    { name: 'creditDays', label: 'Credit days', type: 'number', min: 0, max: 365, step: '1',
+-      section: 'Terms', visible: () => !isExecutive },
+-    { name: 'allowDirectOrdering', label: 'Enable retailer portal login', type: 'checkbox',
+-      section: 'Terms', visible: () => !isExecutive,
+-      hint: 'Requires an email address and a portal password.' },
+-    { name: 'portalPassword', label: 'Portal password', type: 'password',
+-      section: 'Terms',
++    { name: 'creditLimit', label: t('rf.creditLimit'), type: 'number', min: 0, step: '0.01',
++      section: terms, visible: () => !isExecutive },
++    { name: 'creditDays', label: t('rf.creditDays'), type: 'number', min: 0, max: 365, step: '1',
++      section: terms, visible: () => !isExecutive },
++    { name: 'allowDirectOrdering', label: t('rf.portal'), type: 'checkbox',
++      section: terms, visible: () => !isExecutive,
++      hint: t('rf.portalHint') },
++    { name: 'portalPassword', label: t('rf.portalPassword'), type: 'password',
++      section: terms,
+       visible: (values) => !isExecutive && Boolean(values.allowDirectOrdering) && isCreating,
+-      hint: 'At least 10 characters. Hand it over in person.' },
+-    { name: 'isActive', label: 'Active', type: 'checkbox', section: 'Terms' },
++      hint: t('rf.portalPasswordHint') },
++    { name: 'isActive', label: t('rf.active'), type: 'checkbox', section: terms },
+   ];
+ }

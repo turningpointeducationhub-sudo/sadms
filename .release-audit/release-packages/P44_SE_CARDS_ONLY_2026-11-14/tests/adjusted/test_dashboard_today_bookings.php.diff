@@ -1,0 +1,35 @@
+--- work/P37_vehicle_plan_filters_invoices_vehicle_summary/tree/apps/api-php/test_dashboard_today_bookings.php	2026-10-25 18:51:33
++++ work/P44_se_cards_only/tree/apps/api-php/test_dashboard_today_bookings.php	2026-11-14 17:54:14
+@@ -203,13 +203,17 @@
+         assertSame($b, $a, "$context — listed order ids (perPage $perPage, each once)");
+     }
+ }
++function Clock_range(): array { return \App\Support\Clock::businessDayRangeUtc((new DateTimeImmutable('now', new DateTimeZone('Asia/Kolkata')))->format('Y-m-d')); }
+ function idsIn(array $ids): string { return implode(',', array_fill(0, count($ids), '?')); }
+ 
+ $ist = new DateTimeZone('Asia/Kolkata');
+ $todayIst = (new DateTimeImmutable('now', $ist))->format('Y-m-d');
+ $istStart = new DateTimeImmutable($todayIst . ' 00:00:00', $ist);
+ // "Booked now" orders are moved to 11:00 IST today, so the run does not depend on what time of day it executes.
+-$todayAt = static fn (string $id) => bookedAt($id, $istStart->modify('+11 hours'));
++// P43: each fixture order gets its own millisecond. Identical instants make the unchanged list's ORDER BY order_date tie, and
++// MySQL 9 (local rig) then pages ties unstably (sums differ run to run, in the unmodified baseline too). Production has ms precision.
++$tick = 0;
++$todayAt = static function (string $id) use ($istStart, &$tick) { bookedAt($id, $istStart->modify('+11 hours')->modify('+' . (++$tick * 7) . ' milliseconds')); };
+ $booked = [];      // salesperson bookings today: what the cards must count
+ $notBooked = [];   // today's orders that are NOT salesperson bookings
+ 
+@@ -351,8 +355,11 @@
+ });
+ 
+ check('13. permissions: todayBookings is null for executives; RETAILER cannot read the summary; executive list stays scoped', function () use (&$booked, $todayIst) {
+-    assertSame(null, summary('se1')['todayBookings'], 'se1');
+-    assertSame(null, summary('seT2')['todayBookings'], 'seT2');
++    // P43: an executive now gets ONLY their own bookings under the same key (see test_dashboard_se_bookings.php); never the company total.
++    $se1Own = (int) Database::scalar("SELECT COUNT(*) FROM orders WHERE tenant_id = ? AND placed_by_user_id = ? AND source = 'SALES_EXECUTIVE' AND deleted_at IS NULL AND order_date >= ? AND order_date < ?", [T, SE1_USER, ...Clock_range()]);
++    assertSame($se1Own, summary('se1')['todayBookings']['orders'], 'se1 sees only their own bookings, not the company total');
++    $t2Own = (int) Database::scalar("SELECT COUNT(*) FROM orders WHERE tenant_id = ? AND placed_by_user_id = ? AND source = 'SALES_EXECUTIVE' AND deleted_at IS NULL AND order_date >= ? AND order_date < ?", [T2, SE_T2_USER, ...Clock_range()]);
++    assertSame($t2Own, summary('seT2')['todayBookings']['orders'], 'seT2 sees only their own (none of this company\'s)');
+     assertSame(403, http('ret', 'GET', '/dashboard/summary')[0], 'retailer refused');
+     [$meta, $ids] = listAll('se1', $todayIst);
+     $own = (int) Database::scalar('SELECT COUNT(*) FROM orders WHERE id IN (' . idsIn($booked) . ') AND sales_executive_id = ?', [...$booked, SE1]);

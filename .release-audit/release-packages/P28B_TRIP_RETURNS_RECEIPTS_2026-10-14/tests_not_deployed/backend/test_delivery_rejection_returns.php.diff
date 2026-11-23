@@ -1,0 +1,24 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/api-php/test_delivery_rejection_returns.php	2026-09-17 21:43:17
++++ test_delivery_rejection_returns.php	2026-10-14 02:08:49
+@@ -105,16 +105,18 @@
+     $uniqueColumns = Database::select(
+         "SELECT COLUMN_NAME FROM information_schema.STATISTICS
+           WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'delivery_rejection_returns'
+-            AND NON_UNIQUE = 0 AND INDEX_NAME = 'uq_drr_idempotency'
++            AND NON_UNIQUE = 0 AND INDEX_NAME = 'uq_drr_idem_source'
+           ORDER BY SEQ_IN_INDEX ASC"
+     );
+-    assertSame(['tenant_id', 'idempotency_key', 'delivery_event_item_id'], array_column($uniqueColumns, 'COLUMN_NAME'), 'composite unique columns');
++    // P28b (M12): one record source (attempt line OR expected return) and the disposition join the key, so one receipt
++    // can record saleable and damaged quantity of the same line; still a strict superset of the 7F1 uniqueness.
++    assertSame(['tenant_id', 'idempotency_key', 'source_id', 'disposition'], array_column($uniqueColumns, 'COLUMN_NAME'), 'composite unique columns');
+ 
+     $fkCount = (int) Database::scalar(
+         "SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE
+           WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'delivery_rejection_returns' AND REFERENCED_TABLE_NAME IS NOT NULL"
+     );
+-    assertSame(8, $fkCount, 'expected exactly 8 foreign keys (tenant, order, order_item, event_item, product, actor, stock_movement, reversed_by)');
++    assertSame(10, $fkCount, 'expected exactly 10 foreign keys (tenant, order, order_item, event_item, product, actor, stock_movement, reversed_by; P28b: expectation, receiving_godown)');
+ });
+ 
+ check('D. delivery_return_reconsumptions — columns, FKs present, no idempotency columns', function () {

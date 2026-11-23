@@ -3,6 +3,7 @@ import { cva, type VariantProps } from 'class-variance-authority';
 import { AlertCircle, ChevronLeft, ChevronRight, Loader2, SearchX } from 'lucide-react';
 import * as React from 'react';
 import { cn } from '@/lib/utils';
+import { translate, useT } from '@/i18n';
 
 /**
  * Shared UI primitives.
@@ -67,7 +68,16 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         disabled={disabled || loading}
         {...props}
       >
-        {loading && <Loader2 className="animate-spin" aria-hidden />}
+        {/*
+          P30 — the spinner is always in the button and only shown/hidden. Inserting it on "loading" put a new node in
+          front of the label's text node; when a browser had translated the page that text node was no longer there
+          and the insert failed, crashing the screen at Sign in / Create retailer / Place order (reproduced). With
+          nothing inserted or removed, a translated label cannot break it. asChild (Slot: exactly one child) keeps the
+          previous behaviour.
+        */}
+        {asChild
+          ? loading && <Loader2 className="animate-spin" aria-hidden />
+          : <Loader2 className={cn('animate-spin', !loading && 'hidden')} aria-hidden data-button-spinner="" />}
         {children}
       </Comp>
     );
@@ -228,11 +238,13 @@ export function Spinner({ className }: { className?: string }) {
   return <Loader2 className={cn('size-4 animate-spin text-muted-foreground', className)} aria-hidden />;
 }
 
-export function LoadingBlock({ label = 'Loading…' }: { label?: string }) {
+export function LoadingBlock({ label }: { label?: string }) {
+  const t = useT();
+
   return (
     <div className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
       <Spinner />
-      {label}
+      {label ?? t('common.loading')}
     </div>
   );
 }
@@ -265,16 +277,18 @@ export function EmptyState({
 }
 
 export function ErrorState({ message, onRetry }: { message: string; onRetry?: () => void }) {
+  const t = useT();
+
   return (
     <div className="flex flex-col items-center justify-center gap-3 px-6 py-14 text-center">
       <AlertCircle className="size-8 text-destructive" />
       <div>
-        <p className="font-medium text-foreground">Something went wrong</p>
+        <p className="font-medium text-foreground">{t('common.somethingWrong')}</p>
         <p className="mt-1 max-w-md text-sm text-muted-foreground">{message}</p>
       </div>
       {onRetry && (
         <Button variant="outline" size="sm" onClick={onRetry}>
-          Try again
+          {t('common.tryAgain')}
         </Button>
       )}
     </div>
@@ -340,7 +354,7 @@ export function DataTable<T>({
   }
 
   if (rows.length === 0) {
-    return <>{empty ?? <EmptyState title="No records found" description="Try adjusting your filters." />}</>;
+    return <>{empty ?? <EmptyState title={translate('common.noRecordsFound')} description={translate('common.tryFilters')} />}</>;
   }
 
   return (
@@ -431,16 +445,16 @@ export function Pagination({
   const from = total === 0 ? 0 : (page - 1) * perPage + 1;
   const to = Math.min(page * perPage, total);
 
+  const t = useT();
+
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
       <p className="text-xs text-muted-foreground">
         {total === 0 ? (
-          'No records'
+          t('common.noRecords')
         ) : (
           <>
-            Showing <span className="font-medium text-foreground">{from.toLocaleString('en-IN')}</span>–
-            <span className="font-medium text-foreground">{to.toLocaleString('en-IN')}</span> of{' '}
-            <span className="font-medium text-foreground">{total.toLocaleString('en-IN')}</span>
+            {t('common.showingRange', { from: from.toLocaleString('en-IN'), to: to.toLocaleString('en-IN'), total: total.toLocaleString('en-IN') })}
           </>
         )}
       </p>
@@ -452,19 +466,19 @@ export function Pagination({
             size="icon"
             disabled={page <= 1}
             onClick={() => onPageChange(page - 1)}
-            aria-label="Previous page"
+            aria-label={t('common.previousPage')}
           >
             <ChevronLeft />
           </Button>
           <span className="px-3 text-xs text-muted-foreground">
-            Page <span className="font-medium text-foreground">{page}</span> of {totalPages}
+            {t('common.pageOf', { page, pages: totalPages })}
           </span>
           <Button
             variant="outline"
             size="icon"
             disabled={page >= totalPages}
             onClick={() => onPageChange(page + 1)}
-            aria-label="Next page"
+            aria-label={t('common.nextPage')}
           >
             <ChevronRight />
           </Button>
@@ -558,6 +572,7 @@ export function StatCard({
   index = 0,
   wrapLabel,
   wrapValue,
+  wrapHint,
 }: {
   label: string;
   value: React.ReactNode;
@@ -588,6 +603,10 @@ export function StatCard({
    *  oversized before there is room for it — every other caller keeps the
    *  flat 27px it has today. */
   wrapValue?: boolean;
+  /** Same opt-in-only contract as wrapLabel, for the hint line (P24: the
+   *  executive's "Today's Approved Sales" explanation must stay readable on
+   *  a phone rather than end in an ellipsis). */
+  wrapHint?: boolean;
 }) {
   const styles = STAT_TONES[tone];
 
@@ -626,7 +645,11 @@ export function StatCard({
             </div>
           )}
 
-          {hint && <p className="mt-1 truncate text-xs text-muted-foreground">{hint}</p>}
+          {hint && (
+            <p className={cn('mt-1 text-xs text-muted-foreground', wrapHint ? 'whitespace-normal break-words' : 'truncate')}>
+              {hint}
+            </p>
+          )}
         </div>
 
         {icon && (

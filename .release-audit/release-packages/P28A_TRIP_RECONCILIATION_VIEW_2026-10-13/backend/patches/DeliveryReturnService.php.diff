@@ -1,0 +1,74 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28_trip_stock_reconciliation_design/baseline_tree/apps/api-php/src/Domain/DeliveryReturnService.php	2026-10-12 12:24:58
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/api-php/src/Domain/DeliveryReturnService.php	2026-10-13 19:26:46
+@@ -152,7 +152,10 @@
+             // order ownership gate: an id from a different order or tenant
+             // simply produces no row here.
+             $ownedRows = Database::select(
+-                "SELECT dei.id, dei.order_item_id, dei.rejected_qty, dei.return_status, oi.product_id
++                "SELECT dei.id, dei.order_item_id, dei.rejected_qty, dei.return_status, oi.product_id,
++                        oi.product_name, oi.unit_code,
++                        (SELECT MIN(u.decimal_places) FROM units u
++                          WHERE u.tenant_id = de.tenant_id AND u.code = oi.unit_code AND u.deleted_at IS NULL) AS decimal_places
+                    FROM delivery_event_items dei
+                    JOIN delivery_events de ON de.id = dei.delivery_event_id
+                    JOIN order_items oi ON oi.id = dei.order_item_id
+@@ -178,9 +181,11 @@
+             $hasAnyFact = [];
+             $activeReturnedByEventItem = [];
+             $hasPriorActiveRestockByEventItem = [];
++            $activeFactQtys = []; // P28a — kept to recognise a legacy fractional record (see the whole-unit rule below)
+             foreach ($factRows as $row) {
+                 $hasAnyFact[$row['delivery_event_item_id']] = true;
+                 if ($row['reversed_at'] === null) {
++                    $activeFactQtys[$row['delivery_event_item_id']][] = (string) $row['returned_qty'];
+                     $activeReturnedByEventItem[$row['delivery_event_item_id']] = Money::add(
+                         $activeReturnedByEventItem[$row['delivery_event_item_id']] ?? '0',
+                         (string) $row['returned_qty']
+@@ -233,6 +238,26 @@
+                     throw HttpException::businessRule('items',
+                         'Delivery event item ' . $eventItemId . ': requested return ' . $item['returnQty']
+                         . ' exceeds pending ' . $pendingBefore . '.');
++                }
++
++                // P28a — the same whole-unit rule the driver's Delivered screen already applies
++                // (DriverPortalService::resolveOutcomeQuantities(): units.decimal_places, default 3, capped 0..3): a
++                // BAG/PCS line is returned in whole units only, KG to at most 3 decimals. Checked after the
++                // idempotent-replay lookup above, so a retry of a request recorded before this rule still replays.
++                // One narrow exception, so no older record is stranded: the EXACT remaining pending quantity is
++                // accepted only when existing records for this same attempt line already break the rule — the
++                // pending figure itself is fractional AND either the rejected quantity or an active return record of
++                // this line is fractional (e.g. 1.5 BAG left after a 0.5 BAG return recorded before this rule). A new
++                // fractional BAG/PCS return on a clean line is always refused. Existing records are never modified.
++                $decimals = $owned['decimal_places'] === null ? 3 : max(0, min(3, (int) $owned['decimal_places']));
++                if (!self::fitsUnitDecimals($item['returnQty'], $decimals)) {
++                    $legacyFractional = !self::fitsUnitDecimals($pendingBefore, $decimals)
++                        && (!self::fitsUnitDecimals($rejectedQty, $decimals)
++                            || array_filter($activeFactQtys[$eventItemId] ?? [], static fn (string $q): bool => !self::fitsUnitDecimals($q, $decimals)) !== []);
++                    if (!$legacyFractional || Money::compare($item['returnQty'], $pendingBefore) !== 0) {
++                        throw HttpException::validation(['items' => [$owned['product_name'] . ' is counted in ' . $owned['unit_code']
++                            . ($decimals === 0 ? ' — whole numbers only.' : ' — at most ' . $decimals . ' decimal places.')]]);
++                    }
+                 }
+ 
+                 $pendingAfter = Money::sub($pendingBefore, $item['returnQty']);
+@@ -530,5 +555,20 @@
+         }
+ 
+         return $total;
++    }
++
++    /**
++     * P28a — true when $qty has no more significant decimals than the unit allows (trailing zeros ignored). A narrow
++     * duplicate of TripStockReconciliationService::fitsDecimals(), kept local so this file depends on no new class
++     * (the codebase's own small-duplication convention between services).
++     */
++    private static function fitsUnitDecimals(string $qty, int $decimals): bool
++    {
++        $qty = trim($qty);
++        if (!str_contains($qty, '.')) {
++            return true;
++        }
++
++        return strlen(rtrim(substr($qty, strpos($qty, '.') + 1), '0')) <= $decimals;
+     }
+ }

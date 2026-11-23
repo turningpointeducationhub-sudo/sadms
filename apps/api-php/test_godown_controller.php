@@ -388,7 +388,7 @@ check('26. PLANNED freezes the whole plan, including godown (409, not a silent n
     gdSeedBase();
     gdSetAdmin();
     $ret = gdSeedRetailer('r0000000-0000-0000-0000-000000000038');
-    $order = gdSeedOrder('a0000000-0000-0000-0000-000000000038', $ret['id'], null, ['status' => 'APPROVED']);
+    $order = gdSeedOrder('a0000000-0000-0000-0000-000000000038', $ret['id'], null, ['status' => 'PACKED']);
     $g1 = gdSeedGodown('f0000000-0000-0000-0000-000000000038');
     $g2 = gdSeedGodown('f0000000-0000-0000-0000-000000000039');
     $created = gdHttp('POST', '/vehicle-plans', ['planDate' => '2026-09-10', 'vehicleId' => GD_VEHICLE_1, 'godownId' => $g1['id'], 'orderIds' => [$order['id']]]);

@@ -1,0 +1,65 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P29_shop_order_report/tree/apps/web/test/ShopOrderReportPage.test.tsx	2026-10-23 01:01:12
++++ ShopOrderReportPage.test.tsx	2026-10-23 09:22:59
+@@ -23,6 +23,15 @@
+ const SHOP = { id: 'c0000000-0000-4000-8000-000000000001', name: 'ABC Kirana', code: 'ABC-01', ownerName: 'R. Test', isActive: true, isDeleted: false };
+ const SHOP2 = { ...SHOP, id: 'c0000000-0000-4000-8000-000000000002', code: 'ABC-02' };
+ 
++/** The shop endpoint: lookup by id → array (P29 contract); with page → one alphabetical page with the total (P29a). */
++function shopsApi(params: Record<string, unknown> | undefined, all = [SHOP, SHOP2]) {
++  if (params?.shopId) return Promise.resolve(all.filter((x) => x.id === params.shopId));
++  const q = String(params?.search ?? '').toLowerCase();
++  const hits = all.filter((x) => !q || `${x.name} ${x.code} ${x.ownerName ?? ''}`.toLowerCase().includes(q));
++  const page = Number(params?.page ?? 1); const perPage = Number(params?.perPage ?? 50);
++  return Promise.resolve({ items: hits.slice((page - 1) * perPage, page * perPage), total: hits.length, page, perPage, totalPages: Math.max(1, Math.ceil(hits.length / perPage)), search: q });
++}
++
+ function report(overrides: Record<string, unknown> = {}) {
+   return {
+     filter: { shop: SHOP, from: '2026-10-01', to: '2026-10-22', month: null, statuses: [], periodLabel: '01 Oct 2026 to 22 Oct 2026', statusLabel: 'All statuses' },
+@@ -81,9 +90,7 @@
+ beforeEach(() => {
+   apiGet.mockReset();
+   apiGet.mockImplementation((url: string, params?: Record<string, unknown>) => {
+-    if (url === '/reports/shop-orders/shops') {
+-      return Promise.resolve(params?.shopId ? [SHOP, SHOP2].filter((x) => x.id === params.shopId) : [SHOP, SHOP2]);
+-    }
++    if (url === '/reports/shop-orders/shops') return shopsApi(params);
+     return Promise.resolve(report());
+   });
+   vi.mocked(toast.error).mockReset();
+@@ -94,7 +101,7 @@
+   await user.click(screen.getByPlaceholderText('Search shop name, code or owner'));
+   await user.type(screen.getByPlaceholderText('Search shop name, code or owner'), 'ABC');
+   const option = await within(await screen.findByRole('listbox')).findByRole('option', { name: new RegExp(code) });
+-  fireEvent.mouseDown(option);
++  fireEvent.click(option);
+ }
+ 
+ describe('periodQuery / businessToday', () => {
+@@ -127,7 +134,7 @@
+     await user.click(screen.getByPlaceholderText('Search shop name, code or owner'));
+     const options = await within(await screen.findByRole('listbox')).findAllByRole('option');
+     expect(options.map((o) => o.textContent)).toEqual([expect.stringContaining('ABC-01'), expect.stringContaining('ABC-02')]);
+-    fireEvent.mouseDown(options[1]);
++    fireEvent.click(options[1]);
+     await user.click(screen.getByRole('button', { name: 'Apply Filters' }));
+     await waitFor(() => expect(reportCalls().length).toBeGreaterThan(0));
+     const params = reportCalls().at(-1)![1] as Record<string, unknown>;
+@@ -184,7 +191,7 @@
+   });
+ 
+   it('empty state when the shop has no orders; details download disabled', async () => {
+-    apiGet.mockImplementation((url: string) => (url === '/reports/shop-orders/shops' ? Promise.resolve([SHOP]) : Promise.resolve(report({
++    apiGet.mockImplementation((url: string, params?: Record<string, unknown>) => (url === '/reports/shop-orders/shops' ? shopsApi(params, [SHOP]) : Promise.resolve(report({
+       summary: { ...report().summary, totalOrders: 0, byStatus: [], valuedOrders: 0, orderValue: '0.00', cancelledOrders: 0, cancelledValue: '0.00', quantityByUnit: [] },
+       orders: { items: [], total: 0, page: 1, perPage: 25, totalPages: 1 },
+     }))));
+@@ -204,7 +211,7 @@
+     const user = userEvent.setup();
+     const { ApiError } = await import('@/lib/api');
+     apiGet.mockImplementation((url: string, params?: Record<string, unknown>) => {
+-      if (url === '/reports/shop-orders/shops') return Promise.resolve([SHOP, SHOP2].filter((x) => !params?.shopId || x.id === params.shopId));
++      if (url === '/reports/shop-orders/shops') return shopsApi(params);
+       if (params?.from === '2024-01-01') {
+         return Promise.reject(new ApiError({ code: 'VALIDATION_ERROR', message: 'The submitted data is invalid.', details: { to: ['Choose a range of at most 366 days.'] } } as never));
+       }

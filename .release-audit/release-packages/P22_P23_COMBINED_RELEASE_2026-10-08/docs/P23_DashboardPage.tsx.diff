@@ -1,0 +1,34 @@
+--- baseline/DashboardPage.tsx	2026-10-07 22:34:20
++++ tree/apps/web/src/pages/DashboardPage.tsx	2026-10-07 22:34:45
+@@ -562,8 +562,10 @@
+         </Card>
+       </div>
+ 
+-      {/* ---- Leaderboards ---- */}
+-      <div className="mt-4 grid gap-4 xl:grid-cols-3">
++      {/* ---- Leaderboards ----
++          grid-cols-1 = minmax(0, 1fr): without it the phone layout's implicit `auto` column grew to the longest
++          product / shop name (Devanagari catalogue names), widening the whole page past 360 px (P23). */}
++      <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-3">
+         <LeaderCard
+           title="Top products"
+           loading={performers.isLoading}
+@@ -612,7 +614,7 @@
+   rows: Array<{ key: string; primary: string; secondary: string; value: string; meta: string }>;
+ }) {
+   return (
+-    <Card>
++    <Card className="min-w-0">
+       <CardHeader>
+         <CardTitle>{title}</CardTitle>
+       </CardHeader>
+@@ -648,7 +650,8 @@
+                   {index + 1}
+                 </span>
+                 <div className="min-w-0 flex-1">
+-                  <p className="truncate text-sm font-medium">{row.primary}</p>
++                  {/* Wraps instead of cutting: long Devanagari product names stay readable on phones (P23). */}
++                  <p className="break-words text-sm font-medium">{row.primary}</p>
+                   <p className="truncate text-xs text-muted-foreground">{row.secondary}</p>
+                 </div>
+                 <div className="shrink-0 text-right">

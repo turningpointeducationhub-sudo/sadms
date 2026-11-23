@@ -19,6 +19,7 @@
  */
 
 require __DIR__ . '/test_vehicle_plan_release_bootstrap.php';
+require_once __DIR__ . '/test_p28b_receive_helper.php';
 
 use App\Core\Auth;
 use App\Core\Database;
@@ -94,6 +95,7 @@ function dcrBaseFixture(string $suffix, string $qty = '10.000', string $delivere
 
     drcSetAdmin();
     rfrCompletePlan($dispatch['planId']);
+    p28bReceiveExpectedReturns($dispatch['planId']); // P28b, D2: receive never-attempted goods before re-planning
 
     $productId = Database::selectOne('SELECT product_id FROM order_items WHERE id = :id', ['id' => $itemId])['product_id'];
 
@@ -124,6 +126,7 @@ function dcrMultiItemFixture(string $suffix): array
 
     drcSetAdmin();
     rfrCompletePlan($dispatch['planId']);
+    p28bReceiveExpectedReturns($dispatch['planId']); // P28b, D2: receive never-attempted goods before re-planning
 
     return [
         'orderId' => $fixture['orderId'], 'itemA' => $itemA, 'itemB' => $itemB, 'planId' => $dispatch['planId'],

@@ -204,7 +204,10 @@ check('8. another tenant\'s plan is 404', function (): void {
     // Plan itself lives in Tenant A (built by the Tenant-A admin), but the
     // driver being tested is a genuine Tenant-B driver id — proves tenant
     // scoping, not just "this id doesn't exist anywhere".
-    dpBuildAssignedPlan($planId, 'dr000000-0000-0000-0000-000000000009', [$order['id']], 'DISPATCHED');
+    // P35: Dispatch refuses a driver_id that is not this company's driver, so the plan is dispatched with the
+    // name/phone snapshot only and the Tenant-B driver id is written afterwards (no API path can produce this row).
+    dpBuildAssignedPlan($planId, $driverId, [$order['id']], 'DISPATCHED', ['driver_id' => null]);
+    Database::update('vehicle_plans', ['driver_id' => $driverId], 'id = :id', ['id' => $planId]);
 
     $resp = dpHttp('GET', "/driver/vehicle-plans/$planId", 'DRIVER', $driverId, DP_TENANT_B);
     assertSame(404, $resp['status'], 'cross-tenant plan is 404');

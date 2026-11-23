@@ -1,0 +1,87 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P29a_shop_selector_all_retailers/tree/apps/web/src/pages/NewOrderPage.tsx	2026-09-22 11:03:51
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P29b_mobile_submission_safety/tree/apps/web/src/pages/NewOrderPage.tsx	2026-10-23 16:01:30
+@@ -24,8 +24,10 @@
+ 
+ import { useOptions } from '@/hooks/useOptions';
+ 
+-import { apiGet, apiList, apiPost, parseApiError, resolveImageUrl } from '@/lib/api';
++import { apiErrorCode, apiGet, apiList, apiPost, resolveImageUrl, submitErrorMessage } from '@/lib/api';
+ 
++import { clearSubmissionKey, submissionKeyFor } from '@/lib/submissionKey';
++
+ import { useAuth } from '@/store/auth';
+ 
+ 
+@@ -310,9 +312,20 @@
+ 
+ 
+ 
++  // P29b — what this order is (shop, lines, note). The same order entered again — after a lost answer, a failed
++  // screen or a reload — has the same fingerprint, so it carries the same submission key and the server answers with
++  // the order already placed instead of placing it twice.
++  const orderFingerprint = (): string => JSON.stringify([
++    retailerId,
++    notes || null,
++    lines.map((line) => [line.product.id, String(line.quantity)]).sort(),
++  ]);
++
++
++
+   const placeOrder = useMutation({
+ 
+-    mutationFn: () => apiPost<{ id: string; orderNumber: string }>('/orders', {
++    mutationFn: (fingerprint: string) => apiPost<{ id: string; orderNumber: string; replayed?: boolean }>('/orders', {
+ 
+       retailerId,
+ 
+@@ -320,12 +333,24 @@
+ 
+       items: lines.map((line) => ({ productId: line.product.id, quantity: line.quantity })),
+ 
++      submissionKey: submissionKeyFor('order', fingerprint),
++
+     }),
+ 
+-    onSuccess: async (order) => {
++    onSuccess: async (order, fingerprint) => {
+ 
+-      toast.success(`Order ${order.orderNumber} placed.`);
++      clearSubmissionKey('order', fingerprint);
+ 
++      if (order.replayed) {
++
++        toast.success(`Order ${order.orderNumber} was already placed by your earlier tap — it has not been placed twice.`);
++
++      } else {
++
++        toast.success(`Order ${order.orderNumber} placed.`);
++
++      }
++
+       await queryClient.invalidateQueries({ queryKey: ['orders'] });
+ 
+       await queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+@@ -334,7 +359,13 @@
+ 
+     },
+ 
+-    onError: (error) => toast.error(parseApiError(error).message),
++    onError: (error, fingerprint) => {
++
++      if (apiErrorCode(error) === 'SUBMISSION_KEY_REUSED') clearSubmissionKey('order', fingerprint);
++
++      toast.error(submitErrorMessage(error, 'Place order', 'Orders'));
++
++    },
+ 
+   });
+ 
+@@ -1284,7 +1315,7 @@
+               className="flex-1 h-11 sm:h-9"
+               disabled={lines.length === 0 || placeOrder.isPending}
+               loading={placeOrder.isPending}
+-              onClick={() => placeOrder.mutate()}
++              onClick={() => placeOrder.mutate(orderFingerprint())}
+             >
+               Place Order
+             </Button>

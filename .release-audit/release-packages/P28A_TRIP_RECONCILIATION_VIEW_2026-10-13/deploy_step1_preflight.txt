@@ -1,0 +1,28 @@
+started 2026-10-15T06:25:57Z
+PASS  package checksums (SHA256SUMS)
+PASS  live src/ = deployed P27 state (97 files)
+PASS  live src/Domain/DeliveryReconciliationService.php = baseline 2cf8b9dd3a2b164a…
+PASS  live src/Domain/DeliveryReturnService.php = baseline a08eaf1a6316e4b8…
+PASS  live src/Domain/VehiclePlanService.php = baseline e906d89f46a2d810…
+PASS  live src/routes.php = baseline 976d7b7318ae2927…
+PASS  new file src/Domain/TripStockReconciliationService.php not present yet
+PASS  new file src/Http/Controllers/TripStockReconciliationController.php not present yet
+PASS  live public_html/index.php = P25 52bb17d4… (not touched by P28a)
+PASS  live index.html = P27 0d0b13e4…
+PASS  frontend assets: 62 new (expected 62), 0 name clashes with different content
+PASS  PHP 8.2 CLI
+PASS  php -l src/Domain/DeliveryReconciliationService.php (package)
+PASS  php -l src/Domain/DeliveryReturnService.php (package)
+PASS  php -l src/Domain/VehiclePlanService.php (package)
+PASS  php -l src/routes.php (package)
+PASS  php -l src/Domain/TripStockReconciliationService.php (package)
+PASS  php -l src/Http/Controllers/TripStockReconciliationController.php (package)
+PASS  PhpSpreadsheet present in vendor/ (Excel report)
+PASS  free disk > 1 GB (9698933 MB)
+PASS  tables read by P28a present (10 of 10)
+PASS  units.decimal_places present
+PASS  migration ledger has 30 rows (no migration in this release)
+INFO  existing return records with a fractional quantity in a whole-unit product: 0 (shown as recorded and flagged; never modified)
+----
+PREFLIGHT: ALL PASS
+exit 0

@@ -1,0 +1,89 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P36_ca_export_sales_import_v5/baseline_ca_files/CaTallyExportPage.test.tsx	2026-10-27 00:50:29
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P36_ca_export_sales_import_v5/tree/apps/web/test/CaTallyExportPage.test.tsx	2026-11-02 07:03:54
+@@ -26,29 +26,33 @@
+ 
+ const { CaTallyExportPage } = await import('@/pages/CaTallyExportPage');
+ 
+-// The client's final sheet (profile v4): 29 named columns A..AC. [header, key, type]
++// The CA's SALES IMPORT template (profile v5): 44 columns A..AR — 35 named, then 9 unnamed. [header, key, type]
+ const LAYOUT: [string, string, string][] = [
+-  ['N of Recipient', 'gstin', 'text'], ['Party Name', 'party_name', 'text'], ['Add1', 'add1', 'text'],
++  ['GSTIN/UIN of Recipient', 'gstin', 'text'], ['Party Name', 'party_name', 'text'], ['pcode', 'pcode', 'blank'], ['Add1', 'add1', 'text'],
+   ['Add2', 'add2', 'blank'], ['Add3', 'add3', 'blank'], ['City', 'city', 'text'], ['Pin_Code', 'pin_code', 'code'],
++  ['P.O. No.', 'po_no', 'blank'], ['P.O. Ddate', 'po_date', 'blank'],
+   ['Invoice Number', 'invoice_number', 'text'], ['Invoice date', 'invoice_date', 'date'], ['Total Invoice Value', 'total_value', 'number'],
+   ['Place Of Supply (State)', 'place_of_supply', 'text'], ['GST State Code', 'gst_state_code', 'code'],
+   ['Reverse Charge', 'reverse_charge', 'blank'], ['Invoice Type', 'invoice_type', 'blank'], ['E-Commerce GSTIN', 'ecommerce_gstin', 'blank'],
+-  ['Cess Amount', 'cess_amount', 'number'], ['stock item name', 'item_name', 'text'], ['Qty', 'qty', 'number'], ['Unit', 'unit', 'text'],
+-  ['Item Rate', 'item_rate', 'number'], ['Taxable Value', 'taxable_value', 'number'], ['HSN', 'hsn', 'code'],
++  ['Cess Amount', 'cess_amount', 'number'], ['stock item name', 'item_name', 'text'], ['Stock Item Gst Rate', 'item_gst_rate', 'number'],
++  ['Qty', 'qty', 'number'], ['Unit', 'unit', 'text'], ['Item Rate', 'item_rate', 'number'], ['Discount', 'discount', 'number'],
++  ['Taxable Value', 'taxable_value', 'number'], ['HSN', 'hsn', 'code'],
+   ['IGST Rate', 'igst_rate', 'number'], ['IGST Amt', 'igst_amt', 'number'], ['CGST Rate', 'cgst_rate', 'number'], ['CGST Amt', 'cgst_amt', 'number'],
+-  ['SGST Rate', 'sgst_rate', 'number'], ['SGST Amt', 'sgst_amt', 'number'], ['Rounded off', 'rounded_off', 'number'],
++  ['SGST Rate', 'sgst_rate', 'number'], ['SGST Amt', 'sgst_amt', 'number'], ['Rounded off', 'rounded_off', 'number'], ['HSN DESC', 'hsn_desc', 'blank'],
++  ...Array.from({ length: 9 }, (_, i): [string, string, string] => ['', `unnamed_${36 + i}`, 'blank']),
+ ];
+ const KEYS = LAYOUT.map(([, key]) => key);
+-const LETTERS = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'AA', 'AB', 'AC'];
++const LETTERS = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ', ...[...'ABCDEFGHIJKLMNOPQR'].map((l) => `A${l}`)];
+ const ROW: Record<string, string | null> = {
+   party_name: 'SAMPLE GANESH TRADERS', invoice_number: 'INV-1', item_name: 'साखर ५० किलो', place_of_supply: 'Maharashtra',
+   gst_state_code: '27', hsn: '07139010', igst_amt: '0', rounded_off: '0', cess_amount: '0', invoice_date: '01-Sep-26',
++  item_gst_rate: '0', discount: '0',
+ };
+ 
+ function preview(overrides: Record<string, unknown> = {}) {
+   return {
+     profile: {
+-      version: 'ca-sales-v4;cols=29;layout=ca-final;hdr=row2;inv=first_row',
++      version: 'ca-sales-v5;cols=44;layout=ca-import;hdr=row1;inv=first_row',
+       sheetName: 'Sheet 1',
+       invoiceLevelValues: 'FIRST_ROW',
+       columns: LAYOUT.map(([header, key, type], i) => ({
+@@ -105,30 +109,33 @@
+     apiPost.mockReset();
+   });
+ 
+-  it('previews the server-defined 29-column final sheet in order, blank columns empty, zeros kept, with Unicode names', async () => {
++  it('previews the server-defined 44-column SALES IMPORT layout in order, blank columns empty, zeros kept, with Unicode names', async () => {
+     mockGets();
+     setup();
+ 
+-    expect(await screen.findByText('Preview — 29 columns')).toBeInTheDocument();
++    expect(await screen.findByText('Preview — 44 columns')).toBeInTheDocument();
+     const table = screen.getByText('साखर ५० किलो', { selector: 'td' }).closest('table') as HTMLElement;
+     const headerCells = within(table).getAllByRole('columnheader').map((th) => th.textContent ?? '');
+-    expect(headerCells).toEqual(LAYOUT.map(([header], i) => `${LETTERS[i]} · ${header}`));
+-    expect(headerCells[0]).toBe('A · N of Recipient');
+-    expect(headerCells[28]).toBe('AC · Rounded off');
++    expect(headerCells).toEqual(LAYOUT.map(([header], i) => (header === '' ? LETTERS[i] : `${LETTERS[i]} · ${header}`)));
++    expect(headerCells[0]).toBe('A · GSTIN/UIN of Recipient');
++    expect(headerCells[34]).toBe('AI · HSN DESC');
++    expect(headerCells.slice(35)).toEqual(['AJ', 'AK', 'AL', 'AM', 'AN', 'AO', 'AP', 'AQ', 'AR']); // unnamed: letter only, no invented label
+     const cells = within(table).getAllByRole('row')[1].querySelectorAll('td');
+-    expect(cells).toHaveLength(29);
++    expect(cells).toHaveLength(44);
+     LAYOUT.forEach(([, , type], i) => {
+       if (type === 'blank') expect(cells[i].textContent).toBe('');
+     });
+     expect(cells[0].textContent).toBe(''); // no GSTIN: empty, not "-" or "N/A"
+     expect(cells[1].textContent).toBe('SAMPLE GANESH TRADERS');
+-    expect(cells[7].textContent).toBe('INV-1');
+-    expect([cells[10].textContent, cells[11].textContent]).toEqual(['Maharashtra', '27']);
+-    expect(cells[16].textContent).toBe('साखर ५० किलो');
+-    expect(cells[21].textContent).toBe('07139010');
+-    expect([cells[15].textContent, cells[23].textContent, cells[28].textContent]).toEqual(['0', '0', '0']); // genuine zeros shown
+-    expect(cells[8].textContent).toBe('01-Sep-26');
++    expect(cells[10].textContent).toBe('INV-1');
++    expect([cells[13].textContent, cells[14].textContent]).toEqual(['Maharashtra', '27']);
++    expect(cells[19].textContent).toBe('साखर ५० किलो');
++    expect(cells[26].textContent).toBe('07139010');
++    // genuine zeros shown: cess, GST rate, discount %, IGST amount, round-off
++    expect([cells[18].textContent, cells[20].textContent, cells[24].textContent, cells[28].textContent, cells[33].textContent]).toEqual(['0', '0', '0', '0', '0']);
++    expect(cells[11].textContent).toBe('01-Sep-26');
+     expect(screen.getByText(/not yet tested in the CA/)).toBeInTheDocument();
++    expect(screen.getByText(/44 columns A–AR, headers in row 1/)).toBeInTheDocument();
+   });
+ 
+   it('lists validation issues with invoice number and reason, and cancelled invoices as left out', async () => {

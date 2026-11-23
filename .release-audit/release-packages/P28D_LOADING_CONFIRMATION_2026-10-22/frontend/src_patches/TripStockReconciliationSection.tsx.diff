@@ -1,0 +1,48 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28c_shortage_loss_signoff/tree/apps/web/src/components/vehiclePlans/TripStockReconciliationSection.tsx	2026-10-19 10:21:50
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28c1_return_dialog_wording/tree/apps/web/src/components/vehiclePlans/TripStockReconciliationSection.tsx	2026-10-22 19:18:10
+@@ -49,6 +49,18 @@
+   MISSING: { tone: 'danger', label: 'Missing — under investigation' },
+   DAMAGED_UNDECIDED: { tone: 'warning', label: 'Damaged — awaiting decision' },
+ };
++
++/**
++ * P28c1 — display only: the SKU is shown beside the name only when it says something the name does not. Some product
++ * masters hold the same text in both (e.g. name " भगर (BHAGAR)", SKU "भगर (BHAGAR)"), which printed the name twice.
++ * Compared trimmed, with runs of spaces collapsed and case ignored. Stored names and SKUs are never changed.
++ */
++export function distinctSku(name: string | null | undefined, sku: string | null | undefined): string | null {
++  const norm = (v: string | null | undefined) => (v ?? '').replace(/\s+/g, ' ').trim().toLocaleLowerCase();
++  const s = (sku ?? '').trim();
++
++  return s === '' || norm(s) === norm(name) ? null : s;
++}
+ 
+ /** The API sends UTC "YYYY-MM-DD HH:MM:SS(.mmm)" without a zone; parse it as UTC and show India time. */
+ export function formatUtcAsIst(value: string | null): string {
+@@ -181,7 +193,7 @@
+         <tbody>
+           {data.products.map((r) => (
+             <tr key={`${r.productId}|${r.unit}`}>
+-              <td>{r.productName} ({r.sku})</td><td>{r.unit}</td>
++              <td>{r.productName}{distinctSku(r.productName, r.sku) ? ` (${r.sku})` : ''}</td><td>{r.unit}</td>
+               {[r.plannedQty, r.deliveredQty, r.notAcceptedQty, (r.expectedNotAttemptedQty ?? 0) + r.notAttemptedQty, r.restockedQty, r.damagedQty ?? 0, r.lostQty ?? r.writtenOffQty, r.netLostQty ?? r.writtenOffQty, r.missingQty ?? 0, r.awaitingReturnQty ?? r.pendingReturnQty].map((v, i) => (
+                 <td key={i} className="n">{formatQty(v, r.unitDecimals)}</td>
+               ))}
+@@ -416,7 +428,7 @@
+                             <tr className="cursor-pointer border-t border-border hover:bg-muted/30" onClick={() => toggle(key)}>
+                               <td className="px-2 py-2 text-muted-foreground">{expanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}</td>
+                               <td className="px-2 py-2">
+-                                <span className="font-medium">{p.productName}</span> <span className="text-xs text-muted-foreground">{p.sku}</span>
++                                <span className="font-medium">{p.productName}</span>{distinctSku(p.productName, p.sku) && <> <span className="text-xs text-muted-foreground">{p.sku}</span></>}
+                                 <div className="text-xs text-muted-foreground">{p.orderCount} order line(s) · planned weight {formatNumber(p.plannedWeightKg, 3)} KG</div>
+                               </td>
+                               <td className="px-2 py-2 text-right">{qty(p.plannedQty, p.unit, p.unitDecimals)}</td>
+@@ -479,7 +491,7 @@
+                     return (
+                       <div key={key} className="rounded-md border border-border p-3">
+                         <div className="flex items-start justify-between gap-2">
+-                          <div><p className="font-medium">{p.productName}</p><p className="text-xs text-muted-foreground">{p.sku} · {p.unit} · planned {formatNumber(p.plannedWeightKg, 3)} KG</p></div>
++                          <div><p className="font-medium">{p.productName}</p><p className="text-xs text-muted-foreground">{distinctSku(p.productName, p.sku) ? `${p.sku} · ` : ''}{p.unit} · planned {formatNumber(p.plannedWeightKg, 3)} KG</p></div>
+                           {(() => { const status = productStatus(data.orders, p); return (
+                             <div className="max-w-[9.5rem] shrink-0 text-right"><span title={status.title}><Badge tone={status.tone}>{status.label}</Badge></span>
+                               {status.title && (p.damagedQty ?? 0) > 0 && <p className="mt-1 text-xs text-muted-foreground">{DAMAGED_HELD_NOTE}</p>}</div>); })()}

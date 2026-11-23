@@ -3,6 +3,7 @@ import { Bell, CheckCheck } from 'lucide-react';
 import * as React from 'react';
 import { Badge, Button, EmptyState, LoadingBlock } from '@/components/ui';
 import { apiGet, apiPost } from '@/lib/api';
+import { translate } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 interface NotificationItem {
@@ -38,6 +39,25 @@ export function NotificationBell() {
     refetchInterval: 60_000,
   });
 
+  /*
+   * P24 — the server writes an ORDER_* notification to the order's executive and shop when an order is approved,
+   * dispatched, delivered or cancelled. When this poll brings in a new one, refresh the dashboard and order lists
+   * too, so "Today's Approved Sales" catches up within a minute of approval without signing out. The first load is
+   * the baseline, not news. Uses the existing poll; it adds no request of its own.
+   */
+  const seenIds = React.useRef<Set<string> | null>(null);
+  React.useEffect(() => {
+    if (!notifications.data) return;
+    const previous = seenIds.current;
+    seenIds.current = new Set(notifications.data.items.map((item) => item.id));
+    if (previous === null) return;
+
+    if (notifications.data.items.some((item) => !previous.has(item.id) && String(item.type).startsWith('ORDER_'))) {
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['orders'] });
+    }
+  }, [notifications.data, queryClient]);
+
   const markAllRead = useMutation({
     mutationFn: () => apiPost('/notifications/read'),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['notifications'] }),
@@ -51,7 +71,7 @@ export function NotificationBell() {
       <Button
         variant="ghost"
         size="icon"
-        aria-label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}
+        aria-label={unread > 0 ? translate('notif.unread', { n: unread }) : translate('notif.label')}
         onClick={() => setOpen((value) => !value)}
         className="relative"
       >

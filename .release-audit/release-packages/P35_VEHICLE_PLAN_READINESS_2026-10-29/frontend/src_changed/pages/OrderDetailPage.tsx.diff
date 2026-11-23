@@ -1,0 +1,25 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P35_vehicle_plan_readiness/baseline_web_src_P34/pages/OrderDetailPage.tsx	2026-10-28 19:04:44
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P35_vehicle_plan_readiness/tree/apps/web/src/pages/OrderDetailPage.tsx	2026-10-28 19:20:44
+@@ -91,6 +91,8 @@
+   totalVolumeLtr: number;
+   totalQuantity: number;
+   allowedTransitions: OrderStatus[];
++  /** P35 — true when Dispatched is not offered because orders leave only on a vehicle plan (absent from older servers). */
++  vehiclePlanRequired?: boolean;
+   /** P28b — the dispatched-order cancellation guard (null when not relevant). */
+   cancellation?: {
+     mode: 'NONE' | 'REFUSED' | 'LEGACY_CONFIRM';
+@@ -269,6 +271,13 @@
+         }
+       />
+ 
++      {data.vehiclePlanRequired && (
++        <p className="mb-4 flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground" role="note">
++          <span>{t('vp.orderNeedsPlan')}</span>
++          <Button size="sm" variant="outline" onClick={() => navigate('/vehicle-plans/new')}>{t('vp.openPlanning')}</Button>
++        </p>
++      )}
++
+       {cancelRefusedReason && (
+         <p className="mb-4 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground" role="note">
+           {t('od.cancelUnavailable', { reason: cancelRefusedReason })}

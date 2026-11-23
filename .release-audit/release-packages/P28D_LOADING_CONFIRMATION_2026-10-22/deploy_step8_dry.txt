@@ -1,0 +1,4 @@
+19:19:44 UTC
+WOULD RETIRE  P28C_TRIP_SHORTAGES_LOSSES_SIGNOFF_2026-10-19/tools/9_rollback.sh  77d57d6d9f4f2586…  (would-restore-P28b-files-over-P28d)
+superseded rollback tools to retire: 1 · problems: 0 (dry run — rerun with --apply)
+exit=0

@@ -153,20 +153,23 @@ check('P5-2. RESTOCK adds exactly the returned quantity to saleable stock, once,
     assertSame(1, (int) Database::scalar('SELECT COUNT(*) FROM delivery_rejection_returns WHERE delivery_event_item_id = :i', ['i' => $f['eventItemId']]));
 });
 
-check('P5-3. WRITTEN_OFF records the return but never changes saleable stock and writes no stock movement', function () {
+check('P5-3. P28c: a direct WRITTEN_OFF is refused (Declare Shortage → Approve Loss replaces it) — nothing recorded, no stock, still pending; DAMAGED_RECEIVED records without a stock movement', function () {
     $f = p5Fixture('c3');
     $stock0 = p5Stock($f);
-    p5Return($f, '4.000', 'WRITTEN_OFF');
+    assertRefused(fn () => p5Return($f, '4.000', 'WRITTEN_OFF'), 'direct write-off');
+    assertSame(0, (int) Database::scalar('SELECT COUNT(*) FROM delivery_rejection_returns WHERE delivery_event_item_id = :i', ['i' => $f['eventItemId']]));
+    assertSame('4.000', p5Pending($f));
+    p5Return($f, '4.000', 'DAMAGED_RECEIVED');
     assertSame($stock0, p5Stock($f));
     assertSame(0, count(p5Movements($f)));
     assertSame('0.000', p5Pending($f));
 });
 
-check('P5-4. Split disposition (2 RESTOCK + 2 WRITTEN_OFF): stock +2 only; then nothing left — further/excessive returns refused with zero writes', function () {
+check('P5-4. Split disposition (2 RESTOCK + 2 DAMAGED_RECEIVED; P28c: no direct write-off): stock +2 only; then nothing left — further/excessive returns refused with zero writes', function () {
     $f = p5Fixture('c4');
     $stock0 = p5Stock($f);
     p5Return($f, '2.000', 'RESTOCK');
-    p5Return($f, '2.000', 'WRITTEN_OFF');
+    p5Return($f, '2.000', 'DAMAGED_RECEIVED');
     assertSame(\App\Support\Money::weight(\App\Support\Money::add($stock0, '2')), \App\Support\Money::weight(p5Stock($f)));
     $rows = (int) Database::scalar('SELECT COUNT(*) FROM delivery_rejection_returns WHERE delivery_event_item_id = :i', ['i' => $f['eventItemId']]);
     assertRefused(fn () => p5Return($f, '0.001', 'RESTOCK'), 'nothing pending');
@@ -212,7 +215,7 @@ check('P5-7. Closure does not change physical-return eligibility (pending 4 befo
 check('P5-8. Return → closure also succeeds, and a return never changes what can be closed or credited', function () {
     $f = p5Fixture('c8');
     $creditableBefore = CreditNoteService::eligibilityForOrder($f['orderId']);
-    p5Return($f, '4.000', 'WRITTEN_OFF');
+    p5Return($f, '4.000', 'DAMAGED_RECEIVED'); // P28c: no direct write-off
     assertSame($creditableBefore['items'], CreditNoteService::eligibilityForOrder($f['orderId'])['items'], 'credit eligibility unchanged by a return');
     $remainingBefore = DeliveryReconciliationService::forOrder($f['orderId'])['items'][0]['remainingQty'];
     DeliveryReconciliationService::closeRemaining($f['orderId'], 'Will not deliver', [['orderItemId' => $f['itemId'], 'closeQty' => '4.000']], Uuid::v4());

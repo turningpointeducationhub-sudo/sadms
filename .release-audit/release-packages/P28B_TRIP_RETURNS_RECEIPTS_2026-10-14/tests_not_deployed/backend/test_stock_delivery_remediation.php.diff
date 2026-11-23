@@ -1,0 +1,51 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/api-php/test_stock_delivery_remediation.php	2026-10-12 13:28:14
++++ test_stock_delivery_remediation.php	2026-10-14 18:00:53
+@@ -21,6 +21,7 @@
+ putenv('DB_PASS=');
+ putenv('JWT_SECRET=test-only-secret-p26-stock-delivery-00000000');
+ require __DIR__ . '/src/autoload.php';
++require_once __DIR__ . '/test_p28b_receive_helper.php';
+ 
+ use App\Core\Database as DB;
+ use App\Support\Uuid;
+@@ -161,8 +162,13 @@
+ echo "-- G2: cancellation then restock must not return the same stock twice\n";
+ seed();
+ [$o, $p] = dispatched(); deliver($p, $o, 'CANCELLED');
+-$c = move($o, 'CANCELLED');
+-check('G2 cancel after first-trip Cancel Delivery restores the full ordered stock once (100/50)', $c['s'] === 200 && stock('A') === 100.0 && stock('B') === 50.0);
++// P28b: the office can no longer cancel while the goods are on the trip (they must be received instead).
++check('G2/P28b cancelling while the goods are on the trip is refused, stock unchanged (90/46)', move($o, 'CANCELLED')['s'] === 409 && stock('A') === 90.0 && stock('B') === 46.0);
++// The rest of G2 is about an order that WAS cancelled (as could happen before P28b): created through the real
++// transition() with the P28b fixture helper, exactly as the pre-P28b route did.
++\App\Core\Auth::set(['id' => $ids['admin'], 'tenant_id' => $ids['T'], 'role' => 'SUPER_ADMIN']);
++p28bPreGoLiveCancel($o, 'Synthetic');
++check('G2 a pre-P28b cancellation after first-trip Cancel Delivery restored the full ordered stock once (100/50)', status($o) === 'CANCELLED' && stock('A') === 100.0 && stock('B') === 50.0);
+ $key = Uuid::v4();
+ $r = returnAll($o, 'RESTOCK', $key);
+ check('G2 RESTOCK on the cancelled order -> 409, stock still 100/50', $r['s'] === 409 && stock('A') === 100.0 && stock('B') === 50.0, "HTTP {$r['s']}, A " . stock('A'));
+@@ -274,9 +280,21 @@
+ must(move($o, 'APPROVED'), 'a'); must(move($o, 'PACKED'), 'p'); $p = plan([$o]); complete($p);
+ $r = http('POST', "/orders/$o/delivery-reconciliation/close-remaining", $tok['admin'], ['reason' => 'x', 'idempotencyKey' => Uuid::v4(),
+     'items' => [['orderItemId' => items($o)['A']['id'], 'closeQty' => '10']]]);
+-check('L-02 unchanged: a DISPATCHED order with no delivery attempt still cannot be closed (409)', $r['s'] === 409 && status($o) === 'DISPATCHED');
+-$r = http('POST', "/vehicle-plans/$p/orders/$o/release-for-replan", $tok['admin'], ['reason' => 'x', 'idempotencyKey' => Uuid::v4()]);
+-check('L-02 unchanged: ... nor released (409)', $r['s'] === 409 && status($o) === 'DISPATCHED');
++// P28b: a trip completed under P28b records the never-attempted 10 as an expected return, so the office can now close
++// (or release) the order — the goods stay receivable.
++check('L-02/P28b: a DISPATCHED order never attempted on a P28b-completed trip CAN now be closed (200, OUT_FOR_DELIVERY)', $r['s'] === 200 && status($o) === 'OUT_FOR_DELIVERY');
++// P28b: for a trip completed BEFORE P28b (no expected-return record) the office's manual "Out for Delivery" is now refused
++// (the trip is over — OrderService::tripStatusRefusal), so Close / Release start from DISPATCHED for it as well. Neither
++// changes stock: Close records a shortfall, Release re-plans the goods (legacy carry-over, no deduction on re-dispatch).
++seed();
++$o = data(must(http('POST', '/orders', $tok['se1'], ['retailerId' => $ids['R1'], 'items' => [['productId' => $ids['A'], 'quantity' => '10']]]), 'order'))['id'];
++must(move($o, 'APPROVED'), 'a'); must(move($o, 'PACKED'), 'p'); $p = plan([$o]); complete($p);
++p28bMarkCompletedBeforeGoLive($p);
++$stockBefore = stock('A');
++check('L-02/P28b pre-P28b trip: manual Out for Delivery refused (409), order stays DISPATCHED', move($o, 'OUT_FOR_DELIVERY')['s'] === 409 && status($o) === 'DISPATCHED');
++$r = http('POST', "/orders/$o/delivery-reconciliation/close-remaining", $tok['admin'], ['reason' => 'x', 'idempotencyKey' => Uuid::v4(),
++    'items' => [['orderItemId' => items($o)['A']['id'], 'closeQty' => '10']]]);
++check('L-02/P28b pre-P28b trip: Close Remaining starts from DISPATCHED (200), stock unchanged (no receipt path)', $r['s'] === 200 && status($o) === 'OUT_FOR_DELIVERY' && stock('A') === $stockBefore);
+ 
+ echo "\n$pass passed, $fail failed\n";
+ exit($fail === 0 ? 0 : 1);

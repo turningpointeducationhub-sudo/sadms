@@ -117,13 +117,13 @@ describe('Vehicle Plan Summary — Order Details', () => {
     expect(within(sub!).getAllByRole('columnheader').map((th) => th.textContent)).toEqual(['CASH', 'ONLINE']);
   });
 
-  it('shows invoice numbers (— when none), per-unit quantities, blank absent products and collection cells, bold per-column totals', async () => {
+  it('shows invoice numbers (Not generated when none), per-unit quantities, blank absent products and collection cells, bold per-column totals', async () => {
     setup();
     const { table } = await clientTable();
     const rows = within(table).getAllByRole('row');
     const cells = (i: number) => within(rows[i]!).getAllByRole('cell').map((td) => td.textContent);
 
-    expect(cells(2)).toEqual(['1', '', '—', 'Shop Y', '', '', '2', '', '7', '800.00', '', '', '', '', '']);
+    expect(cells(2)).toEqual(['1', '', 'Not generated', 'Shop Y', '', '', '2', '', '7', '800.00', '', '', '', '', '']);
     expect(cells(3)).toEqual([
       '2', 'Ravi Patil', 'INV/2026-27/00101 †', 'Shree Ganesh Kirana & General Stores, Near Old Bus Stand, Main Market Road (Wholesale)',
       '5', '1.500', '', '2', '', '1,500.50', '', '', '', '', '',

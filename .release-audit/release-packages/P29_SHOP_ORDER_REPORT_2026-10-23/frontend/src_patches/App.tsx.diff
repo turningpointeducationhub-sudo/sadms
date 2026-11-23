@@ -1,0 +1,28 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28d_loading_confirmation/tree/apps/web/src/App.tsx	2026-10-04 13:25:05
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P29_shop_order_report/tree/apps/web/src/App.tsx	2026-10-22 23:54:06
+@@ -56,6 +56,8 @@
+   import('@/pages/VehiclePlanDetailPage').then((m) => ({ default: m.VehiclePlanDetailPage })));
+ const VehiclePlanSummaryPage = React.lazy(() =>
+   import('@/pages/VehiclePlanSummaryPage').then((m) => ({ default: m.VehiclePlanSummaryPage })));
++const ShopOrderReportPage = React.lazy(() =>
++  import('@/pages/ShopOrderReportPage').then((m) => ({ default: m.ShopOrderReportPage })));
+ const CaTallyExportPage = React.lazy(() =>
+   import('@/pages/CaTallyExportPage').then((m) => ({ default: m.CaTallyExportPage })));
+ const DriversPage = React.lazy(() => import('@/pages/DriversPage').then((m) => ({ default: m.DriversPage })));
+@@ -413,6 +415,16 @@
+         element={
+           <RequireAuth roles={['SUPER_ADMIN']}>
+             <VehiclePlanSummaryPage />
++          </RequireAuth>
++        }
++      />
++
++      {/* P29 Shop-wise Order Report. SUPER_ADMIN only; every /reports/shop-orders API route enforces the same. */}
++      <Route
++        path="/shop-order-report"
++        element={
++          <RequireAuth roles={['SUPER_ADMIN']}>
++            <ShopOrderReportPage />
+           </RequireAuth>
+         }
+       />

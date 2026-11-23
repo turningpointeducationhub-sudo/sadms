@@ -1,0 +1,351 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P32_today_bookings_cards/tree/apps/web/src/pages/OrderDetailPage.tsx	2026-10-14 16:17:47
++++ src/pages/OrderDetailPage.tsx	2026-10-25 18:51:44
+@@ -1,5 +1,5 @@
+ import {
+-  formatCurrency, formatNumber, ORDER_PIPELINE, ORDER_STATUS_LABELS, ORDER_STATUS_TONE,
++  formatCurrency, formatNumber, ORDER_PIPELINE, ORDER_STATUS_TONE,
+   type OrderStatus,
+ } from '@sfa/shared';
+ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+@@ -23,6 +23,8 @@
+ import { ProofOfDeliverySection } from '@/components/orders/ProofOfDeliverySection';
+ import { RateChangeRequestDialog } from '@/components/orders/RateChangeRequestDialog';
+ import { apiGet, apiPost, getAccessToken, parseApiError } from '@/lib/api';
++import { screenLocale, statusLabel, translate, useT } from '@/i18n';
++import { localizeServerMessage } from '@/i18n/serverMessages';
+ import { cn } from '@/lib/utils';
+ import { useAuth } from '@/store/auth';
+ import type { PodStatus } from '@/types/podEvidence';
+@@ -48,7 +50,7 @@
+     const payload = (await response.json().catch(() => null)) as
+       | { error?: { message?: string } } | null;
+ 
+-    toast.error(payload?.error?.message ?? 'Could not generate the document.');
++    toast.error(payload?.error?.message ?? translate('od.docFailed'));
+ 
+     return;
+   }
+@@ -155,6 +157,7 @@
+ }
+ 
+ export function OrderDetailPage() {
++  const t = useT();
+   const { id } = useParams<{ id: string }>();
+   const navigate = useNavigate();
+   const queryClient = useQueryClient();
+@@ -186,7 +189,7 @@
+     mutationFn: ({ status, remarks, physicalReturnConfirmed }: { status: OrderStatus; remarks?: string; physicalReturnConfirmed?: boolean }) =>
+       apiPost(`/orders/${id}/status`, physicalReturnConfirmed ? { status, remarks, physicalReturnConfirmed } : { status, remarks }),
+     onSuccess: async (_data, variables) => {
+-      toast.success(`Order moved to ${ORDER_STATUS_LABELS[variables.status].toLowerCase()}.`);
++      toast.success(translate('od.moved', { status: statusLabel(variables.status) }));
+       setCancelOpen(false);
+       setCancelReason('');
+       setPhysicalReturnConfirmed(false);
+@@ -196,7 +199,7 @@
+     onError: (error) => toast.error(parseApiError(error).message),
+   });
+ 
+-  if (order.isLoading) return <LoadingBlock label="Loading order…" />;
++  if (order.isLoading) return <LoadingBlock label={t('od.loading')} />;
+   if (order.isError || !order.data) {
+     return <ErrorState message={parseApiError(order.error).message} onRetry={() => void order.refetch()} />;
+   }
+@@ -220,37 +223,37 @@
+     <>
+       <PageHeader
+         title={data.orderNumber}
+-        description={`${data.retailer.shopName} · ${new Date(data.orderDate).toLocaleString('en-IN', {
++        description={`${data.retailer.shopName} · ${new Date(data.orderDate).toLocaleString(screenLocale(), {
+           day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
+         })}`}
+         actions={
+           <>
+             <Button variant="outline" onClick={() => navigate('/orders')}>
+-              <ArrowLeft /> Back
++              <ArrowLeft /> {t('common.back')}
+             </Button>
+ 
+             <Button
+               variant="outline"
+               disabled={data.hasPendingRateRequest}
+               title={data.hasPendingRateRequest
+-                ? 'A rate change on this order is still awaiting a decision — the Bill is unavailable until it is resolved.'
++                ? t('od.billBlocked')
+                 : undefined}
+               onClick={() => void openDocument(data.id, 'purchase-order')}
+             >
+-              <FileText /> {data.hasPendingRateRequest ? 'Rate approval pending' : 'Bill'}
++              <FileText /> {data.hasPendingRateRequest ? t('od.ratePending') : t('od.bill')}
+             </Button>
+             <Button variant="outline" onClick={() => void openDocument(data.id, 'challan')}>
+-              <Truck /> Challan
++              <Truck /> {t('od.challan')}
+             </Button>
+             {/* An invoice only exists from dispatch onward. */}
+             {data.invoice && (
+               <Button variant="outline" onClick={() => void openDocument(data.id, 'invoice')}>
+-                <Receipt /> Invoice
++                <Receipt /> {t('od.invoice')}
+               </Button>
+             )}
+             {canCancel && (
+               <Button variant="outline" className="text-destructive" onClick={() => setCancelOpen(true)}>
+-                <X /> Cancel
++                <X /> {t('common.cancel')}
+               </Button>
+             )}
+             {forwardActions.map((status) => (
+@@ -259,7 +262,7 @@
+                 loading={transition.isPending}
+                 onClick={() => transition.mutate({ status })}
+               >
+-                <Check /> {ORDER_STATUS_LABELS[status]}
++                <Check /> {statusLabel(status)}
+               </Button>
+             ))}
+           </>
+@@ -268,7 +271,7 @@
+ 
+       {cancelRefusedReason && (
+         <p className="mb-4 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground" role="note">
+-          Cancel is not available: {cancelRefusedReason}
++          {t('od.cancelUnavailable', { reason: cancelRefusedReason })}
+         </p>
+       )}
+ 
+@@ -280,7 +283,7 @@
+             <X className="mt-0.5 size-5 shrink-0 text-destructive" />
+             <div>
+               <p className="font-medium text-destructive">
+-                This order was {ORDER_STATUS_LABELS[data.status].toLowerCase()}
++                {t('od.thisOrderWas', { status: statusLabel(data.status) })}
+               </p>
+               {data.cancelReason && <p className="mt-0.5 text-sm text-muted-foreground">{data.cancelReason}</p>}
+             </div>
+@@ -304,7 +307,7 @@
+                       )}
+                     >
+                       {reached && !current && <Check className="size-3" />}
+-                      {ORDER_STATUS_LABELS[stage]}
++                      {statusLabel(stage)}
+                     </span>
+                     {index < ORDER_PIPELINE.length - 1 && (
+                       <span className={cn('h-px w-4', reached ? 'bg-success/40' : 'bg-border')} />
+@@ -324,22 +327,22 @@
+         <div className="min-w-0 space-y-4 xl:col-span-2">
+           <Card>
+             <CardHeader>
+-              <CardTitle>Order lines</CardTitle>
++              <CardTitle>{t('od.lines')}</CardTitle>
+             </CardHeader>
+             <CardContent className="p-0">
+               <div className="scrollbar-thin overflow-x-auto">
+                 <table className="w-full text-sm">
+                   <thead className="bg-muted/60">
+                     <tr className="eyebrow border-b border-border text-muted-foreground">
+-                      <th className="px-3 py-2 text-left">Product</th>
++                      <th className="px-3 py-2 text-left">{t('od.product')}</th>
+                       <th className="px-3 py-2 text-left">HSN</th>
+-                      <th className="px-3 py-2 text-right">Qty</th>
+-                      <th className="px-3 py-2 text-right">Rate</th>
+-                      <th className="px-3 py-2 text-right">Taxable</th>
++                      <th className="px-3 py-2 text-right">{t('od.qty')}</th>
++                      <th className="px-3 py-2 text-right">{t('od.rate')}</th>
++                      <th className="px-3 py-2 text-right">{t('od.taxable')}</th>
+                       <th className="px-3 py-2 text-right">GST</th>
+-                      <th className="px-3 py-2 text-right">Weight</th>
+-                      <th className="px-3 py-2 text-right">Total</th>
+-                      {isExecutive && <th className="px-3 py-2 text-left">Rate request</th>}
++                      <th className="px-3 py-2 text-right">{t('od.weight')}</th>
++                      <th className="px-3 py-2 text-right">{t('order.total')}</th>
++                      {isExecutive && <th className="px-3 py-2 text-left">{t('od.rateRequest')}</th>}
+                     </tr>
+                   </thead>
+                   <tbody>
+@@ -386,7 +389,7 @@
+ 
+           <Card>
+             <CardHeader>
+-              <CardTitle>Status timeline</CardTitle>
++              <CardTitle>{t('od.timeline')}</CardTitle>
+             </CardHeader>
+             <CardContent>
+               <ol className="space-y-3">
+@@ -396,16 +399,16 @@
+                     <div className="min-w-0 flex-1">
+                       <div className="flex flex-wrap items-center gap-2">
+                         <Badge tone={ORDER_STATUS_TONE[entry.toStatus]}>
+-                          {ORDER_STATUS_LABELS[entry.toStatus]}
++                          {statusLabel(entry.toStatus)}
+                         </Badge>
+                         <span className="text-xs text-muted-foreground">
+-                          {new Date(entry.createdAt).toLocaleString('en-IN', {
++                          {new Date(entry.createdAt).toLocaleString(screenLocale(), {
+                             day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
+                           })}
+                           {entry.changedBy && ` · ${entry.changedBy.name}`}
+                         </span>
+                       </div>
+-                      {entry.remarks && <p className="mt-0.5 text-sm text-muted-foreground">{entry.remarks}</p>}
++                      {entry.remarks && <p className="mt-0.5 text-sm text-muted-foreground">{localizeServerMessage(entry.remarks)}</p>}
+                     </div>
+                   </li>
+                 ))}
+@@ -417,28 +420,28 @@
+         <div className="min-w-0 space-y-4">
+           <Card>
+             <CardHeader>
+-              <CardTitle>Summary</CardTitle>
++              <CardTitle>{t('od.summary')}</CardTitle>
+             </CardHeader>
+             <CardContent className="space-y-1.5 text-sm">
+-              <Line label="Subtotal" value={formatCurrency(data.subtotal)} />
+-              {data.discountAmount > 0 && <Line label="Discount" value={`− ${formatCurrency(data.discountAmount)}`} />}
+-              <Line label="Taxable value" value={formatCurrency(data.taxableAmount)} />
++              <Line label={t('od.subtotal')} value={formatCurrency(data.subtotal)} />
++              {data.discountAmount > 0 && <Line label={t('od.discount')} value={`− ${formatCurrency(data.discountAmount)}`} />}
++              <Line label={t('order.taxable')} value={formatCurrency(data.taxableAmount)} />
+               {data.cgstAmount > 0 && <Line label="CGST" value={formatCurrency(data.cgstAmount)} />}
+               {data.sgstAmount > 0 && <Line label="SGST" value={formatCurrency(data.sgstAmount)} />}
+               {data.igstAmount > 0 && <Line label="IGST" value={formatCurrency(data.igstAmount)} />}
+               {data.cessAmount > 0 && <Line label="Cess" value={formatCurrency(data.cessAmount)} />}
+-              {data.roundOff !== 0 && <Line label="Round off" value={formatCurrency(data.roundOff)} />}
++              {data.roundOff !== 0 && <Line label={t('od.roundOff')} value={formatCurrency(data.roundOff)} />}
+               <div className="mt-2 flex justify-between border-t border-border pt-2 text-base font-semibold">
+-                <span>Total</span>
++                <span>{t('order.total')}</span>
+                 <span className="tabular">{formatCurrency(data.totalAmount)}</span>
+               </div>
+               <div className="mt-3 grid grid-cols-2 gap-2 border-t border-border pt-3 text-xs text-muted-foreground">
+                 <div>
+-                  <p className="eyebrow">Weight</p>
++                  <p className="eyebrow">{t('od.weight')}</p>
+                   <p className="text-sm font-medium text-foreground tabular">{formatNumber(data.totalWeightKg, 3)} KG</p>
+                 </div>
+                 <div>
+-                  <p className="eyebrow">Volume</p>
++                  <p className="eyebrow">{t('od.volume')}</p>
+                   <p className="text-sm font-medium text-foreground tabular">{formatNumber(data.totalVolumeLtr, 2)} L</p>
+                 </div>
+               </div>
+@@ -465,7 +468,7 @@
+           {data.invoice && (
+             <Card>
+               <CardHeader>
+-                <CardTitle>Invoice</CardTitle>
++                <CardTitle>{t('od.invoice')}</CardTitle>
+               </CardHeader>
+               <CardContent className="text-sm">
+                 <div className="flex items-center gap-2">
+@@ -473,7 +476,7 @@
+                   <span className="font-mono">{data.invoice.invoiceNumber}</span>
+                 </div>
+                 <p className="mt-1 text-xs text-muted-foreground">
+-                  Raised {new Date(data.invoice.invoiceDate).toLocaleDateString('en-IN')} ·{' '}
++                  {t('od.raised', { date: new Date(data.invoice.invoiceDate).toLocaleDateString(screenLocale()) })} ·{' '}
+                   {formatCurrency(data.invoice.totalAmount)}
+                 </p>
+               </CardContent>
+@@ -482,7 +485,7 @@
+ 
+           <Card>
+             <CardHeader>
+-              <CardTitle>Retailer</CardTitle>
++              <CardTitle>{t('order.retailer')}</CardTitle>
+             </CardHeader>
+             <CardContent className="space-y-1 text-sm">
+               <p className="font-medium">{data.retailer.shopName}</p>
+@@ -497,7 +500,7 @@
+                 </p>
+               )}
+               <p className="mt-2 border-t border-border pt-2 text-xs text-muted-foreground">
+-                Placed by {data.placedBy.name}
++                {t('od.placedBy', { name: data.placedBy.name })}
+                 {data.salesExecutive && ` · ${data.salesExecutive.user.name}`}
+               </p>
+             </CardContent>
+@@ -508,24 +511,24 @@
+       <Dialog open={cancelOpen} onOpenChange={setCancelOpen}>
+         <DialogContent size="sm">
+           <DialogHeader>
+-            <DialogTitle>Cancel order {data.orderNumber}?</DialogTitle>
++            <DialogTitle>{t('od.cancelTitle', { number: data.orderNumber })}</DialogTitle>
+             <DialogDescription>
+               {needsPhysicalConfirm
+                 ? data.cancellation?.message
+                 : isClosed
+-                ? 'This order is already closed.'
++                ? t('od.alreadyClosed')
+                 : ['DISPATCHED', 'OUT_FOR_DELIVERY'].includes(data.status)
+-                  ? 'Stock already dispatched will be returned to inventory.'
+-                  : 'No stock has left inventory for this order yet.'}
++                  ? t('od.stockReturns')
++                  : t('od.noStockLeft')}
+             </DialogDescription>
+           </DialogHeader>
+           <DialogBody>
+-            <Field label="Reason" htmlFor="cancel-reason" hint="Recorded on the order timeline.">
++            <Field label={t('od.reason')} htmlFor="cancel-reason" hint={t('od.reasonHint')}>
+               <Input
+                 id="cancel-reason"
+                 value={cancelReason}
+                 onChange={(event) => setCancelReason(event.target.value)}
+-                placeholder="Shop closed, stock unavailable…"
++                placeholder={t('od.reasonPlaceholder')}
+               />
+             </Field>
+             {needsPhysicalConfirm && (
+@@ -552,14 +555,14 @@
+             )}
+           </DialogBody>
+           <DialogFooter>
+-            <Button variant="outline" onClick={() => setCancelOpen(false)}>Keep order</Button>
++            <Button variant="outline" onClick={() => setCancelOpen(false)}>{t('od.keep')}</Button>
+             <Button
+               variant="destructive"
+               loading={transition.isPending}
+               disabled={needsPhysicalConfirm && (!physicalReturnConfirmed || legacyReasonShort)}
+               onClick={() => transition.mutate({ status: 'CANCELLED', remarks: cancelReason, physicalReturnConfirmed: needsPhysicalConfirm ? physicalReturnConfirmed : undefined })}
+             >
+-              Cancel order
++              {t('od.cancelOrder')}
+             </Button>
+           </DialogFooter>
+         </DialogContent>
+@@ -591,7 +594,7 @@
+   if (request === null) {
+     return orderPending ? (
+       <Button size="sm" onClick={onRequest}>
+-        <IndianRupee className="size-3.5" /> Request rate change
++        <IndianRupee className="size-3.5" /> {translate('od.requestRate')}
+       </Button>
+     ) : (
+       <span className="text-xs text-muted-foreground">—</span>
+@@ -601,7 +604,7 @@
+   if (request.status === 'APPROVED') {
+     return (
+       <div className="text-xs">
+-        <Badge tone="success">Special rate approved</Badge>
++        <Badge tone="success">{translate('od.rateApproved')}</Badge>
+         <p className="mt-1 text-muted-foreground">
+           {formatCurrency(request.originalRate)} → <span className="font-medium text-foreground">{formatCurrency(request.requestedRate)}</span>
+         </p>
+@@ -612,7 +615,7 @@
+   if (request.status === 'PENDING') {
+     return (
+       <div className="text-xs">
+-        <Badge tone="warning">Rate approval pending</Badge>
++        <Badge tone="warning">{translate('od.ratePending')}</Badge>
+         <p className="mt-1 text-muted-foreground">
+           {formatCurrency(request.originalRate)} → {formatCurrency(request.requestedRate)}
+         </p>
+@@ -623,7 +626,7 @@
+   // REJECTED
+   return (
+     <div className="text-xs">
+-      <Badge tone="danger">Rate request rejected</Badge>
++      <Badge tone="danger">{translate('od.rateRejected')}</Badge>
+       <p className="mt-1 text-muted-foreground">
+         {formatCurrency(request.originalRate)} → {formatCurrency(request.requestedRate)}
+       </p>

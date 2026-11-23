@@ -1,0 +1,169 @@
+--- ../P29a_shop_selector_all_retailers/tree/apps/api-php/src/Http/Controllers/RetailerController.php	2026-10-12 12:23:48
++++ tree/apps/api-php/src/Http/Controllers/RetailerController.php	2026-10-23 16:01:13
+@@ -130,6 +130,9 @@
+ 
+     public function index(Request $request): never
+     {
++        // P29b — tells the page this server recognises submission keys, so it may say "tapping again is safe"; a page that
++        // has not seen this header (e.g. an older server after a rollback) says only that the outcome is uncertain.
++        header('X-SADMS-Submission-Keys: 1');
+         // Newest-created retailer first by default — same per-instance
+         // default-order pattern OrderController already uses (ListQuery's
+         // direction is decided per list, not globally; see ListQuery's own
+@@ -203,6 +206,9 @@
+ 
+     public function options(Request $request): never
+     {
++        // P29b — tells the page this server recognises submission keys, so it may say "tapping again is safe"; a page that
++        // has not seen this header (e.g. an older server after a rollback) says only that the outcome is uncertain.
++        header('X-SADMS-Submission-Keys: 1');
+         [$scopeSql, $scopeParams] = $this->scope();
+         $tenantId = Auth::tenantId();
+ 
+@@ -351,6 +357,19 @@
+          */
+         if (!Auth::isAdmin()) {
+             $data['salesExecutiveId'] = Auth::salesExecutiveId();
++        }
++
++        /*
++         * P29b — one key per intended shop, chosen by the form. A retry whose first attempt already saved the shop
++         * (the answer was lost: timeout, dropped connection, the screen failing mid-save) gets that shop back instead
++         * of registering it twice. Validated on its own, never through RULES, so update() can never write it.
++         */
++        $submissionKey = Validator::validate($request->all(), ['submissionKey' => 'nullable|uuid'])['submissionKey'] ?? null;
++        header('X-SADMS-Submission-Keys: 1');
++        $existingId = $submissionKey === null ? null : $this->findSubmission($submissionKey, $data);
++
++        if ($existingId !== null) {
++            Response::created($this->present($this->withAddresses($this->find($existingId))) + ['replayed' => true]);
+         }
+ 
+         // Generate retailer code if not explicitly provided
+@@ -364,39 +383,53 @@
+         // One transaction: a shop whose address failed to save is worse than
+         // no shop at all, because its code is then taken and the retry fails
+         // as a duplicate.
+-        Database::transaction(function () use ($id, $data, $request, $address): void {
+-            $userId = null;
++        try {
++            Database::transaction(function () use ($id, $data, $request, $address, $submissionKey): void {
++                $userId = null;
+ 
+-            if (!empty($data['allowDirectOrdering'])) {
+-                $userId = Uuid::v4();
+-                Database::insert('users', [
+-                    'id' => $userId,
++                if (!empty($data['allowDirectOrdering'])) {
++                    $userId = Uuid::v4();
++                    Database::insert('users', [
++                        'id' => $userId,
++                        'tenant_id' => Auth::tenantId(),
++                        'name' => $data['shopName'],
++                        'email' => strtolower((string) $data['email']),
++                        'phone' => $data['phone'] ?? null,
++                        'password_hash' => password_hash((string) $request->input('portalPassword'), PASSWORD_DEFAULT),
++                        'role' => 'RETAILER',
++                        'status' => 'ACTIVE',
++                        'must_change_password' => 1,
++                    ]);
++                }
++
++                Database::insert('retailers', [
++                    'id' => $id,
+                     'tenant_id' => Auth::tenantId(),
+-                    'name' => $data['shopName'],
+-                    'email' => strtolower((string) $data['email']),
+-                    'phone' => $data['phone'] ?? null,
+-                    'password_hash' => password_hash((string) $request->input('portalPassword'), PASSWORD_DEFAULT),
+-                    'role' => 'RETAILER',
+-                    'status' => 'ACTIVE',
+-                    'must_change_password' => 1,
+-                ]);
+-            }
++                    'user_id' => $userId,
++                    'onboarded_on' => Clock::utc(),
++                ] + $this->columns($data) + ($submissionKey === null ? [] : ['submission_key' => $submissionKey]));
++
++                if ($address !== null) {
++                    Database::insert('retailer_addresses', [
++                        'id' => Uuid::v4(),
++                        'retailer_id' => $id,
++                        'is_default' => 1,
++                    ] + $address);
++                }
++            });
++        } catch (\PDOException $e) {
++            // Two copies of one submission arriving together: one gets in; the other answers with it. Its insert can fail
++            // on the generated shop code (both picked the same next code) before it reaches the submission key, so any
++            // duplicate-key failure is checked — and answered with the saved shop only if this key really saved one.
++            $existingId = $submissionKey !== null && str_contains($e->getMessage(), '1062')
++                ? $this->findSubmission($submissionKey, $data) : null;
+ 
+-            Database::insert('retailers', [
+-                'id' => $id,
+-                'tenant_id' => Auth::tenantId(),
+-                'user_id' => $userId,
+-                'onboarded_on' => Clock::utc(),
+-            ] + $this->columns($data));
+-
+-            if ($address !== null) {
+-                Database::insert('retailer_addresses', [
+-                    'id' => Uuid::v4(),
+-                    'retailer_id' => $id,
+-                    'is_default' => 1,
+-                ] + $address);
++            if ($existingId === null) {
++                throw $e;
+             }
+-        });
++
++            Response::created($this->present($this->withAddresses($this->find($existingId))) + ['replayed' => true]);
++        }
+ 
+         Audit::record('created', 'retailer', $id, 'Retailer ' . $data['shopName'] . ' created');
+ 
+@@ -565,6 +598,34 @@
+         return $rows;
+     }
+ 
++    /**
++     * P29b — the shop an earlier attempt of this same submission already registered, or null if none did. Honoured
++     * only for the same salesperson and the same shop name; anything else carrying the key is refused.
++     */
++    private function findSubmission(string $submissionKey, array $data): ?string
++    {
++        $row = Database::selectOne(
++            'SELECT id, sales_executive_id, shop_name FROM retailers
++              WHERE tenant_id = :t AND submission_key = :k AND deleted_at IS NULL',
++            ['t' => Auth::tenantId(), 'k' => $submissionKey]
++        );
++
++        if ($row === null) {
++            return null;
++        }
++
++        // Case and spacing ignored — the same comparison the form uses to decide that this is the same shop again.
++        $name = static fn (mixed $v): string => mb_strtolower(trim((string) preg_replace('/\s+/u', ' ', (string) $v)));
++        $sameName = $name($row['shop_name']) === $name($data['shopName'] ?? '');
++
++        if ($row['sales_executive_id'] !== ($data['salesExecutiveId'] ?? null) || !$sameName) {
++            throw new HttpException('SUBMISSION_KEY_REUSED',
++                'This retailer form was already used for a different shop. Close it and open New retailer again.', 409);
++        }
++
++        return (string) $row['id'];
++    }
++
+     private function find(string $id): array
+     {
+         [$scopeSql, $scopeParams] = $this->scope();
+@@ -670,6 +731,8 @@
+         $addresses = $row['addresses'] ?? null;
+         unset($row['addresses']);
+ 
++        unset($row['submission_key']);
++
+         $out = Presenter::row($row);
+         $out['addresses'] = $addresses === null ? [] : Presenter::rows($addresses);
+ 

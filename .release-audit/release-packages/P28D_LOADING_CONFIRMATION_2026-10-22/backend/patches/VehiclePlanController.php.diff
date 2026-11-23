@@ -1,0 +1,24 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28c_shortage_loss_signoff/tree/apps/api-php/src/Http/Controllers/VehiclePlanController.php	2026-09-27 18:09:37
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28d_loading_confirmation/tree/apps/api-php/src/Http/Controllers/VehiclePlanController.php	2026-10-22 19:37:18
+@@ -527,7 +527,20 @@
+     {
+         Auth::requireRole('SUPER_ADMIN');
+ 
+-        Response::json(VehiclePlanService::dispatchPlan($params['id']));
++        // P28d — the loading check the admin reviewed (or an explicit emergency-bypass choice) and a retry key. All
++        // optional: an older browser tab sends none of them and, once the loading gate is live, is refused with a reload hint.
++        $data = Validator::validate($request->all(), [
++            'idempotencyKey' => 'nullable|uuid',
++            'loadingCheckId' => 'nullable|uuid',
++            'emergencyBypass' => 'nullable|bool',
++        ]);
++
++        Response::json(VehiclePlanService::dispatchPlan(
++            $params['id'],
++            $data['idempotencyKey'] ?? null,
++            $data['loadingCheckId'] ?? null,
++            filter_var($data['emergencyBypass'] ?? false, FILTER_VALIDATE_BOOLEAN)
++        ));
+     }
+ 
+     // -----------------------------------------------------------------

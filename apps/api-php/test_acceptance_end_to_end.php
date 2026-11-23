@@ -111,7 +111,7 @@ check('S2. PARTIAL -> RETURN -> CLOSURE -> CREDIT NOTE: every step idempotent an
     same('PARTIAL', $r0['resolutionState'], 'PARTIAL after 6/4'); same(4.0, $r0['remainingQtyTotal'], 'remaining 4');
     same('OUT_FOR_DELIVERY', orderStatus($o), 'order stays OUT_FOR_DELIVERY');
 
-    // physical return: RESTOCK 3 + WRITTEN_OFF 1; duplicates and excess refused
+    // physical return: RESTOCK 3 + DAMAGED_RECEIVED 1 (P28c: no direct write-off); duplicates and excess refused
     drcSetAdmin();
     $key = Uuid::v4();
     $lines = [['deliveryEventItemId' => $f['eventItemId'], 'returnQty' => '3', 'disposition' => 'RESTOCK']];
@@ -124,8 +124,9 @@ check('S2. PARTIAL -> RETURN -> CLOSURE -> CREDIT NOTE: every step idempotent an
     try { DeliveryReturnService::receiveReturn($o, 'More than is pending', [['deliveryEventItemId' => $f['eventItemId'], 'returnQty' => '2', 'disposition' => 'RESTOCK']], Uuid::v4()); } catch (HttpException $e) { $threw = true; }
     truthy($threw, 'returning more than the pending 1 is refused');
     same(Money::weight(Money::add($stockAfterDispatch, '3.000')), stock($product), 'refused return changed no stock');
-    DeliveryReturnService::receiveReturn($o, 'One damaged', [['deliveryEventItemId' => $f['eventItemId'], 'returnQty' => '1', 'disposition' => 'WRITTEN_OFF']], Uuid::v4());
-    same(Money::weight(Money::add($stockAfterDispatch, '3.000')), stock($product), 'write-off changes no stock');
+    throwsStatus(422, fn () => DeliveryReturnService::receiveReturn($o, 'One damaged', [['deliveryEventItemId' => $f['eventItemId'], 'returnQty' => '1', 'disposition' => 'WRITTEN_OFF']], Uuid::v4()), 'P28c: direct write-off refused');
+    DeliveryReturnService::receiveReturn($o, 'One damaged', [['deliveryEventItemId' => $f['eventItemId'], 'returnQty' => '1', 'disposition' => 'DAMAGED_RECEIVED']], Uuid::v4());
+    same(Money::weight(Money::add($stockAfterDispatch, '3.000')), stock($product), 'damaged (held) changes no stock');
     same(0.0, DeliveryReconciliationService::forOrder($o)['items'][0]['unresolvedPendingReturnQty'], 'nothing pending return');
 
     // closure: bounded and idempotent
@@ -215,7 +216,7 @@ check('S4. closed quantity cannot be released, re-planned or credited twice', fu
     drcSeedBase();
     $f = drrBaseFixture('s4', '10.000', '6.000', '4.000');
     drcSetAdmin();
-    DeliveryReturnService::receiveReturn($f['orderId'], 'returned', [['deliveryEventItemId' => $f['eventItemId'], 'returnQty' => '4', 'disposition' => 'WRITTEN_OFF']], Uuid::v4());
+    DeliveryReturnService::receiveReturn($f['orderId'], 'returned', [['deliveryEventItemId' => $f['eventItemId'], 'returnQty' => '4', 'disposition' => 'DAMAGED_RECEIVED']], Uuid::v4()); // P28c: no direct write-off
     DeliveryReconciliationService::closeRemaining($f['orderId'], 'permanent', [['orderItemId' => $f['itemId'], 'closeQty' => '4']], Uuid::v4());
     $threw = false;
     try { VehiclePlanService::releaseForReplan($f['planId'], $f['orderId'], 'should be refused', Uuid::v4()); } catch (HttpException $e) { $threw = true; }

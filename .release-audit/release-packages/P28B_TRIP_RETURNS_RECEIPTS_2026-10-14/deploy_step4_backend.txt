@@ -1,0 +1,14 @@
+installed src/Domain/DeliveryReturnService.php 04:40:03Z
+installed src/Domain/DeliveryReconciliationService.php 04:40:03Z
+installed src/Domain/TripStockReconciliationService.php 04:40:03Z
+installed src/Domain/VehiclePlanService.php 04:40:03Z
+installed src/Domain/OrderService.php 04:40:03Z
+installed src/Http/Controllers/DeliveryReturnController.php 04:40:03Z
+installed src/Http/Controllers/TripStockReconciliationController.php 04:40:03Z
+installed src/Http/Controllers/OrderController.php 04:40:03Z
+installed src/routes.php 04:40:03Z
+verify:
+installed files = package
+go-live (UTC) recorded: 2026-10-18 04:40:03.111
+exit=0
+04:40:03

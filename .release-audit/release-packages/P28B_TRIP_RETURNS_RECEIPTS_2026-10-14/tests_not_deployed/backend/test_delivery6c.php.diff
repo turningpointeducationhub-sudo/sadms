@@ -1,0 +1,28 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/api-php/test_delivery6c.php	2026-09-08 12:36:17
++++ test_delivery6c.php	2026-10-14 02:06:29
+@@ -13,6 +13,7 @@
+  */
+ 
+ require __DIR__ . '/test_delivery6a_bootstrap.php';
++require_once __DIR__ . '/test_p28b_receive_helper.php';
+ 
+ use App\Core\Database;
+ use App\Domain\DriverPortalService;
+@@ -163,7 +164,7 @@
+     DriverPortalService::failOrder($planId, $oException, Uuid::v4(), 'SHOP_CLOSED', null);
+ 
+     d6aSetAdmin();
+-    OrderService::transition($oCancelled, 'CANCELLED', 'test cancel');
++    p28bPreGoLiveCancel($oCancelled, 'test cancel'); // P28b: a pre-go-live cancellation (fixture)
+ 
+     $detail = adminHttp('GET', "/vehicle-plans/$planId");
+     assertSame(200, $detail['status'], 'detail status');
+@@ -260,7 +261,7 @@
+     DriverPortalService::failOrder($planId, $oId, Uuid::v4(), 'GOODS_DAMAGED', null);
+ 
+     d6aSetAdmin();
+-    OrderService::transition($oId, 'CANCELLED', 'Goods damaged in transit — cancelling');
++    p28bPreGoLiveCancel($oId, 'Goods damaged in transit — cancelling'); // P28b: a pre-go-live cancellation (fixture)
+ 
+     $detail = adminHttp('GET', "/vehicle-plans/$planId");
+     $order = $detail['body']['data']['orders'][0];
