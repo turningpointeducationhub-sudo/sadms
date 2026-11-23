@@ -19,6 +19,8 @@ use App\Support\Uuid;
  *   - the masters each voucher needs: party ledger, stock items and units (item invoices), and the sales / tax /
  *     round-off / cash / bank ledgers named in the settings.
  * Moving the start date later skips waiting vouchers dated before it; moving it back queues them again.
+ * A voucher cancelled, reversed or corrected in SADMS after it was handed to the agent, but not known to be in Tally,
+ * is never skipped: it may be in Tally, so the admin is asked to check there (CHECK_IN_TALLY, see skipOvertaken()).
  *
  * A master's Tally name is decided once, when first queued, and kept: two retailers with the same shop name get
  * "NAME (code)" for the second, so their accounts can never merge in Tally, and a later shop-name edit in SADMS never
@@ -60,7 +62,7 @@ final class TallySyncPlanner
                 self::planRefunds($tenantId, $settings, $stats);
             }
             self::applyStartDate($tenantId, $settings);
-            self::skipOvertaken($tenantId);
+            self::skipOvertaken($tenantId, $settings);
 
             return $stats;
         });
@@ -299,26 +301,51 @@ final class TallySyncPlanner
         }
     }
 
-    /** Waiting jobs whose document changed under them are not sent. (Jobs already handed to the agent finish first.) */
-    private static function skipOvertaken(string $tenantId): void
+    /**
+     * Waiting or refused jobs whose document changed under them are not sent. (Jobs being sent finish first.)
+     *
+     * Only a job never handed to the agent (attempts = 0) is skipped as "not sent". One handed out before may already be
+     * in Tally — its answer can be lost (the hand-out expired, or the connection broke after TallyPrime took it) — and a
+     * cancellation is planned only for what is known to be there (SYNCED). So it is never skipped: it needs attention
+     * with CHECK_IN_TALLY, naming the voucher; the admin cancels it in Tally if it is there, then marks the item handled
+     * outside the agent. A late answer to its last hand-out still settles it (TallySyncQueue::recordResult()).
+     */
+    private static function skipOvertaken(string $tenantId, array $settings): void
     {
         $now = Clock::utc();
-        $rules = [
+        $rules = [ // [type, join to its document, overtaken when, never handed out, handed out before]
             ['SALES_INVOICE', 'JOIN invoices i ON i.id = j.entity_key AND i.tenant_id = j.tenant_id JOIN orders o ON o.id = i.order_id AND o.tenant_id = i.tenant_id',
-                "(o.status IN ('CANCELLED', 'REJECTED') OR o.deleted_at IS NOT NULL)", 'The order was cancelled before this invoice reached Tally — not sent.'],
+                "(o.status IN ('CANCELLED', 'REJECTED') OR o.deleted_at IS NOT NULL)", 'The order was cancelled before this invoice reached Tally — not sent.',
+                'The order was cancelled in SADMS after this invoice was handed to the agent'],
             ['CREDIT_NOTE', 'JOIN credit_notes cn ON cn.id = j.entity_key AND cn.tenant_id = j.tenant_id',
-                "cn.status <> 'ISSUED'", 'The credit note is no longer issued — not sent.'],
+                "cn.status <> 'ISSUED'", 'The credit note is no longer issued — not sent.',
+                'The credit note is no longer issued in SADMS, but it was handed to the agent before'],
             ['RECEIPT', 'JOIN payments p ON p.id = j.entity_key AND p.tenant_id = j.tenant_id',
-                'p.reversed_at IS NOT NULL', 'The payment was reversed before it reached Tally — not sent.'],
+                'p.reversed_at IS NOT NULL', 'The payment was reversed before it reached Tally — not sent.',
+                'The payment was reversed in SADMS after this receipt was handed to the agent'],
             ['REFUND', 'JOIN refunds f ON f.id = j.entity_key AND f.tenant_id = j.tenant_id',
-                'f.corrected_at IS NOT NULL', 'The refund was corrected before it reached Tally — not sent.'],
+                'f.corrected_at IS NOT NULL', 'The refund was corrected before it reached Tally — not sent.',
+                'The refund was corrected in SADMS after it was handed to the agent'],
         ];
-        foreach ($rules as [$type, $join, $condition, $reason]) {
+        foreach ($rules as [$type, $join, $condition, $notSent, $handedOut]) {
+            $mayBeInTally = Database::select(
+                "SELECT j.id, j.voucher_number, j.document_date, j.meta_json FROM tally_sync_jobs j $join
+                  WHERE j.tenant_id = :t AND j.entity_type = :type AND j.status IN ('PENDING', 'FAILED') AND j.attempts > 0
+                    AND COALESCE(j.error_code, '') <> 'CHECK_IN_TALLY' AND $condition",
+                ['t' => $tenantId, 'type' => $type]);
+            foreach ($mayBeInTally as $job) {
+                $reason = sprintf('%s, so it may already be in Tally. Check whether %s voucher %s dated %s is in Tally; if it is, cancel it there. '
+                    . 'Then mark this item as handled outside the agent (Skip).', $handedOut, TallyDocuments::voucherTypeOf($type, $job, $settings),
+                    $job['voucher_number'], (new \DateTimeImmutable((string) $job['document_date']))->format('j M Y'));
+                Database::update('tally_sync_jobs', ['status' => 'FAILED', 'error_code' => 'CHECK_IN_TALLY', 'status_reason' => $reason,
+                    'next_attempt_at' => null, 'updated_at' => $now],
+                    "id = :id AND tenant_id = :t AND status IN ('PENDING', 'FAILED')", ['id' => $job['id'], 't' => $tenantId]);
+            }
             Database::run(
                 "UPDATE tally_sync_jobs j $join
                     SET j.status = 'SKIPPED', j.status_reason = :reason, j.error_code = NULL, j.next_attempt_at = NULL, j.updated_at = :now
-                  WHERE j.tenant_id = :t AND j.entity_type = :type AND j.status IN ('PENDING', 'FAILED') AND $condition",
-                ['reason' => $reason, 'now' => $now, 't' => $tenantId, 'type' => $type]);
+                  WHERE j.tenant_id = :t AND j.entity_type = :type AND j.status IN ('PENDING', 'FAILED') AND j.attempts = 0 AND $condition",
+                ['reason' => $notSent, 'now' => $now, 't' => $tenantId, 'type' => $type]);
         }
     }
 

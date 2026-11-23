@@ -63,10 +63,12 @@ name/GSTIN/address and date from the issue-time snapshot (legacy invoices: curre
 recalculated. A document whose lines no longer add up to its header is **blocked** in SADMS with the reason and never
 sent. Every voucher is proved to balance to the paisa before it leaves SADMS.
 
-**Not sent, by rule (shown as "Not sent" with the reason):** invoices whose order was cancelled before they were sent
-(as the CA export does); invoices already in a CA Excel batch when the sync comes to queue them (setting, on by default —
-"Send anyway" per invoice if the CA never imported that file); waiting items dated before the start date; payments
-reversed or refunds corrected before they were sent; method `CREDIT` (a payment term, not money received).
+**Not sent, by rule (shown as "Not sent" with the reason):** invoices whose order was cancelled before they were handed
+to the agent (as the CA export does); invoices already in a CA Excel batch when the sync comes to queue them (setting, on
+by default — "Send anyway" per invoice if the CA never imported that file); waiting items dated before the start date;
+payments reversed, refunds corrected or credit notes cancelled before they were handed to the agent; method `CREDIT` (a
+payment term, not money received). An item that *was* handed to the agent is never skipped this way — see *Check in
+Tally* below.
 
 **Masters, created only if missing** (`ACTION="Create"` + `@@DUPIGNORE`; an existing Tally master is never changed):
 party ledgers (group from settings, bill-wise on, address, state, PIN, GSTIN, PAN), stock items (base unit, HSN, GST
@@ -82,6 +84,28 @@ those invoices → cancellations. A job waits while something it needs is waitin
 and the same voucher is sent again, TallyPrime updates the copy it has (`ALTERED`) instead of adding a second one.
 Hand-outs expire after 15 minutes if the agent never answers; a late answer still counts. *This TallyPrime behaviour is
 the one assumption the checklist below verifies on the real product (item 9).*
+
+**Check in Tally — cancelled in SADMS after it was handed to the agent.** A voucher whose answer never came back (the
+hand-out expired, or the connection broke after TallyPrime may have taken it) goes back to *Waiting* and may already be
+in Tally. If its document is then cancelled, reversed or corrected in SADMS before it is sent again, SADMS does not know
+whether Tally has it, and it plans a cancellation only for what is known to be in Tally. So such an item is **never
+skipped**: it goes to **Needs attention** with code `CHECK_IN_TALLY` and names the voucher to look for, e.g. *"The order
+was cancelled in SADMS after this invoice was handed to the agent, so it may already be in Tally. Check whether Sales
+voucher INV-21 dated 11 Nov 2026 is in Tally; if it is, cancel it there. Then mark this item as handled outside the
+agent (Skip)."* Look the voucher up in Tally, cancel it there if it is there, then click **Skip** with a reason. (Retry
+cannot send it — its document is cancelled — so it comes straight back.)
+
+- The rule is "handed to the agent at least once", whether the item is waiting or was refused: a re-send can be refused
+  (e.g. a ledger renamed in Tally) after an earlier copy did reach Tally. An item refused on its only hand-out and then
+  cancelled therefore also asks for the check, though TallyPrime said no — it was in *Needs attention* already.
+- An item never handed to the agent is *Not sent*, exactly as before.
+- A late answer still settles it: the agent keeps answers it could not report and sends them first when it is back
+  online. If TallyPrime did create the voucher, the item becomes *In Tally* and the agent then cancels it there like any
+  other cancelled document; any other answer leaves it for the check.
+- Why not cancel it in Tally automatically? A cancel for a voucher Tally may not have only works if SADMS reads
+  TallyPrime's "voucher not found" answer as success, and that answer has never been seen from a real TallyPrime. Read
+  wrongly, it would leave the extra voucher in the CA's books while SADMS says it is not there — the very failure this
+  rule prevents. The case is rare (a lost answer, then a cancellation within minutes), so a person checks.
 
 ## Settings (Tally Sync screen)
 
@@ -191,16 +215,25 @@ Tally (with the exact XML and answer); without it a re-release would post everyt
   purchase orders (not accounting documents).
 - Item rate sent is the net rate (taxable ÷ quantity); the exact taxable amount is what Tally keeps.
 - An invoice cancelled before it reached Tally is not sent at all (no cancelled placeholder in Tally), as in the CA export.
+- A document cancelled in SADMS after its voucher was handed to the agent, while TallyPrime's answer is missing, needs a
+  person to check Tally (*Check in Tally*): the one case where SADMS cannot know what Tally has.
 - One Tally company per SADMS company. The agent runs while the Tally PC is on and someone is signed in — which is
   also when TallyPrime itself runs.
 
-## Verification (local, 2026-11-22)
+## Verification (local, 2026-11-22; *Check in Tally* 2026-11-23)
 
-- `test_tally_sync.php` — 46 checks against a strict simulated TallyPrime that parses each request, refuses unknown
+- `test_tally_sync.php` — 49 checks against a strict simulated TallyPrime that parses each request, refuses unknown
   ledgers/items/units and unbalanced vouchers, keys vouchers by REMOTEID and cancels by number/date. Negative controls:
   dropping the round-off line blocks the affected invoice and fails 9 checks; breaking any one part of the start-date
   rule (not applied, the handed-out guard, the "Send anyway" exemption, the CA re-check when the date moves back) fails
   at least one.
+- *Check in Tally* (3 of the 49): a lost answer (hand-out expired; TallyPrime has the voucher) then the order cancelled;
+  a receipt whose connection broke after TallyPrime took it, and one whose re-send was refused after a lost answer, then
+  reversed; a late answer arriving afterwards. Negative controls, each run against this test file: the code before the
+  rule fails all 3 (the invoice comes out *Not sent*, error code empty, although TallyPrime has it); applying it only to
+  waiting items, not refused ones, fails 2 (the refused re-send is skipped); leaving the old skip rule for refused items
+  fails 3 (it skips the item just marked); ignoring the late answer fails 2; treating never-handed-out items the same
+  fails 3 (including the existing "reversed before it was sent" check).
 - `test_tally_sync_agent_e2e.php` — 6 checks: the real `public_html/index.php`, the real agent under Node.js and the
   simulator over HTTP: `--check`, a full sync, heartbeat, log hygiene, a cancellation after sync, token revocation.
 - Agent: 11 `node:test` cases (`tools/tally-agent`, `npm test`).

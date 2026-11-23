@@ -16,6 +16,7 @@ use App\Support\Uuid;
  * (TallyXml::classify) and marks the job SYNCED, FAILED (TallyPrime refused it: needs the admin) or back to PENDING
  * (TallyPrime unreachable or the company not open: tried again later). If no answer comes back in time the job is
  * handed out again; the voucher's REMOTEID makes TallyPrime update the copy it already has instead of duplicating it.
+ * If its document is cancelled before that, it may be in Tally: the planner asks the admin to check (CHECK_IN_TALLY).
  *
  * Everything here takes the tenant explicitly (from the agent token or the admin's session).
  */
@@ -183,7 +184,11 @@ final class TallySyncQueue
         if ($job === null) {
             return ['jobId' => $id, 'status' => 'IGNORED', 'message' => 'Unknown job.'];
         }
-        if ($job['lease_token'] === null || !hash_equals((string) $job['lease_token'], $lease) || !in_array($job['status'], ['IN_FLIGHT', 'PENDING'], true)) {
+        // A late answer still counts while the job waits — and once its document was cancelled after this hand-out
+        // (CHECK_IN_TALLY): TallyPrime's answer settles whether the voucher is in Tally (in Tally: SYNCED, and the planner
+        // then sends its cancellation).
+        $open = in_array($job['status'], ['IN_FLIGHT', 'PENDING'], true) || ($job['status'] === 'FAILED' && $job['error_code'] === 'CHECK_IN_TALLY');
+        if ($job['lease_token'] === null || !hash_equals((string) $job['lease_token'], $lease) || !$open) {
             return ['jobId' => $id, 'status' => 'IGNORED', 'message' => 'This answer is for an earlier hand-out of the job; it was ignored.'];
         }
 

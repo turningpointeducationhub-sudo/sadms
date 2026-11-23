@@ -460,6 +460,111 @@ check('lost answer: an expired hand-out is re-queued; the late answer still coun
     same(1, count(array_filter($tally->vouchers, fn (array $v): bool => $v['number'] === jobFor('RECEIPT', tsUuid('pay-8'))['voucher_number'])), 'one voucher in Tally');
 });
 
+/** A new invoice for 1 × SAMPLE ITEM D at 5 % on 11 Nov (India time), handed to the agent; TallyPrime takes it but its answer never reaches SADMS. */
+function tsLostAnswerInvoice(array $agent, TsFakeTally $tally, string $number, string $issuedUtc): array
+{
+    $n = tsInvoice(TS_TENANT_A, $number, TS_R1, TS_A1, $issuedUtc, false,
+        [['product' => 'ITEMD', 'quantity' => '1.000', 'unit_price' => '70.00', 'tax_rate' => '5.00', 'taxable_amount' => '70.00', 'cgst_amount' => '1.75', 'sgst_amount' => '1.75']]);
+    $handed = TallySyncQueue::poll($agent, TallySyncSettings::forTenant(TS_TENANT_A), ['reachable' => true], 25)['jobs'];
+    same(['SALES_INVOICE'], array_column($handed, 'type'), "$number handed to the agent");
+    $answer = $tally->handle($handed[0]['xml']);
+    ok(isset($tally->vouchers['SADMS-INV-' . $n['invoiceId']]), "$number is in Tally");
+    Database::run("UPDATE tally_sync_jobs SET lease_expires_at = '2000-01-01 00:00:00' WHERE id = :id", ['id' => $handed[0]['id']]); // 15 minutes pass
+
+    return $n + ['handed' => $handed[0], 'answer' => $answer];
+}
+
+check('lost answer, then the order cancelled before the re-send: never "not sent" — needs attention to check Tally; nothing guessed or sent', function () use ($agent, $tally) {
+    $n = tsLostAnswerInvoice($agent, $tally, 'INV-21', '2026-11-11 06:00:00');
+    Database::run("UPDATE orders SET status = 'CANCELLED', cancel_reason = 'Customer refused' WHERE id = :id", ['id' => $n['orderId']]);
+    $settings = TallySyncSettings::forTenant(TS_TENANT_A);
+    TallySyncQueue::planNow(TS_TENANT_A, $settings);
+    $job = jobFor('SALES_INVOICE', $n['invoiceId']);
+    same(['FAILED', 'CHECK_IN_TALLY', 1], [$job['status'], $job['error_code'], (int) $job['attempts']], 'needs attention, not skipped');
+    ok(str_contains((string) $job['status_reason'], 'The order was cancelled in SADMS after this invoice was handed to the agent, so it may already be in Tally. '
+        . 'Check whether Sales voucher INV-21 dated 11 Nov 2026 is in Tally; if it is, cancel it there.'), 'names the voucher: ' . $job['status_reason']);
+    ok(str_contains((string) $job['status_reason'], 'handled outside the agent (Skip)'), 'says how to close it');
+    same('CHECK_IN_TALLY', TallySyncQueue::list(TS_TENANT_A, 'FAILED', 'INVOICES', 'INV-21', 1)['items'][0]['errorCode'], 'listed under needs attention');
+
+    same([], tsDrain($agent, $tally), 'later polls send nothing');
+    same(['FAILED', 'CHECK_IN_TALLY'], [jobFor('SALES_INVOICE', $n['invoiceId'])['status'], jobFor('SALES_INVOICE', $n['invoiceId'])['error_code']], 'later plans do not skip it');
+    ok(jobFor('SALES_INVOICE_CANCEL', $n['invoiceId']) === null, 'no cancellation for a voucher not known to be in Tally');
+    TallySyncQueue::retry(TS_TENANT_A, $job['id'], TS_ADMIN_A);
+    same([], tsDrain($agent, $tally), 'Retry cannot send it');
+    same(['FAILED', 'CHECK_IN_TALLY'], [jobFor('SALES_INVOICE', $n['invoiceId'])['status'], jobFor('SALES_INVOICE', $n['invoiceId'])['error_code']], 'back to check in Tally');
+
+    $tally->vouchers['SADMS-INV-' . $n['invoiceId']]['cancelled'] = true; // the admin finds it in Tally and cancels it there
+    TallySyncQueue::skip(TS_TENANT_A, $job['id'], 'Found in Tally and cancelled there', TS_ADMIN_A);
+    TallySyncQueue::planNow(TS_TENANT_A, $settings);
+    same(['SKIPPED', 'SKIPPED_BY_ADMIN'], [jobFor('SALES_INVOICE', $n['invoiceId'])['status'], jobFor('SALES_INVOICE', $n['invoiceId'])['error_code']], 'closed by the admin');
+
+    // Control: the same change to an invoice never handed to the agent is still "not sent", as before.
+    $never = tsInvoice(TS_TENANT_A, 'INV-20', TS_R1, TS_A1, '2026-11-11 05:00:00', false,
+        [['product' => 'ITEMD', 'quantity' => '1.000', 'unit_price' => '70.00', 'tax_rate' => '5.00', 'taxable_amount' => '70.00', 'cgst_amount' => '1.75', 'sgst_amount' => '1.75']]);
+    TallySyncQueue::planNow(TS_TENANT_A, $settings);
+    Database::run("UPDATE orders SET status = 'CANCELLED' WHERE id = :id", ['id' => $never['orderId']]);
+    TallySyncQueue::planNow(TS_TENANT_A, $settings);
+    $job = jobFor('SALES_INVOICE', $never['invoiceId']);
+    same(['SKIPPED', null, 0, 'The order was cancelled before this invoice reached Tally — not sent.'],
+        [$job['status'], $job['error_code'], (int) $job['attempts'], $job['status_reason']], 'never handed out: not sent');
+});
+
+check('may be in Tally, other ways: receipt connection broken after TallyPrime took it; re-send refused after a lost answer — reversed: check in Tally', function () use ($agent, $tally, $inv) {
+    $settings = TallySyncSettings::forTenant(TS_TENANT_A);
+    $receipt = static function (string $key, string $amount, string $at) use ($agent, $settings, $inv): array {
+        Database::insert('payments', ['id' => tsUuid($key), 'tenant_id' => TS_TENANT_A, 'order_id' => $inv['INV-0']['orderId'], 'retailer_id' => TS_R1,
+            'amount' => $amount, 'method' => 'CASH', 'paid_on' => $at, 'created_at' => $at]);
+        $handed = TallySyncQueue::poll($agent, $settings, ['reachable' => true], 25)['jobs'];
+        same(['RECEIPT'], array_column($handed, 'type'), "$key handed to the agent");
+
+        return $handed[0];
+    };
+    $reverse = static fn (string $key) => Database::run("UPDATE payments SET reversed_at = '2026-11-11 15:00:00', reversal_reason = 'Wrong retailer' WHERE id = :id", ['id' => tsUuid($key)]);
+    $state = static fn (string $key): array => [jobFor('RECEIPT', tsUuid($key))['status'], jobFor('RECEIPT', tsUuid($key))['error_code']];
+
+    // TallyPrime took it, but the agent's connection gave up first: reported as a transport error, so waiting again.
+    $handed = $receipt('pay-10', '60.00', '2026-11-11 12:00:00');
+    $tally->handle($handed['xml']);
+    TallySyncQueue::recordResults($agent, [['jobId' => $handed['id'], 'leaseToken' => $handed['leaseToken'], 'transport' => 'ERROR', 'error' => 'TallyPrime did not answer within 60 s']]);
+    same(['PENDING', 'TALLY_UNREACHABLE'], $state('pay-10'), 'waiting to be sent again');
+    $reverse('pay-10');
+    TallySyncQueue::planNow(TS_TENANT_A, $settings);
+    same(['FAILED', 'CHECK_IN_TALLY'], $state('pay-10'), 'reversed: check in Tally');
+    $number = jobFor('RECEIPT', tsUuid('pay-10'))['voucher_number'];
+    ok(str_contains((string) jobFor('RECEIPT', tsUuid('pay-10'))['status_reason'], "The payment was reversed in SADMS after this receipt was handed to the agent, so it may already be in Tally. Check whether Receipt voucher $number dated 11 Nov 2026"), 'names the receipt voucher');
+
+    // The first answer lost; the re-send refused (the CA renamed the Cash ledger meanwhile): FAILED, though the first copy is in Tally.
+    $handed = $receipt('pay-11', '70.00', '2026-11-11 13:00:00');
+    $tally->handle($handed['xml']);
+    Database::run("UPDATE tally_sync_jobs SET lease_expires_at = '2000-01-01 00:00:00' WHERE id = :id", ['id' => $handed['id']]);
+    unset($tally->ledgers['cash']);
+    same(['RECEIPT'], array_column(tsDrain($agent, $tally), 'type'), 'sent again');
+    $tally->ledgers['cash'] = 'Cash';
+    same(['FAILED', 'TALLY_ERROR', 2], [...$state('pay-11'), (int) jobFor('RECEIPT', tsUuid('pay-11'))['attempts']], 'refused the second time');
+    ok(isset($tally->vouchers['SADMS-RCT-' . tsUuid('pay-11')]), 'the first copy is in Tally');
+    $reverse('pay-11');
+    TallySyncQueue::planNow(TS_TENANT_A, $settings);
+    same(['FAILED', 'CHECK_IN_TALLY'], $state('pay-11'), 'reversed: check in Tally, not skipped');
+
+    same([], tsDrain($agent, $tally), 'nothing sent for either');
+    foreach (['pay-10', 'pay-11'] as $key) {
+        TallySyncQueue::skip(TS_TENANT_A, jobFor('RECEIPT', tsUuid($key))['id'], 'Cancelled in Tally by the CA', TS_ADMIN_A);
+    }
+});
+
+check('a late answer still settles it: TallyPrime did create it, so it is in Tally — and its cancellation is sent', function () use ($agent, $tally) {
+    $n = tsLostAnswerInvoice($agent, $tally, 'INV-22', '2026-11-11 07:00:00'); // the answer waits in the agent's outbox
+    Database::run("UPDATE orders SET status = 'CANCELLED', cancel_reason = 'Duplicate order' WHERE id = :id", ['id' => $n['orderId']]);
+    TallySyncQueue::planNow(TS_TENANT_A, TallySyncSettings::forTenant(TS_TENANT_A)); // the admin's "Sync now" while the agent is offline
+    same('CHECK_IN_TALLY', jobFor('SALES_INVOICE', $n['invoiceId'])['error_code'], 'check in Tally meanwhile');
+    $late = ['jobId' => $n['handed']['id'], 'leaseToken' => $n['handed']['leaseToken'], 'transport' => 'OK', 'response' => $n['answer']];
+    same('SYNCED', TallySyncQueue::recordResults($agent, [$late])[0]['status'], 'the late answer is accepted');
+    same(['SALES_INVOICE_CANCEL'], array_column(tsDrain($agent, $tally), 'type'), 'its cancellation is sent');
+    ok($tally->vouchers['SADMS-INV-' . $n['invoiceId']]['cancelled'], 'cancelled in Tally');
+    ok(str_contains(sentXml(jobFor('SALES_INVOICE_CANCEL', $n['invoiceId'])), 'Duplicate order'), 'reason in the cancellation');
+    same('IGNORED', TallySyncQueue::recordResults($agent, [$late])[0]['status'], 'the same answer again is ignored');
+});
+
 check('agent checks: sync off, TallyPrime closed, or the wrong company open — nothing is handed out', function () use ($agent) {
     $settings = TallySyncSettings::forTenant(TS_TENANT_A);
     $off = TallySyncQueue::poll($agent, ['enabled' => false] + $settings, ['reachable' => true], 25);

@@ -360,13 +360,7 @@ final class TallyDocuments
         if ($original === null || $original['status'] !== 'SYNCED') {
             throw new TallyBlocked('NOTHING_TO_CANCEL', 'The original voucher was never created in Tally by this sync.');
         }
-        $meta = json_decode((string) ($original['meta_json'] ?? ''), true) ?: [];
-        $vchType = (string) ($meta['voucherType'] ?? match ($baseType) {
-            'SALES_INVOICE' => $settings['salesVoucherType'],
-            'CREDIT_NOTE' => $settings['creditNoteVoucherType'],
-            'RECEIPT' => $settings['receiptVoucherType'],
-            default => $settings['paymentVoucherType'],
-        });
+        $vchType = self::voucherTypeOf($baseType, $original, $settings);
         $reason = trim((string) (self::meta($job)['reason'] ?? 'Cancelled in SADMS.'));
 
         $object = '<VOUCHER DATE="' . TallyXml::attrDate((string) $original['document_date']) . '" TAGNAME="Voucher Number" TAGVALUE="'
@@ -599,6 +593,17 @@ final class TallyDocuments
         $unit = (string) ((json_decode((string) $row['meta_json'], true) ?: [])['unit'] ?? '');
 
         return [(string) $row['tally_name'], $unit];
+    }
+
+    /** The Tally voucher type a voucher job was sent as (recorded at hand-out), else the one the settings name. */
+    public static function voucherTypeOf(string $baseType, array $job, array $settings): string
+    {
+        return (string) (self::meta($job)['voucherType'] ?? match ($baseType) {
+            'SALES_INVOICE' => $settings['salesVoucherType'],
+            'CREDIT_NOTE' => $settings['creditNoteVoucherType'],
+            'RECEIPT' => $settings['receiptVoucherType'],
+            default => $settings['paymentVoucherType'],
+        });
     }
 
     public static function isSynced(string $tenantId, string $type, string $key): bool
