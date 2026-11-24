@@ -1,3 +1,16 @@
+# SUPERSEDED (2026-11-24) — do not use; use `TALLY_SYNC_AGENT_2026-11-24`
+
+This package was built on production as of 2026-10-04 (baseline `a7c1a7b`). Production has since received P22–P44. On
+2026-11-23 its baseline check (README §3 step 3) found `routes.php`, `CaSalesExportService.php` and `index.html` changed and
+stopped before any backup or change: **nothing from this package was deployed**. Its archive was uploaded to
+`~/release_staging/TALLY_SYNC_AGENT_2026-11-21/` on the server and is not used. The same release, merged onto production
+after P44, is `../TALLY_SYNC_AGENT_2026-11-24/`. This folder is kept as the record; its `build_package.sh` no longer
+reproduces from the current branch.
+
+---
+
+_Original status:_
+
 # PREPARED — technical verification complete (local) — deployment NOT authorised
 
 | | |
