@@ -912,12 +912,19 @@ check('tally agent: invoices the agent posted, or has queued, are listed — nev
         caxSetAdmin();
     }
 });
+/** The number the next batch of tenant A gets (earlier checks create batches; their count is not this check's business). */
+function caxNextBatch(): int
+{
+    return 1 + (int) Database::scalar('SELECT COALESCE(MAX(batch_number), 0) FROM ca_export_batches WHERE tenant_id = :t', ['t' => CAX_TENANT_A]);
+}
+
 check('tally agent: generating needs its own acknowledgement (blocked invoices left out are not counted); batch and audit log record it', function () {
     $e = throwsHttp(fn () => CaSalesExportService::generate('2026-09-01', '2026-09-30', null, true, true), 422);
     ok(isset($e->details['acknowledgeTallyAgent']), 'error on its own field');
     ok(str_starts_with($e->getMessage(), '2 invoice(s) are already in Tally'), 'INV-1 and INV-3 counted, blocked INV-6 left out: ' . $e->getMessage());
+    $next = caxNextBatch();
     $b = CaSalesExportService::generate('2026-09-01', '2026-09-30', null, true, true, true);
-    same([4, 2, 'ca-sales-v2;cols=21;inv=first_row'], [$b['batchNumber'], $b['tallyAgentCount'], $b['profileVersion']], 'batch');
+    same([$next, 2, CaSalesExportProfile::VERSION], [$b['batchNumber'], $b['tallyAgentCount'], $b['profileVersion']], 'batch');
     ok(str_contains((string) Database::scalar('SELECT description FROM audit_logs WHERE entity_id = :id', ['id' => $b['id']]),
         '2 already in Tally or queued for the Tally agent, acknowledged'), 'audited');
     same(2, CaSalesExportService::history()[0]['tallyAgentCount'], 'shown in history');
@@ -930,8 +937,9 @@ check('http: preview lists agent invoices; generate refuses without acknowledgeT
     $refused = http('POST', '/ca-export/sales/batches', 'SUPER_ADMIN', CAX_TENANT_A, $base);
     same(422, $refused['status'], 'refused');
     ok(isset(json_decode($refused['body'], true)['error']['details']['acknowledgeTallyAgent']), 'field');
+    $next = caxNextBatch();
     $r = http('POST', '/ca-export/sales/batches', 'SUPER_ADMIN', CAX_TENANT_A, $base + ['acknowledgeTallyAgent' => true]);
-    same([201, 5, 2], [$r['status'], json_decode($r['body'], true)['data']['batchNumber'], json_decode($r['body'], true)['data']['tallyAgentCount']], 'created');
+    same([201, $next, 2], [$r['status'], json_decode($r['body'], true)['data']['batchNumber'], json_decode($r['body'], true)['data']['tallyAgentCount']], 'created');
 });
 
 proc_terminate($server);
@@ -941,8 +949,9 @@ check('tally agent: without the agent tables (migration not applied) the export 
     Database::run('DROP TABLE tally_sync_jobs');
     Database::run('DROP TABLE tally_agent_tokens');
     same([], CaSalesExportService::preview('2026-09-01', '2026-09-30', null)['tallyAgent'], 'nothing listed');
+    $next = caxNextBatch();
     $b = CaSalesExportService::generate('2026-09-01', '2026-09-30', null, true, true);
-    same([6, 0], [$b['batchNumber'], $b['tallyAgentCount']], 'generated without the agent acknowledgement');
+    same([$next, 0], [$b['batchNumber'], $b['tallyAgentCount']], 'generated without the agent acknowledgement');
     same(['issues', 'excluded'], array_keys(json_decode((string) Database::scalar('SELECT issues_json FROM ca_export_batches WHERE id = :id', ['id' => $b['id']]), true)),
         'stored batch shape unchanged');
 });
