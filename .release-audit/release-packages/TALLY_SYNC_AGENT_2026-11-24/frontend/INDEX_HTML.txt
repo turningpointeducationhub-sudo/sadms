@@ -1,0 +1,2 @@
+release index.html  c953ea5fee3b0025b4bf53d62fcaada7d5d914e0875ab475ec5702b5350b0f42
+expected live index.html before this release (P44, 2026-11-14)  52346af6d2b5cee00ffb7693c74331a653821d6fb611d002be31a35fb05a8461
