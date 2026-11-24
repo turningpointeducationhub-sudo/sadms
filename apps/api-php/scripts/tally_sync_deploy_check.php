@@ -1,7 +1,7 @@
 <?php declare(strict_types=1);
 
 /**
- * READ-ONLY deployment check for the Tally sync agent release (.release-audit/release-packages/TALLY_SYNC_AGENT_2026-11-21).
+ * READ-ONLY deployment check for the Tally sync agent release (.release-audit/release-packages/TALLY_SYNC_AGENT_2026-11-24).
  *
  *   php scripts/tally_sync_deploy_check.php [--phase=pre|post] [--env=path/to/.env]
  *   (preflight without installing it:  cd <app>/src && php -- --phase=pre --env=../.env < tally_sync_deploy_check.php)

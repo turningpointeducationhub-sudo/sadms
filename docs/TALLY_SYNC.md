@@ -152,7 +152,7 @@ Once the agent is live for a date range, **stop sending CA Excel files for the s
 ## Deploy (when authorised)
 
 The step-by-step procedure, server scripts, checks and rollback are in the release package:
-`.release-audit/release-packages/TALLY_SYNC_AGENT_2026-11-21/README.md` (build the deployable archive with
+`.release-audit/release-packages/TALLY_SYNC_AGENT_2026-11-24/README.md` (build the deployable archive with
 `build_package.sh` in that folder). In short — same discipline as every release (`docs/DEPLOYMENT.md`): backup first;
 **migration before code**; backend, then frontend; the agent last, on the office PC.
 
