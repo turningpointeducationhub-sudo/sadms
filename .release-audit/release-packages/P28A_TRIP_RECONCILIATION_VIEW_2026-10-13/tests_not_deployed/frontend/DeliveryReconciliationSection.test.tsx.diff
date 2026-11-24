@@ -1,0 +1,99 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28_trip_stock_reconciliation_design/baseline_tree/apps/web/test/DeliveryReconciliationSection.test.tsx	2026-10-12 13:32:53
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/web/test/DeliveryReconciliationSection.test.tsx	2026-10-13 15:32:54
+@@ -1798,3 +1798,96 @@
+     expect(screen.queryByText(/full quantity was already returned to stock/i)).not.toBeInTheDocument();
+   });
+ });
++
++describe('DeliveryReconciliationSection — P28a whole-unit rule and units on Receive Rejected Return', () => {
++  beforeEach(() => {
++    apiGet.mockReset();
++    apiPost.mockReset();
++    fetchAdminPodEvidenceByOrder.mockReset();
++    fetchEvidenceImageUrl.mockReset();
++    fetchEvidenceImageUrl.mockResolvedValue('blob:mock-url');
++  });
++
++  const bagFixture = (pending = 3) => reconciliation({
++    items: [{
++      orderItemId: 'item1', productName: 'Atta 25 KG', sku: 'SKU-B', unit: 'BAG', unitDecimals: 0,
++      orderedQty: 4, cumulativeDeliveredQty: 1, cumulativeRejectedQty: 3,
++      activeClosedQty: 0, remainingQty: 3, unresolvedPendingReturnQty: pending, dataInconsistent: false,
++    }],
++    attempts: [{
++      eventId: 'ev1', eventType: 'DELIVERED', occurredAt: '2026-09-08T10:00:00.000Z',
++      driverName: 'Suresh Kumar', driverCode: 'DRV-1', vehiclePlanId: 'vp1', vehiclePlanNumber: 'VP/2026-27/00007',
++      recipientName: null, notes: null, failureReason: null,
++      items: [{
++        deliveryEventItemId: 'dei1', orderItemId: 'item1', productName: 'Atta 25 KG', deliveredQty: 1, rejectedQty: 3,
++        rejectionReason: 'Customer refused', returnStatus: 'PENDING_RETURN', pendingReturnQty: pending,
++      }],
++    }],
++  });
++
++  async function enter(user: ReturnType<typeof userEvent.setup>, qty: string) {
++    await user.click(await screen.findByRole('button', { name: /^receive rejected return$/i }));
++    await user.type(await screen.findByLabelText(/receive quantity for atta 25 kg/i), qty);
++    await user.selectOptions(screen.getByLabelText(/disposition for atta 25 kg/i), 'RESTOCK');
++    await user.type(screen.getByPlaceholderText(/returned to warehouse in good condition/i), 'Counted');
++  }
++
++  it('P28a-1. 0.5 BAG is refused in the dialog with "whole numbers only"; Confirm disabled, nothing posted', async () => {
++    const user = userEvent.setup();
++    apiGet.mockResolvedValue(bagFixture());
++    setup();
++    await enter(user, '0.5');
++
++    expect(screen.getByText('BAG: whole numbers only')).toBeInTheDocument();
++    expect(screen.getByRole('button', { name: /^receive rejected return$/i, hidden: false })).toBeDisabled();
++    expect(apiPost).not.toHaveBeenCalled();
++  });
++
++  it('P28a-2. 2 BAG is accepted and posted as entered', async () => {
++    const user = userEvent.setup();
++    apiGet.mockResolvedValue(bagFixture());
++    apiPost.mockResolvedValue({});
++    setup();
++    await enter(user, '2');
++    const buttons = screen.getAllByRole('button', { name: /^receive rejected return$/i });
++    await user.click(buttons[buttons.length - 1]);
++    await new Promise((r) => setTimeout(r, 0));
++
++    expect(apiPost.mock.calls[0][1].items).toEqual([{ deliveryEventItemId: 'dei1', returnQty: '2', disposition: 'RESTOCK' }]);
++  });
++
++  it('P28a-3. a pending figure left fractional by history (1.5 BAG): the exact remainder is accepted', async () => {
++    const user = userEvent.setup();
++    apiGet.mockResolvedValue(bagFixture(1.5));
++    apiPost.mockResolvedValue({});
++    setup();
++    await enter(user, '1.5');
++
++    expect(screen.queryByText('BAG: whole numbers only')).not.toBeInTheDocument();
++  });
++
++  it('P28a-4. the pending column shows the unit', async () => {
++    const user = userEvent.setup();
++    apiGet.mockResolvedValue(bagFixture());
++    setup();
++    await user.click(await screen.findByRole('button', { name: /^receive rejected return$/i }));
++    const dialog = await screen.findByRole('dialog');
++
++    expect(within(dialog).getAllByText('BAG').length).toBeGreaterThan(0);
++  });
++
++  it('P28a-5. a historical fractional return is shown as recorded with an explanatory note', async () => {
++    apiGet.mockResolvedValue(reconciliation({
++      ...bagFixture(2.5),
++      returnHistory: [{
++        id: 'r1', deliveryEventItemId: 'dei1', orderItemId: 'item1', productId: 'p1', returnedQty: 0.5, disposition: 'RESTOCK',
++        reason: 'Older entry', receivedByUserName: 'Admin', createdAt: '2026-09-09T10:00:00.000Z', reversedAt: null,
++        stockMovementId: 'm1', reconsumedQty: 0, unconsumedQty: 0.5, breaksWholeUnitRule: true,
++      }],
++    }));
++    setup();
++
++    expect(await screen.findByText(/Recorded before whole-unit checking was added/)).toBeInTheDocument();
++    expect(screen.getByText(/Qty 0\.500 BAG/)).toBeInTheDocument();
++  });
++});

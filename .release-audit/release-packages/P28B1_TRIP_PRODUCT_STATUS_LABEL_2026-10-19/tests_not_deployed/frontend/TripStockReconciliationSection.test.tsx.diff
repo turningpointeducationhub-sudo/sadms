@@ -1,0 +1,119 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28b_trip_returns_receipts/tree/apps/web/test/TripStockReconciliationSection.test.tsx	2026-10-14 16:18:38
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28b1_trip_product_status_label/tree/apps/web/test/TripStockReconciliationSection.test.tsx	2026-10-19 08:42:38
+@@ -1,5 +1,5 @@
+ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+-import { render, screen, within } from '@testing-library/react';
++import { render, screen, waitFor, within } from '@testing-library/react';
+ import userEvent from '@testing-library/user-event';
+ import * as React from 'react';
+ import { beforeEach, describe, expect, it, vi } from 'vitest';
+@@ -16,7 +16,7 @@
+ });
+ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+ 
+-const { TripStockReconciliationSection, formatUtcAsIst } = await import('@/components/vehiclePlans/TripStockReconciliationSection');
++const { TripStockReconciliationSection, formatUtcAsIst, productStatus, RESOLVED_MEANING } = await import('@/components/vehiclePlans/TripStockReconciliationSection');
+ 
+ function setup() {
+   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+@@ -121,7 +121,8 @@
+     expect(within(desktop).getByText('SO/1')).toBeInTheDocument();
+     expect(within(desktop).getByText('SO/2')).toBeInTheDocument();
+     expect(within(desktop).getByText('Partial Delivery')).toBeInTheDocument();
+-    expect(within(desktop).getByText('Awaiting return')).toBeInTheDocument();
++    // the product row and the SO/1 line both say it (product rows use their lines' words since the P28b follow-up)
++    expect(within(desktop).getAllByText('Awaiting return')).toHaveLength(2);
+   });
+ 
+   it('shows an unattempted stop as "Not attempted" with no invented attempt', async () => {
+@@ -131,8 +132,8 @@
+     await screen.findByText('Outstanding quantities');
+     const desktop = container.querySelector('table') as HTMLTableElement;
+     await user.click(within(desktop).getByText('Atta 25 KG'));
+-    // once as the column header, once as the line's status badge
+-    expect(within(desktop).getAllByText('Not attempted')).toHaveLength(2);
++    // the column header, the product row's badge and the line's badge
++    expect(within(desktop).getAllByText('Not attempted')).toHaveLength(3);
+     expect(within(desktop).getByText('No delivery attempt recorded on this trip.')).toBeInTheDocument();
+   });
+ 
+@@ -209,3 +210,79 @@
+     expect(within(row).getByText('0.5')).toBeInTheDocument();
+   });
+ });
++
++/** P28b follow-up — product rows say what their lines say; "outstanding" only exists after Complete Plan. */
++describe('TripStockReconciliationSection — product status wording', () => {
++  beforeEach(() => { apiGet.mockReset(); apiPost.mockReset(); });
++
++  function dispatched(): TripStockReconciliation {
++    const d = fixture();
++    d.plan.status = 'DISPATCHED';
++    d.plan.completedAt = null;
++    d.tripState = 'IN_TRANSIT';
++    d.counts = { ...d.counts, linesOutstanding: 0 };
++    d.products = d.products.map((p) => ({ ...p, outstandingLines: 0 })); // the server counts outstanding only once completed
++    d.orders[2].lines[0] = { ...d.orders[2].lines[0], state: 'ON_VEHICLE' };
++    return d;
++  }
++
++  it('a trip still out with goods not accepted shows "Awaiting return", never a green resolved badge (VP/00018 case)', async () => {
++    apiGet.mockResolvedValue(dispatched());
++    setup();
++    expect((await screen.findAllByText('Awaiting return')).length).toBeGreaterThan(0);
++    expect(screen.getAllByText('Trip in progress').length).toBeGreaterThan(0);
++    expect(screen.queryByText('Accounted')).toBeNull();
++    expect(screen.queryByText('Resolved')).toBeNull();
++  });
++
++  it('"Resolved" says return quantities are accounted for, damaged-held goods may still await a decision, and it is no sign-off', async () => {
++    expect(RESOLVED_MEANING).toMatch(/return quantities are accounted for/);
++    expect(RESOLVED_MEANING).toMatch(/Damaged \(held\) goods may still await a separate decision/);
++    expect(RESOLVED_MEANING).toMatch(/not a reconciliation sign-off/);
++    const d = fixture();
++    d.tripState = 'ALL_ACCOUNTED';
++    d.counts = { ...d.counts, linesOutstanding: 0 };
++    d.orders[0].lines[0] = { ...d.orders[0].lines[0], state: 'ACCOUNTED', pendingReturnQty: 0, restockedQty: 4, damagedQty: 1 };
++    d.orders[2].lines[0] = { ...d.orders[2].lines[0], state: 'DELIVERED', notAttemptedQty: 0, deliveredQty: 4 };
++    d.products[1] = { ...d.products[1], pendingReturnQty: 0, damagedQty: 1, outstandingLines: 0 };
++    apiGet.mockResolvedValue(d);
++    const { container } = setup();
++    expect((await screen.findAllByText('All return quantities resolved')).length).toBeGreaterThan(0);
++    const resolved = screen.getAllByText('Resolved');
++    expect(resolved.length).toBeGreaterThan(0);
++    expect(resolved[0].closest('span[title]')?.getAttribute('title')).toBe(RESOLVED_MEANING);
++    // visible on phones too (no hover there): the product row says the damaged goods still await a decision
++    expect(screen.getAllByText('Includes damaged (held) — awaiting a separate decision').length).toBeGreaterThan(0);
++    expect(screen.queryByText('Accounted')).toBeNull();
++    expect(screen.queryByText('All quantities accounted')).toBeNull();
++    // print carries the same meaning as a note, and uses the same line words
++    const print = vi.spyOn(window, 'print').mockImplementation(() => {});
++    await userEvent.setup().click(screen.getByRole('button', { name: /print \/ save pdf/i }));
++    const report = await waitFor(() => { const r = document.body.querySelector('.tsr-print-root'); expect(r).not.toBeNull(); return r as HTMLElement; });
++    expect(report.textContent).toContain(RESOLVED_MEANING);
++    expect(report.textContent).toContain('All return quantities resolved');
++    expect(within(report).getAllByText('Resolved').length).toBeGreaterThan(0);
++    expect(report.textContent).not.toMatch(/Accounted/);
++    print.mockRestore();
++    void container;
++  });
++
++  it('derives the product badge from its least settled line', () => {
++    const d = fixture();
++    const [atta, rice] = d.products;
++    expect(productStatus(d.orders, atta)).toMatchObject({ tone: 'danger', label: 'Not attempted' });
++    expect(productStatus(d.orders, rice)).toMatchObject({ tone: 'warning', label: 'Awaiting return' }); // one delivered + one awaiting
++    d.orders[1].lines[0] = { ...d.orders[1].lines[0], state: 'AWAITING_RETURN', pendingReturnQty: 2 };
++    expect(productStatus(d.orders, rice).label).toBe('Awaiting return · 2 lines');
++  });
++
++  it('"Resolved" only when every not-accepted quantity has a record; plain delivery stays "Delivered"', () => {
++    const d = fixture();
++    const rice = d.products[1];
++    d.orders[0].lines[0] = { ...d.orders[0].lines[0], state: 'ACCOUNTED', pendingReturnQty: 0, restockedQty: 5 };
++    expect(productStatus(d.orders, rice)).toMatchObject({ tone: 'success', label: 'Resolved' });
++    expect(productStatus(d.orders, rice).title).toMatch(/restocked, damaged \(held\) or written off/);
++    d.orders[0].lines[0] = { ...d.orders[0].lines[0], state: 'DELIVERED' };
++    expect(productStatus(d.orders, rice)).toMatchObject({ tone: 'success', label: 'Delivered' });
++  });
++});

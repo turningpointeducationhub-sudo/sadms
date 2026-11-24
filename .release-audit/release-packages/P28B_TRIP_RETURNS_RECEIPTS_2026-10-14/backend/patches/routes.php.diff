@@ -1,0 +1,13 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/api-php/src/routes.php	2026-10-13 14:46:35
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28b_trip_returns_receipts/tree/apps/api-php/src/routes.php	2026-10-13 19:39:54
+@@ -165,6 +165,10 @@
+ // GET /vehicle-plans/{id}.
+ $router->get('/vehicle-plans/{id}/stock-reconciliation', [new TripStockReconciliationController(), 'show'], ['SUPER_ADMIN']);
+ $router->get('/vehicle-plans/{id}/stock-reconciliation/report.xlsx', [new TripStockReconciliationController(), 'export'], ['SUPER_ADMIN']);
++// P28b — trip-level physical receipt (saleable restocked once, damaged held). SUPER_ADMIN only. Writes
++// delivery_rejection_returns, products.stock_qty + stock_movements (saleable only), the return_status display cache and
++// audit_logs; never invoices, payments, credit notes or order status.
++$router->post('/vehicle-plans/{id}/stock-reconciliation/receipts', [new TripStockReconciliationController(), 'receipt'], ['SUPER_ADMIN']);
+ 
+ // ---- Driver Portal (Vehicle Planning Phase 5D read + Phase 6B delivery
+ // actions) ---------------------------------------------------------------

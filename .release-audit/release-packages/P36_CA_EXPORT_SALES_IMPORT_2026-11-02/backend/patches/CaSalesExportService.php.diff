@@ -1,0 +1,97 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/release-packages/P36_CA_EXPORT_SALES_IMPORT_2026-11-02/backend/baseline/src/Domain/CaSalesExportService.php	2026-11-02 11:15:07
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/release-packages/P36_CA_EXPORT_SALES_IMPORT_2026-11-02/backend/files/src/Domain/CaSalesExportService.php	2026-11-02 11:15:07
+@@ -102,7 +102,7 @@
+ 
+         $lines = Database::select(
+             "SELECT oi.id, oi.order_id, oi.product_name, oi.hsn_code, oi.unit_code, oi.quantity, oi.unit_price,
+-                    oi.discount_amount, oi.tax_rate, oi.taxable_amount, oi.cgst_amount, oi.sgst_amount,
++                    oi.discount_percent, oi.discount_amount, oi.tax_rate, oi.taxable_amount, oi.cgst_amount, oi.sgst_amount,
+                     oi.igst_amount, oi.cess_amount, oi.is_free_item
+                FROM order_items oi
+                JOIN invoices i ON i.order_id = oi.order_id
+@@ -430,7 +430,7 @@
+     /**
+      * One row per invoice line, invoice lines kept together, in the profile's column order. Values are the sheet's
+      * own representation, shared by the preview and the workbook: numbers as "General" shows them (exact stored
+-     * value, no padding zeros: 1403, 0.17, 2.5), the invoice date as "22-Apr-25", identifiers as stored.
++     * value, no padding zeros: 1403, 0.17, 2.5), the invoice date as "21-Nov-25", identifiers as stored.
+      *
+      * @return list<array{invoiceId:string,cells:array<string,?string>}>
+      */
+@@ -459,9 +459,11 @@
+                 'gst_state_code' => $stateCode,
+                 'cess_amount' => self::general(Money::money((string) $line['cess_amount'])),
+                 'item_name' => self::text($line['product_name']),
++                'item_gst_rate' => self::general(Money::money($rate)),
+                 'qty' => self::general(Money::weight((string) $line['quantity'])),
+                 'unit' => self::text($line['unit_code']),
+                 'item_rate' => self::general(Money::money((string) $line['unit_price'])),
++                'discount' => self::discountMatches($line) ? self::general(Money::money((string) $line['discount_percent'])) : null,
+                 'taxable_value' => self::general(Money::money((string) $line['taxable_amount'])),
+                 'hsn' => self::text($line['hsn_code']),
+                 'igst_rate' => $interState ? self::general(Money::money($rate)) : '0',
+@@ -473,7 +475,7 @@
+                 'rounded_off' => $invoiceLevel ? self::general(Money::money((string) $invoice['round_off'])) : null,
+             ];
+ 
+-            // Blank template columns are always null, even where related data exists (address line 2, cess…).
++            // Blank template columns are always null, even where related data exists (address line 2, retailer code…).
+             $ordered = [];
+             foreach (CaSalesExportProfile::columns() as $column) {
+                 $ordered[$column['key']] = $column['type'] === 'blank' ? null : $cells[$column['key']];
+@@ -577,6 +579,7 @@
+         $igstMissing = 0;
+         $localMissing = 0;
+         $missingHsn = 0;
++        $discountMismatch = 0;
+         $freeLines = 0;
+         $splitWrong = false;
+         $unexpectedTax = 0;
+@@ -612,6 +615,9 @@
+             if (trim((string) $line['hsn_code']) === '') {
+                 $missingHsn++;
+             }
++            if (!self::discountMatches($line)) {
++                $discountMismatch++;
++            }
+             if ((int) $line['is_free_item'] === 1) {
+                 $freeLines++;
+             }
+@@ -654,6 +660,9 @@
+         if ($missingHsn > 0) {
+             $add('warning', 'HSN_MISSING', "$missingHsn line(s) have no HSN code recorded, so HSN is empty on those rows.");
+         }
++        if ($discountMismatch > 0) {
++            $add('warning', 'DISCOUNT_PERCENT_INCONSISTENT', "$discountMismatch line(s): the stored discount amount is not Qty x Item Rate x the recorded discount %, so Discount is empty on those rows. Taxable Value and tax are exported as stored.");
++        }
+         if ($freeLines > 0) {
+             $add('warning', 'FREE_ITEM_LINE', "$freeLines free-item line(s) are included with their stored values.");
+         }
+@@ -661,6 +670,18 @@
+         return $issues;
+     }
+ 
++    /**
++     * The line's recorded discount percentage agrees with its stored discount amount — the amount OrderService and a
++     * rate change derive from it (Qty x Item Rate x % / 100, to 2 dp), within 0.01. Only then is the percentage exported:
++     * an amount is never put in the CA's percentage column and no percentage is inferred from an amount.
++     */
++    private static function discountMatches(array $line): bool
++    {
++        $expected = Money::money(Money::div(Money::mul(Money::mul((string) $line['quantity'], (string) $line['unit_price']), (string) $line['discount_percent']), '100'));
++
++        return Money::compare(self::abs(Money::sub($expected, Money::money((string) $line['discount_amount']))), '0.01') <= 0;
++    }
++
+     /** Latest recorded edit of each retailer (audit log), for the changed-after-issue check. */
+     private static function partyChangesById(string $tenantId, array $retailerIds): array
+     {
+@@ -783,7 +804,7 @@
+         return $trimmed === '-0' || $trimmed === '' ? '0' : $trimmed;
+     }
+ 
+-    /** The invoice date as the sheet writes it: text "22-Apr-25". */
++    /** The invoice date as the CA's CSV writes it: text "21-Nov-25". */
+     private static function dateText(string $isoDate): string
+     {
+         return \DateTimeImmutable::createFromFormat('!Y-m-d', $isoDate)->format(CaSalesExportProfile::DATE_TEXT_FORMAT);

@@ -1,0 +1,12 @@
+time            2026-10-23 04:36:44 UTC
+src             6c0967bebab02206 (150 files)
+public_html     3c733338345b6fbc
+index.html      97b00049dde9889f
+schema          18e69eb0ac50058c · triggers trg_drr_loss_needs_shortage,trg_drr_source_id,trg_orders_loading_gate,trg_vp_loading_gate
+data            ab58fa68577bdf1f
+control         2026-10-18 04:40:03.111 / ACTIVE / DISABLED / 2026-10-22 19:19:15.725
+P28d records    0 · bypass windows 0 · ledger 33
+staged tool     4a49b89bf0e14dbe83c2a2726002da3618fc7458903910ca2376b6ff375a2e3b 700
+staged tools/   1_preflight_readonly.sh 2_backup_before_release.sh 3_apply_m14.sh 4_install_backend.sh 5_install_frontend.sh 6_post_deploy_server_check.sh 7_loading_bypass.sh 8_RETIRE_LIST.txt 8_retire_superseded_rollback_tools.sh 9b_rollback_m14.sh 9_rollback.sh _p28d.sh 
+backups         pre_p28a_20261015_062609Z pre_p28b1_20261019_032444Z pre_p28b_20261018_043905Z pre_p28c_20261020_094242Z pre_p28d_20261022_191836Z pre_p29_20261022_201917Z pre_p29_20261022_204929Z 
+staging         P28D_LOADING_CONFIRMATION_2026-10-22 _P28D_retired_rollback_tools P29_SHOP_ORDER_REPORT_2026-10-23 P29_SHOP_ORDER_REPORT_2026-10-23.attempt1_stopped_at_preflight P29_SHOP_ORDER_REPORT_2026-10-23.attempt2_rolled_back 

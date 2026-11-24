@@ -1,0 +1,12 @@
+# P44 approval wording (copy exactly) — NOT YET GIVEN, NOTHING DEPLOYED
+
+Conditions that are not themselves an approval to deploy:
+1. A fresh, explicit all-clear from every other active session immediately before any SSH to sadms.shop. An unreachable or silent session is not an all-clear.
+2. `tools/1_preflight_readonly.sh` passes on the server (it re-verifies the live baseline: P37 `index.html` and the 107-file `src/`, no later release backup). If it fails, nothing is installed.
+3. Package integrity: `SHA256SUMS` (227 files, every file except itself and this one) verifies, and the SHA-256 of `SHA256SUMS` is `ef3a25c33c70603013d472d99549bffc76627039fde594eb1e95ebd5bbb48cfb`.
+
+Not required: any real-phone result. This release carries none of P39/P40/P41 (drafts, retailer form, GPS, photo). It is a dashboard change only; the phone coverage so far is emulated Chromium (360/390/1280 px, English/Hindi/Marathi), and `POST_DEPLOY_CHECKLIST.md` A is your phone check after deployment, with a one-command rollback.
+
+Wording:
+
+> I approve deployment of P44_SE_CARDS_ONLY_2026-11-14 to sadms.shop: one backend file (src/Http/Controllers/DashboardController.php, replacing the live P37 file 52dcc7597fb27dec7547631567dcdedd2cb49e045a2f9a26adae538edf14336c with 70db1e4ee00082bdebf1601a24eaa95306df2d04f04fe611fa66019a7a460b1a) and the frontend build (87 files, replacing the live P37 index.html f062ba6c849366ba64b6b46dbae7020bf2e30173cb8cf9c87aa082518979708a with 52346af6d2b5cee00ffb7693c74331a653821d6fb611d002be31a35fb05a8461). No route, no migration, no database change, no setting change. The package is checksummed by SHA256SUMS with SHA-256 ef3a25c33c70603013d472d99549bffc76627039fde594eb1e95ebd5bbb48cfb, tools/_p44.sh 1f88b2aeef5493df623d2c5f907c0aa67367dbbc04a1a75e4d7fb50bede43de2 and tools/p44_check.php f311bfbaecbb87c16d252d1299b9f24d292f9bc9fbd1e9fdb9fa6df9301fdaf7. I understand the new Sales Executive cards count bookings (every status, including cancelled and rejected, by order_date on the India business day), not delivered sales or collections, and each executive sees only their own; that P39, P40, P41, P42, P38 and the combined P43 package are NOT included and P43 must not be deployed after this without being rebuilt; and that no real-phone test of these cards has been done. Proceed only after every other active session has given a fresh explicit all-clear and the on-server preflight passes; stop and tell me if any step fails; do not touch coupgrade.com or the CRM.

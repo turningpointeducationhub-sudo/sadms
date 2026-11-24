@@ -1,0 +1,53 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P29_shop_order_report/tree/apps/api-php/src/Domain/ShopOrderReportService.php	2026-10-23 00:51:00
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P29a_shop_selector_all_retailers/tree/apps/api-php/src/Domain/ShopOrderReportService.php	2026-10-23 09:21:30
+@@ -110,6 +110,50 @@
+         );
+ 
+         return array_map(static fn (array $r): array => self::presentShop($r), $rows);
++    }
++
++    /**
++     * The shop selector's list (P29a): EVERY shop of the caller's company — active, inactive and deleted (labelled) — in
++     * alphabetical order (name, then code, then id, so pages are stable), one page at a time with the total, optionally
++     * narrowed by a search over name, code and owner across the whole company. Independent of any report filter: a shop
++     * with no orders in the selected period or status is still listed.
++     *
++     * @return array{items: list<array<string,mixed>>, total: int, page: int, perPage: int, totalPages: int, search: string}
++     */
++    public static function shopsPage(string $search, int $page, int $perPage): array
++    {
++        Auth::requireRole('SUPER_ADMIN');
++
++        $search = trim(mb_substr($search, 0, 60));
++        $perPage = max(1, min(self::MAX_PER_PAGE, $perPage));
++        $page = max(1, $page);
++        $where = 'r.tenant_id = :t';
++        $params = ['t' => Auth::tenantId()];
++        if ($search !== '') {
++            $like = '%' . addcslashes($search, '%_\\') . '%';
++            $where .= ' AND (r.shop_name LIKE :s0 OR r.code LIKE :s1 OR r.owner_name LIKE :s2)';
++            $params += ['s0' => $like, 's1' => $like, 's2' => $like];
++        }
++
++        $total = (int) Database::scalar("SELECT COUNT(*) FROM retailers r WHERE $where", $params);
++        $offset = ($page - 1) * $perPage;
++        $rows = Database::select(
++            "SELECT r.id, r.shop_name, r.code, r.owner_name, r.is_active, r.deleted_at
++               FROM retailers r
++              WHERE $where
++              ORDER BY r.shop_name ASC, r.code ASC, r.id ASC
++              LIMIT $perPage OFFSET $offset",
++            $params
++        );
++
++        return [
++            'items' => array_map(static fn (array $r): array => self::presentShop($r), $rows),
++            'total' => $total,
++            'page' => $page,
++            'perPage' => $perPage,
++            'totalPages' => (int) max(1, ceil($total / $perPage)),
++            'search' => $search,
++        ];
+     }
+ 
+     /**

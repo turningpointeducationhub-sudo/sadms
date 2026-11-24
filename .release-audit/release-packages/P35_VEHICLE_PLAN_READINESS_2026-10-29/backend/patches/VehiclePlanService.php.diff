@@ -1,0 +1,323 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/release-packages/P35_VEHICLE_PLAN_READINESS_2026-10-29/backend/baseline/src/Domain/VehiclePlanService.php	2026-10-29 14:02:14
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/release-packages/P35_VEHICLE_PLAN_READINESS_2026-10-29/backend/files/src/Domain/VehiclePlanService.php	2026-10-29 14:02:14
+@@ -31,9 +31,136 @@
+  */
+ final class VehiclePlanService
+ {
++    /**
++     * Statuses a membership may already hold on a DRAFT/PLANNED plan (classification for Mark Planned / Dispatch). APPROVED
++     * stays here only so plans saved before P35 keep their existing behaviour; Dispatch itself still requires PACKED.
++     */
+     private const ORDER_ELIGIBLE_STATUSES = ['APPROVED', 'PACKED'];
+ 
+     /**
++     * P35 — "Ready for Vehicle Assignment": the one status a NEW assignment may start from. Packing is the last
++     * preparation step; DISPATCHED is the vehicle leaving with the plan (stock out, invoice), so it is never a readiness
++     * stage. Shared by the eligible-orders list (assignmentCandidateSql) and every save path (addOrderToPlan /
++     * assignmentConflicts) so the list and the save can never disagree.
++     */
++    public const READY_FOR_ASSIGNMENT_STATUS = 'PACKED';
++
++    /** P35 — the most orders one "select every matching order" request returns. */
++    public const SELECT_ALL_LIMIT = 500;
++
++    /**
++     * P35 — the shared eligibility rule as SQL, for order alias $o. 'ready' = Packed with no active plan assignment (a
++     * DRAFT or PLANNED plan reserves its orders from the moment it is saved; active_order_id is the ownership truth, see
++     * the class doc). 'replan' = the existing controlled re-plan path (Phase 7E3D): an Out for Delivery order released
++     * from a completed trip, never a normal new-plan candidate. Tenant-scoped inside every correlated check.
++     */
++    public static function assignmentCandidateSql(string $o, string $mode = 'ready'): string
++    {
++        $noActiveOwner = "NOT EXISTS (SELECT 1 FROM vehicle_plan_orders vpo_a
++                          WHERE vpo_a.order_id = $o.id AND vpo_a.tenant_id = $o.tenant_id AND vpo_a.active_order_id = $o.id)";
++        if ($mode === 'replan') {
++            return "($o.status = 'OUT_FOR_DELIVERY' AND $noActiveOwner AND EXISTS (SELECT 1 FROM vehicle_plan_orders vpo_r
++                          WHERE vpo_r.order_id = $o.id AND vpo_r.tenant_id = $o.tenant_id AND vpo_r.released_for_replan_at IS NOT NULL))";
++        }
++
++        return "($o.status = '" . self::READY_FOR_ASSIGNMENT_STATUS . "' AND $noActiveOwner)";
++    }
++
++    /**
++     * P35 — checks EVERY requested order against the shared rule before anything is written, so a save is either
++     * complete or refused with the full list of conflicts (never a partial plan). Locks the order rows in id order (the
++     * same deterministic order dispatch uses), so two admins saving overlapping selections serialise instead of
++     * deadlocking; the database's uq_vpo_active_order stays the final guarantee. Caller must be inside a transaction.
++     *
++     * @param list<string> $orderIds
++     * @return list<array{orderId:string,orderNumber:string,status:string,reason:string,http:int}>
++     */
++    public static function assignmentConflicts(array $orderIds, string $tenantId, ?string $planId = null): array
++    {
++        $orderIds = array_values(array_unique($orderIds));
++        sort($orderIds, SORT_STRING);
++        if ($orderIds === []) {
++            return [];
++        }
++        $in = implode(',', array_fill(0, count($orderIds), '?'));
++        $orders = [];
++        foreach (Database::select("SELECT * FROM orders WHERE id IN ($in) AND tenant_id = ? ORDER BY id ASC FOR UPDATE",
++            array_merge($orderIds, [$tenantId])) as $row) {
++            $orders[$row['id']] = $row;
++        }
++        $owners = [];
++        foreach (Database::select(
++            "SELECT vpo.order_id, vpo.vehicle_plan_id, vp.plan_number, vp.status FROM vehicle_plan_orders vpo
++               JOIN vehicle_plans vp ON vp.id = vpo.vehicle_plan_id
++              WHERE vpo.tenant_id = ? AND vpo.order_id IN ($in) AND vpo.active_order_id = vpo.order_id",
++            array_merge([$tenantId], $orderIds)) as $row) {
++            $owners[$row['order_id']] = $row;
++        }
++
++        $conflicts = [];
++        foreach ($orderIds as $orderId) {
++            $order = $orders[$orderId] ?? null;
++            if ($order === null || $order['deleted_at'] !== null) {
++                // Unknown / another company's id: same 404 as before P35, never a "changed since loaded" conflict.
++                throw HttpException::notFound('Order');
++            }
++            $owner = $owners[$orderId] ?? null;
++            if ($owner !== null && $owner['vehicle_plan_id'] === $planId) {
++                continue; // already on this plan: a repeat add stays a no-op
++            }
++            // http keeps the pre-P35 status per kind: 409 owned by another plan, 422 wrong order status.
++            $reason = null;
++            $http = 422;
++            if ($owner !== null) {
++                $reason = 'is already assigned to vehicle plan ' . $owner['plan_number'] . ' (' . strtolower((string) $owner['status']) . ')';
++                $http = 409;
++            } elseif ($order['status'] === 'OUT_FOR_DELIVERY') {
++                try {
++                    self::assertReplanEligible($tenantId, $orderId, $order);
++                } catch (HttpException $e) {
++                    $reason = rtrim((string) preg_replace('/^(Order \S+ |Delivery quantity history )/', '', $e->getMessage()), '.');
++                    $http = $e->status;
++                }
++            } elseif ($order['status'] !== self::READY_FOR_ASSIGNMENT_STATUS) {
++                $reason = self::notReadyReason((string) $order['status']);
++            }
++            if ($reason !== null) {
++                $conflicts[] = ['orderId' => $orderId, 'orderNumber' => (string) $order['order_number'], 'status' => (string) $order['status'], 'reason' => $reason, 'http' => $http];
++            }
++        }
++
++        return $conflicts;
++    }
++
++    /** P35 — why an order in $status cannot be newly assigned (wording shared by the list check and addOrderToPlan). */
++    private static function notReadyReason(string $status): string
++    {
++        return match ($status) {
++            'PENDING', 'APPROVED' => 'is ' . strtolower($status) . ' and not packed yet — only Packed orders are ready for vehicle assignment',
++            'DISPATCHED' => 'is already dispatched',
++            default => 'is ' . strtolower(str_replace('_', ' ', $status)) . ' and cannot be planned',
++        };
++    }
++
++    /**
++     * P35 — one error listing every conflicting order. Same codes as before P35: 409 CONFLICT if any order is held by
++     * another plan (or a re-plan conflict), otherwise 422 BUSINESS_RULE_VIOLATION; details.orderIds stays field-targeted,
++     * conflicts / conflictOrderIds are for the screen.
++     */
++    public static function conflictException(string $lead, array $conflicts): HttpException
++    {
++        $lines = array_map(static fn (array $c): string => $c['orderNumber'] . ' ' . $c['reason'], $conflicts);
++        $status = max(array_map(static fn (array $c): int => (int) ($c['http'] ?? 409), $conflicts));
++        $status = $status === 409 ? 409 : 422;
++
++        return new HttpException($status === 409 ? 'CONFLICT' : 'BUSINESS_RULE_VIOLATION', $lead . ' ' . implode('; ', $lines) . '.', $status, [
++            'orderIds' => $lines,
++            'conflicts' => $lines,
++            'conflictOrderIds' => array_column($conflicts, 'orderId'),
++        ]);
++    }
++
++    /**
+      * Bounded retry count for a genuine transient deadlock/lock-wait — see
+      * dispatchPlan()'s own doc comment for why this exists and what it does
+      * NOT cover (business errors are never retried).
+@@ -48,6 +175,17 @@
+         $tenantId = Auth::tenantId();
+ 
+         return Database::transaction(function () use ($data, $tenantId): array {
++            // P35 — every selected order is re-checked (locked, in id order) before the plan exists: either all are
++            // still ready and unassigned, or nothing is saved and the screen gets the full list to resolve. Deliberately
++            // the FIRST statement of the transaction: under REPEATABLE READ the read view is taken at the first plain
++            // read, so the ownership check inside assignmentConflicts() then sees every assignment committed by
++            // whoever held these order locks before us (a second admin saving the same orders gets a clean 409).
++            $data['orderIds'] = array_values(array_unique($data['orderIds']));
++            $conflicts = self::assignmentConflicts($data['orderIds'], $tenantId);
++            if ($conflicts !== []) {
++                throw self::conflictException('The plan was not saved. These orders cannot be assigned:', $conflicts);
++            }
++
+             $vehicle = self::findUsableVehicle($tenantId, $data['vehicleId']);
+             [$driverId, $driverName, $driverPhone] = self::resolveDriverAssignment(
+                 $tenantId, $data['driverId'] ?? null, $vehicle, $data['driverName'] ?? null, $data['driverPhone'] ?? null
+@@ -272,6 +410,43 @@
+         });
+     }
+ 
++    /**
++     * P35 — adds several orders to a DRAFT plan in one transaction: every order is re-checked first
++     * (assignmentConflicts) and either all are added or none, with the full conflict list. Same per-order write path as
++     * addOrder() (addOrderToPlan), so snapshots, stops and capacity figures are unchanged.
++     *
++     * @param list<string> $orderIds
++     */
++    public static function addOrders(string $planId, array $orderIds): array
++    {
++        $tenantId = Auth::tenantId();
++
++        return Database::transaction(function () use ($planId, $orderIds, $tenantId): array {
++            $plan = Database::lockRow('vehicle_plans', $planId, $tenantId);
++            if ($plan === null) {
++                throw HttpException::notFound('Vehicle plan');
++            }
++            self::assertDraft($plan);
++
++            $orderIds = array_values(array_unique($orderIds));
++            if ($orderIds === []) {
++                throw HttpException::validation(['orderIds' => ['Select at least one order.']]);
++            }
++            $conflicts = self::assignmentConflicts($orderIds, $tenantId, $planId);
++            if ($conflicts !== []) {
++                throw self::conflictException('No orders were added. These orders cannot be assigned:', $conflicts);
++            }
++            foreach ($orderIds as $orderId) {
++                self::addOrderToPlan($plan, $orderId);
++            }
++            self::bumpContentVersion($planId, 'PLAN_EDITED');
++
++            Audit::record('order_added', 'vehicle_plan', $planId, count($orderIds) . ' order(s) added to vehicle plan ' . $plan['plan_number']);
++
++            return self::detail($planId);
++        });
++    }
++
+     public static function removeOrder(string $planId, string $orderId): void
+     {
+         $tenantId = Auth::tenantId();
+@@ -1031,6 +1206,8 @@
+                 throw HttpException::conflict('Only a PLANNED vehicle plan can be dispatched.' . $already);
+             }
+ 
++            self::assertCrewReadyForDispatch($plan, $tenantId);
++
+             $activeMembers = Database::select(
+                 'SELECT id AS vehicle_plan_order_id, order_id FROM vehicle_plan_orders
+                   WHERE vehicle_plan_id = :p AND tenant_id = :t AND removed_at IS NULL',
+@@ -1258,6 +1435,9 @@
+ 
+         $firstTimeMembershipIds = [];
+         $replanCandidates = [];
++        // P35 — every member whose status no longer allows dispatch is collected, so the admin sees all of them at once
++        // (nothing is dispatched while any remains). A single conflict keeps the exact pre-P35 message.
++        $statusConflicts = [];
+ 
+         foreach ($members as $member) {
+             $hasSnapshot = $hasSnapshotByMembershipId[$member['vehicle_plan_order_id']] ?? false;
+@@ -1265,11 +1445,17 @@
+ 
+             $classification = self::classifyMembershipForDispatch($member['status'], $hasSnapshot, $hasDifferentReleaseHistory);
+ 
++            if ($classification === 'INVALID' && $member['status'] !== 'OUT_FOR_DELIVERY') {
++                $statusConflicts[] = $member;
++
++                continue;
++            }
++
+             if ($classification === 'FIRST_TIME') {
+                 if ($member['status'] !== 'PACKED') {
+-                    throw HttpException::conflict('Order ' . $member['order_number'] . ' is '
+-                        . strtolower(str_replace('_', ' ', (string) $member['status']))
+-                        . ' and cannot be dispatched. Only PACKED orders can be dispatched.');
++                    $statusConflicts[] = $member;
++
++                    continue;
+                 }
+ 
+                 $firstTimeMembershipIds[] = $member['vehicle_plan_order_id'];
+@@ -1301,6 +1487,23 @@
+             self::rejectInvalidMemberForDispatch($member, $hasDifferentReleaseHistory);
+         }
+ 
++        if ($statusConflicts !== []) {
++            $first = $statusConflicts[0];
++            $message = 'Order ' . $first['order_number'] . ' is ' . strtolower(str_replace('_', ' ', (string) $first['status']))
++                . ' and cannot be dispatched. Only PACKED orders can be dispatched.';
++            $lines = array_map(static fn (array $m): string => $m['order_number'] . ' is '
++                . strtolower(str_replace('_', ' ', (string) $m['status'])), $statusConflicts);
++            if (count($statusConflicts) > 1) {
++                $message = count($statusConflicts) . ' orders on this plan cannot be dispatched (only PACKED orders can): '
++                    . implode('; ', $lines) . '. Remove them from the plan or resolve them, then dispatch again.';
++            }
++
++            throw new HttpException('CONFLICT', $message, 409, [
++                'conflicts' => $lines,
++                'conflictOrderIds' => array_column($statusConflicts, 'order_id'),
++            ]);
++        }
++
+         return [$firstTimeMembershipIds, self::buildReplanAuditContext($replanCandidates, $planId, $tenantId)];
+     }
+ 
+@@ -2711,9 +2914,20 @@
+         // duplicating them.
+         $isReplan = $order['status'] === 'OUT_FOR_DELIVERY';
+ 
+-        if (!$isReplan && !in_array($order['status'], self::ORDER_ELIGIBLE_STATUSES, true)) {
+-            throw HttpException::businessRule('orderIds', 'Order ' . $order['order_number'] . ' is '
+-                . strtolower(str_replace('_', ' ', (string) $order['status'])) . ' and cannot be planned.');
++        // P35 — a new first-time assignment needs the order Packed (READY_FOR_ASSIGNMENT_STATUS), the same rule the
++        // eligible-orders list uses; an Approved order is no longer accepted. A repeat add of an order already active on
++        // this same plan stays the no-op it always was (checked first, so a plan saved before P35 with an Approved
++        // member is not broken by a client retry).
++        if (!$isReplan && $order['status'] !== self::READY_FOR_ASSIGNMENT_STATUS) {
++            $alreadyHere = Database::scalar(
++                'SELECT 1 FROM vehicle_plan_orders WHERE vehicle_plan_id = :p AND order_id = :o AND active_order_id = :o2',
++                ['p' => $plan['id'], 'o' => $orderId, 'o2' => $orderId]
++            ) !== null;
++            if ($alreadyHere) {
++                return;
++            }
++            throw HttpException::businessRule('orderIds', 'Order ' . $order['order_number'] . ' '
++                . self::notReadyReason((string) $order['status']) . '.');
+         }
+ 
+         if ($isReplan) {
+@@ -3182,6 +3396,33 @@
+     {
+         if ($plan['status'] !== 'DRAFT') {
+             throw HttpException::conflict('This plan is ' . $plan['status'] . ' — reopen it to DRAFT before editing.');
++        }
++    }
++
++    /**
++     * P35 — Dispatch (Start Delivery Run) needs a real vehicle and driver, re-read under the plan lock: the plan's
++     * vehicle must still exist (not deleted) in this company, a Driver Master link (when set) must still exist, and the
++     * driver name and phone the driver screens and documents use must be filled. An inactive vehicle/driver that was
++     * valid when assigned is not re-judged here — update() deliberately keeps such an assignment, and refusing it now
++     * would strand a loaded vehicle.
++     */
++    private static function assertCrewReadyForDispatch(array $plan, string $tenantId): void
++    {
++        $vehicleExists = $plan['vehicle_id'] !== null && Database::scalar(
++            'SELECT 1 FROM vehicles WHERE id = :id AND tenant_id = :t AND deleted_at IS NULL',
++            ['id' => $plan['vehicle_id'], 't' => $tenantId]
++        ) !== null;
++        if (!$vehicleExists) {
++            throw HttpException::businessRule('vehicleId', 'This plan has no valid vehicle (it was deleted). Reopen the plan to Draft, choose an active vehicle, mark it Planned again and confirm a new loading check before starting the delivery run.');
++        }
++        if ($plan['driver_id'] !== null && Database::scalar(
++            'SELECT 1 FROM drivers WHERE id = :id AND tenant_id = :t AND deleted_at IS NULL',
++            ['id' => $plan['driver_id'], 't' => $tenantId]
++        ) === null) {
++            throw HttpException::businessRule('driverId', 'The driver assigned to this plan no longer exists. Reopen the plan to Draft, choose an active driver (or enter the driver name and phone), mark it Planned again and confirm a new loading check before starting the delivery run.');
++        }
++        if (trim((string) $plan['driver_name']) === '' || trim((string) $plan['driver_phone']) === '') {
++            throw HttpException::businessRule('driverName', 'This plan has no driver name and phone. Reopen the plan to Draft, choose a driver (or enter the driver name and phone), mark it Planned again and confirm a new loading check before starting the delivery run.');
+         }
+     }
+ 

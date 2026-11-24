@@ -78,3 +78,29 @@ if (typeof window.PointerEvent === 'undefined') {
 afterEach(() => {
   cleanup();
 });
+
+/**
+ * P30 — tests never leave this machine. A real request to any other host (the production build's API is
+ * https://sadms.shop) fails the test loudly instead of being sent.
+ */
+const isLocal = (url: string | URL): boolean => {
+  try {
+    const { hostname, protocol } = new URL(String(url), 'http://localhost');
+    return protocol === 'data:' || protocol === 'blob:' || hostname === 'localhost' || hostname === '127.0.0.1';
+  } catch {
+    return true;
+  }
+};
+const realFetch = globalThis.fetch;
+if (realFetch) {
+  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : input;
+    if (!isLocal(url)) throw new Error(`test tried to reach a non-local address: ${String(url)}`);
+    return realFetch(input, init);
+  }) as typeof fetch;
+}
+const realOpen = XMLHttpRequest.prototype.open;
+XMLHttpRequest.prototype.open = function open(this: XMLHttpRequest, method: string, url: string | URL, ...rest: unknown[]) {
+  if (!isLocal(url)) throw new Error(`test tried to reach a non-local address: ${String(url)}`);
+  return (realOpen as (...a: unknown[]) => void).call(this, method, url, ...rest);
+} as typeof XMLHttpRequest.prototype.open;

@@ -1,0 +1,18 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/release-packages/P37_VEHICLE_PLAN_FILTERS_INVOICES_VEHICLE_SUMMARY_2026-11-07/backend/baseline/src/routes.php	2026-11-07 03:02:00
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/release-packages/P37_VEHICLE_PLAN_FILTERS_INVOICES_VEHICLE_SUMMARY_2026-11-07/backend/files/src/routes.php	2026-11-07 03:02:00
+@@ -139,6 +139,7 @@
+ // parameter, the same reason /orders/queue/pending precedes /orders/{id}.
+ $vehiclePlans = new VehiclePlanController();
+ $router->get('/vehicle-plans/eligible-orders', [$vehiclePlans, 'eligibleOrders'], ['SUPER_ADMIN']);
++$router->get('/vehicle-plans/eligible-salespersons', [$vehiclePlans, 'eligibleSalespersons'], ['SUPER_ADMIN']);
+ $router->get('/vehicle-plans', [$vehiclePlans, 'index'], ['SUPER_ADMIN']);
+ $router->get('/vehicle-plans/{id}', [$vehiclePlans, 'show'], ['SUPER_ADMIN']);
+ // Vehicle Planning Phase 6C history-pagination gate — read-only retrieval
+@@ -442,6 +443,7 @@
+ // Order Details: Client Report (one row per order) + Detailed Items, and the Client Report's own workbook.
+ $router->get('/reports/vehicle-plan-summary/order-details', [$vehiclePlanSummary, 'orderDetails'], ['SUPER_ADMIN']);
+ $router->get('/reports/vehicle-plan-summary/client-report.xlsx', [$vehiclePlanSummary, 'clientReportExport'], ['SUPER_ADMIN']);
++$router->get('/reports/vehicle-plan-summary/vehicle-export.xlsx', [$vehiclePlanSummary, 'vehicleExport'], ['SUPER_ADMIN']);
+ 
+ // ---- Shop-wise Order Report (P29) --------------------------------------
+ // SUPER_ADMIN only (re-checked in ShopOrderReportController and ShopOrderReportService); tenant from the session

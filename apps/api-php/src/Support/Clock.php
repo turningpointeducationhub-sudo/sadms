@@ -55,6 +55,20 @@ final class Clock
         return $now->format($format);
     }
 
+    /**
+     * Business date $date ('Y-m-d', IST) as the half-open UTC range [00:00 IST, next day 00:00 IST) that stored UTC
+     * timestamps are compared with (P32: dashboard "Today's Bookings" and the Orders list `bookedOn` filter share it).
+     *
+     * @return array{0: string, 1: string}
+     */
+    public static function businessDayRangeUtc(string $date): array
+    {
+        $start = new \DateTimeImmutable($date . ' 00:00:00', new \DateTimeZone(self::BUSINESS_TZ));
+        $utc = new \DateTimeZone('UTC');
+
+        return [$start->setTimezone($utc)->format('Y-m-d H:i:s'), $start->modify('+1 day')->setTimezone($utc)->format('Y-m-d H:i:s')];
+    }
+
     /** First day of the current business month. */
     public static function monthStart(string $modify = ''): string
     {

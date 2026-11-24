@@ -1,0 +1,10 @@
+P28B_TRIP_RETURNS_RECEIPTS_2026-10-14/9_rollback.sh: OK
+GET / 200
+GET /api/v1/orders 401
+GET /api/v1/vehicle-plans/x/stock-reconciliation 401
+POST /api/v1/vehicle-plans/x/stock-reconciliation/sign-off 401
+2:# P28b1 ROLLBACK — FRONTEND ONLY. Puts back P28b's index.html (33272093…) from the step-2 backup by atomic rename.
+9:(cd "$BK" && sha256sum -c --quiet BACKUP_SHA256SUMS) || { echo "REFUSED: backup does not verify" >&2; exit 2; }
+10:[ "$(h16 "$BK/index.html.bak_before_p28b1")" = "$OLD_INDEX" ] || { echo "REFUSED: the backup's index.html is not P28b's" >&2; exit 2; }
+14:  [ "$live" = "$NEW_INDEX" ] || { echo "REFUSED: live index.html ($live…) is neither P28b1's nor P28b's — a later release is installed; use its tools" >&2; exit 2; }
+18:  [ "$miss" = 0 ] || { echo "REFUSED: $miss of P28b's entry files missing or changed" >&2; exit 2; }

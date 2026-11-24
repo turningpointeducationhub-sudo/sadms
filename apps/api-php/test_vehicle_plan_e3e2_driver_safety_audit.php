@@ -19,6 +19,7 @@
  */
 
 require __DIR__ . '/test_vehicle_plan_release_bootstrap.php';
+require_once __DIR__ . '/test_p28b_receive_helper.php';
 
 use App\Core\Auth;
 use App\Core\Database;
@@ -88,6 +89,7 @@ check('SETUP. Plan A real dispatch(10) -> deliver(6) -> complete -> release(4)',
 
     drcSetAdmin();
     rfrCompletePlan($planAId);
+    p28bReceiveExpectedReturns($planAId); // P28b, D2: receive never-attempted goods before re-planning
     VehiclePlanService::releaseForReplan($planAId, $orderId, 'Phase 7E3E2 audit driver-safety fixture', Uuid::v4());
 
     $order = Database::selectOne('SELECT status FROM orders WHERE id = :id', ['id' => $orderId]);

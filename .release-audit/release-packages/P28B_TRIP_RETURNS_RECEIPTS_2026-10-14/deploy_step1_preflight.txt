@@ -1,0 +1,48 @@
+PASS  package checksums (SHA256SUMS)
+PASS  live src/ = deployed P28a state (99 files)
+PASS  live src/Domain/DeliveryReconciliationService.php = baseline 8d46de202a1b4ca3…
+PASS  live src/Domain/DeliveryReturnService.php = baseline aca17245ff90c5d8…
+PASS  live src/Domain/OrderService.php = baseline 1227d3dd45d0dde6…
+PASS  live src/Domain/TripStockReconciliationService.php = baseline 3e6e69f09a5422bb…
+PASS  live src/Domain/VehiclePlanService.php = baseline 1ec93840947c353e…
+PASS  live src/Http/Controllers/DeliveryReturnController.php = baseline 3cc202bee1a92080…
+PASS  live src/Http/Controllers/OrderController.php = baseline a5b993be5c7b5e3c…
+PASS  live src/Http/Controllers/TripStockReconciliationController.php = baseline 2f09a8884f4ab041…
+PASS  live src/routes.php = baseline 05dbecc667f3bbd0…
+PASS  live public_html/index.php = P25 52bb17d4… (not touched by P28b)
+PASS  live index.html = P28a 40ab19396513f7fb…
+PASS  frontend assets: 63 new (expected 63), 0 name clashes with different content
+PASS  PHP 8.2 CLI
+PASS  php -l src/Domain/DeliveryReconciliationService.php (package)
+PASS  php -l src/Domain/DeliveryReturnService.php (package)
+PASS  php -l src/Domain/OrderService.php (package)
+PASS  php -l src/Domain/TripStockReconciliationService.php (package)
+PASS  php -l src/Domain/VehiclePlanService.php (package)
+PASS  php -l src/Http/Controllers/DeliveryReturnController.php (package)
+PASS  php -l src/Http/Controllers/OrderController.php (package)
+PASS  php -l src/Http/Controllers/TripStockReconciliationController.php (package)
+PASS  php -l src/routes.php (package)
+PASS  PhpSpreadsheet present in vendor/ (Excel report)
+PASS  free disk > 1 GB (9812525 MB)
+PASS  tables P28b reads/extends present (11 of 11)
+PASS  migration ledger has 30 rows and M12 is not applied yet
+PASS  trip_return_expectations does not exist yet
+PASS  delivery_rejection_returns has the pre-M12 definition (disposition RESTOCK/WRITTEN_OFF, key uq_drr_idempotency)
+PASS  database account may create triggers and procedures (TRIGGER, CREATE ROUTINE or ALL PRIVILEGES)
+PASS  every existing return record has an attempt line (source_id can be filled for all: 0 without)
+INFO  existing return records: 0
+INFO  vehicle plans: 20
+INFO  vehicle plans DISPATCHED now (completed under P28b will record never-attempted goods): 9
+INFO  orders the legacy cancellation exception could apply to (if enabled): 0
+INFO  vehicle plans COMPLETED before go-live (no backfill): 1
+INFO  legacy report: schema: before M12 (every completed trip is pre-P28b)
+INFO  legacy report: A  OPEN — no receipt path in P28b         orders 0, lines 0, never-attempted quantity -
+INFO  legacy report: B  RELEASED for re-planning (carry-over)    orders 0, lines 0, never-attempted quantity -
+INFO  legacy report: C  CLOSED (shortfall recorded)              orders 0, lines 0, never-attempted quantity -
+INFO  legacy report: INFO  attempt lines with not-accepted goods still pending return (receivable with Receive Rejected Return): 2
+INFO  legacy report: RESULT: no open legacy never-attempted goods (A = 0)
+PASS  open legacy never-attempted orders: 0
+----
+PREFLIGHT: ALL PASS
+exit=0
+04:38:54

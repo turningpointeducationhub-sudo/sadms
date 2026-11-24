@@ -56,6 +56,8 @@ const VehiclePlanDetailPage = React.lazy(() =>
   import('@/pages/VehiclePlanDetailPage').then((m) => ({ default: m.VehiclePlanDetailPage })));
 const VehiclePlanSummaryPage = React.lazy(() =>
   import('@/pages/VehiclePlanSummaryPage').then((m) => ({ default: m.VehiclePlanSummaryPage })));
+const ShopOrderReportPage = React.lazy(() =>
+  import('@/pages/ShopOrderReportPage').then((m) => ({ default: m.ShopOrderReportPage })));
 const CaTallyExportPage = React.lazy(() =>
   import('@/pages/CaTallyExportPage').then((m) => ({ default: m.CaTallyExportPage })));
 const TallySyncPage = React.lazy(() =>
@@ -415,6 +417,16 @@ export function AppRoutes() {
         element={
           <RequireAuth roles={['SUPER_ADMIN']}>
             <VehiclePlanSummaryPage />
+          </RequireAuth>
+        }
+      />
+
+      {/* P29 Shop-wise Order Report. SUPER_ADMIN only; every /reports/shop-orders API route enforces the same. */}
+      <Route
+        path="/shop-order-report"
+        element={
+          <RequireAuth roles={['SUPER_ADMIN']}>
+            <ShopOrderReportPage />
           </RequireAuth>
         }
       />

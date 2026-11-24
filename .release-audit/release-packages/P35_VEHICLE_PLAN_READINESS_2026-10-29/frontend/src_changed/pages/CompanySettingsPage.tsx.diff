@@ -1,0 +1,20 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P35_vehicle_plan_readiness/baseline_web_src_P34/pages/CompanySettingsPage.tsx	2026-10-28 19:04:44
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P35_vehicle_plan_readiness/tree/apps/web/src/pages/CompanySettingsPage.tsx	2026-10-29 01:35:24
+@@ -5,6 +5,7 @@
+ import { ImageUpload } from '@/components/forms/ImageUpload';
+ import { Button, Card, ErrorState, Field, Input, LoadingBlock, PageHeader } from '@/components/ui';
+ import { UpiSettingsCard } from '@/components/settings/UpiSettingsCard';
++import { VehiclePlanningSettingsCard } from '@/components/settings/VehiclePlanningSettingsCard';
+ import { apiGet, apiPatch, parseApiError } from '@/lib/api';
+ import type { CompanyField, CompanySettings } from '@/types/company';
+ 
+@@ -237,6 +238,9 @@
+ 
+       {/* P21 — saved on its own (PATCH /payment-settings); not part of the company/document details above. */}
+       <UpiSettingsCard />
++
++      {/* P35 — this company's "dispatch only through a vehicle plan" switch (PATCH /vehicle-planning-settings). */}
++      <VehiclePlanningSettingsCard />
+     </div>
+   );
+ }

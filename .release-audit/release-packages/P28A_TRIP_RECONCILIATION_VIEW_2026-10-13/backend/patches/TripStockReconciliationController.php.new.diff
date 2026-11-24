@@ -1,0 +1,219 @@
+--- /dev/null	2026-10-14 17:42:13
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/api-php/src/Http/Controllers/TripStockReconciliationController.php	2026-10-13 19:06:03
+@@ -0,0 +1,216 @@
++<?php declare(strict_types=1);
++
++namespace App\Http\Controllers;
++
++// Scoped exactly like VehiclePlanSummaryController's own require — only the export pays for phpspreadsheet.
++require_once __DIR__ . '/../../../vendor/autoload.php';
++
++use App\Core\Auth;
++use App\Core\Request;
++use App\Core\Response;
++use App\Domain\TripStockReconciliationService;
++use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
++use PhpOffice\PhpSpreadsheet\Spreadsheet;
++use PhpOffice\PhpSpreadsheet\Style\Fill;
++use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
++use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
++
++/**
++ * P28a — GET /vehicle-plans/{id}/stock-reconciliation and its Excel report. SUPER_ADMIN only (route table + this
++ * explicit second gate, same as every other vehicle-plan/reconciliation controller). Read-only: no write, no audit.
++ *
++ * The report is separate from the Vehicle Plan Summary, which stays the planning/loading document unchanged.
++ */
++final class TripStockReconciliationController
++{
++    private const HEADER_FILL = 'E7EEF6';
++
++    public function show(Request $request, array $params): never
++    {
++        Auth::requireRole('SUPER_ADMIN');
++
++        Response::json(TripStockReconciliationService::forPlan($params['id']));
++    }
++
++    public function export(Request $request, array $params): never
++    {
++        Auth::requireRole('SUPER_ADMIN');
++
++        $data = TripStockReconciliationService::forPlan($params['id']);
++        $book = self::workbook($data);
++        $filename = 'trip-stock-reconciliation_' . preg_replace('/[^A-Za-z0-9_-]+/', '-', (string) $data['plan']['planNumber']) . '.xlsx';
++
++        header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
++        header('Content-Disposition: attachment; filename="' . $filename . '"');
++        header('Cache-Control: max-age=0');
++        (new Xlsx($book))->save('php://output');
++        exit;
++    }
++
++    /** @param array<string,mixed> $data forPlan() output */
++    public static function workbook(array $data): Spreadsheet
++    {
++        $book = new Spreadsheet();
++        $plan = $data['plan'];
++
++        // ---- Sheet 1: trip + product summary (per product AND unit; never a total across units)
++        $s = $book->getActiveSheet();
++        $s->setTitle('Product Summary');
++        self::title($s, $data);
++        $cols = ['Product', 'SKU', 'Unit', 'Planned', 'Delivered', 'Not Accepted (attempts)', 'Restocked', 'Written Off',
++            'Resolved (legacy, no detail)', 'Pending Return', 'Not Attempted (no return record)', 'Cancelled Order Qty',
++            'Planned Weight (KG, order snapshot)', 'Orders'];
++        self::header($s, 6, $cols);
++        $row = 7;
++        foreach ($data['products'] as $p) {
++            $vals = [$p['productName'], $p['sku'], $p['unit'], $p['plannedQty'], $p['deliveredQty'], $p['notAcceptedQty'],
++                $p['restockedQty'], $p['writtenOffQty'], $p['legacyResolvedQty'], $p['pendingReturnQty'], $p['notAttemptedQty'],
++                $p['cancelledOrderQty'], $p['plannedWeightKg'], $p['orderCount']];
++            self::put($s, $row, $vals);
++            self::formatQtyCells($s, $row, 'D', 'L', (int) $p['unitDecimals']);
++            $s->getStyle("M$row")->getNumberFormat()->setFormatCode('#,##0.000');
++            $row++;
++        }
++        $row++;
++        foreach ([
++            'Quantities are in each product\'s own unit; KG, BAG and PCS are never added together, so there is no total row.',
++            '"Planned" is the trip plan. Physical loading is not recorded in this version, so no quantity here is a confirmed load.',
++            '"Not attempted" = planned − delivered − not accepted on this trip. It is a calculation, not a return record; it cannot be received in this version.',
++            '"Cancelled order qty": the order was cancelled after dispatch and its quantity was credited back to stock by the cancellation, without a physical receipt.',
++        ] as $note) {
++            $s->setCellValue("A$row", 'Note: ' . $note);
++            $row++;
++        }
++
++        // ---- Sheet 2: order lines
++        $s = $book->createSheet();
++        $s->setTitle('Order Lines');
++        self::title($s, $data);
++        self::header($s, 6, ['Stop', 'Order', 'Order Status', 'Shop', 'Product', 'Unit', 'Planned', 'Planned From', 'Delivered',
++            'Not Accepted', 'Restocked', 'Written Off', 'Resolved (legacy)', 'Pending Return', 'Not Attempted', 'State']);
++        $row = 7;
++        foreach ($data['orders'] as $o) {
++            foreach ($o['lines'] as $l) {
++                self::put($s, $row, [$o['stopSequence'], $o['orderNumber'], $o['orderStatus'], $o['retailerName'], $l['productName'], $l['unit'],
++                    $l['plannedQty'], $l['plannedSource'] === 'TRIP_SNAPSHOT' ? 'Trip snapshot' : 'Order quantity (older plan)',
++                    $l['deliveredQty'], $l['notAcceptedQty'], $l['restockedQty'], $l['writtenOffQty'], $l['legacyResolvedQty'],
++                    $l['pendingReturnQty'], $l['notAttemptedQty'], self::stateLabel($l['state'])]);
++                self::formatQtyCells($s, $row, 'G', 'G', (int) $l['unitDecimals']);
++                self::formatQtyCells($s, $row, 'I', 'O', (int) $l['unitDecimals']);
++                $row++;
++            }
++        }
++
++        // ---- Sheet 3: attempts
++        $s = $book->createSheet();
++        $s->setTitle('Delivery Attempts');
++        self::title($s, $data);
++        self::header($s, 6, ['When (IST)', 'Order', 'Shop', 'Attempt', 'Reason', 'Driver', 'Product', 'Unit', 'Delivered', 'Not Accepted', 'Pending Return', 'Notes']);
++        $row = 7;
++        foreach ($data['orders'] as $o) {
++            foreach ($o['attempts'] as $a) {
++                $label = $a['outcome'] !== null ? ucfirst(strtolower((string) $a['outcome'])) . ' delivery' : ucfirst(strtolower((string) $a['eventType']));
++                $lines = $a['lines'] !== [] ? $a['lines'] : [['productName' => '(no product lines recorded)', 'unit' => null, 'deliveredQty' => null, 'notAcceptedQty' => null, 'pendingReturnQty' => null]];
++                foreach ($lines as $l) {
++                    self::put($s, $row, [self::ist($a['occurredAt']), $o['orderNumber'], $o['retailerName'], $label, $a['reason'], $a['driverName'],
++                        $l['productName'], $l['unit'], $l['deliveredQty'], $l['notAcceptedQty'], $l['pendingReturnQty'], $a['notes']]);
++                    $row++;
++                }
++            }
++        }
++
++        // ---- Sheet 4: physical returns (history; reversed rows kept)
++        $s = $book->createSheet();
++        $s->setTitle('Returns');
++        self::title($s, $data);
++        self::header($s, 6, ['When (IST)', 'Order', 'Product', 'Unit', 'Quantity', 'Disposition', 'Reason', 'Recorded By', 'Reversed', 'Whole-unit Note']);
++        $row = 7;
++        foreach ($data['returns'] as $r) {
++            self::put($s, $row, [self::ist($r['createdAt']), $r['orderNumber'], $r['productName'], $r['unit'], $r['returnedQty'],
++                $r['disposition'] === 'RESTOCK' ? 'Restocked' : 'Written off', $r['reason'], $r['receivedByUserName'],
++                $r['reversedAt'] !== null ? self::ist($r['reversedAt']) : '',
++                $r['breaksWholeUnitRule'] ? 'Recorded before the whole-unit check; shown as recorded' : '']);
++            $s->getStyle("E$row")->getNumberFormat()->setFormatCode('#,##0.###');
++            $row++;
++        }
++
++        foreach ($book->getAllSheets() as $sheet) {
++            foreach (range(1, 16) as $i) {
++                $sheet->getColumnDimension(Coordinate::stringFromColumnIndex($i))->setAutoSize(true);
++            }
++            $sheet->freezePane('A7');
++        }
++        $book->setActiveSheetIndex(0);
++
++        return $book;
++    }
++
++    public static function stateLabel(string $state): string
++    {
++        return match ($state) {
++            TripStockReconciliationService::LINE_DELIVERED => 'Delivered',
++            TripStockReconciliationService::LINE_ACCOUNTED => 'Accounted (returned / written off)',
++            TripStockReconciliationService::LINE_AWAITING_RETURN => 'Awaiting return',
++            TripStockReconciliationService::LINE_NOT_ATTEMPTED => 'Not attempted — no return record',
++            TripStockReconciliationService::LINE_ON_VEHICLE => 'On vehicle / trip not completed',
++            TripStockReconciliationService::LINE_CANCELLED => 'Order cancelled — restored by cancellation, not verified',
++            TripStockReconciliationService::LINE_INCONSISTENT => 'Inconsistent quantities',
++            default => $state,
++        };
++    }
++
++    private static function title(Worksheet $s, array $data): void
++    {
++        $p = $data['plan'];
++        $s->setCellValue('A1', 'Trip Stock Reconciliation — ' . $p['planNumber'] . ' (' . $p['planDate'] . ')');
++        $s->getStyle('A1')->getFont()->setBold(true)->setSize(13);
++        $s->setCellValue('A2', 'Vehicle ' . $p['vehicleRegistrationNumber'] . ' · Driver ' . $p['driverName'] . ' · Godown '
++            . ($p['godownName'] ?? '—') . ($p['godownCode'] ? ' (' . $p['godownCode'] . ')' : ''));
++        $s->setCellValue('A3', 'Trip status ' . $p['status'] . ($p['completedAt'] ? ' · completed ' . self::ist($p['completedAt']) . ' IST' : '')
++            . ' · Reconciliation: ' . $data['tripState'] . ' · ' . $data['loading']['label']);
++        $s->setCellValue('A4', 'Read-only report. Generated ' . self::ist(gmdate('Y-m-d H:i:s')) . ' IST. Not a loading document — see Vehicle Plan Summary for that.');
++    }
++
++    private static function header(Worksheet $s, int $row, array $cols): void
++    {
++        self::put($s, $row, $cols);
++        $range = 'A' . $row . ':' . Coordinate::stringFromColumnIndex(count($cols)) . $row;
++        $s->getStyle($range)->getFont()->setBold(true);
++        $s->getStyle($range)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB(self::HEADER_FILL);
++        $s->setAutoFilter($range);
++    }
++
++    private static function put(Worksheet $s, int $row, array $vals): void
++    {
++        foreach (array_values($vals) as $i => $v) {
++            $s->setCellValue([$i + 1, $row], $v);
++        }
++    }
++
++    private static function qtyFormat(int $decimals): string
++    {
++        return $decimals > 0 ? '#,##0.' . str_repeat('0', $decimals) : '#,##0';
++    }
++
++    /**
++     * Applies the unit's number format per cell, except where the recorded value has more decimals than the unit
++     * allows (e.g. 2.5 BAG from an older return): that cell shows 3 decimals, so Excel never rounds a recorded figure.
++     */
++    private static function formatQtyCells(Worksheet $s, int $row, string $fromCol, string $toCol, int $decimals): void
++    {
++        for ($c = Coordinate::columnIndexFromString($fromCol); $c <= Coordinate::columnIndexFromString($toCol); $c++) {
++            $v = $s->getCell([$c, $row])->getValue();
++            $fits = !is_numeric($v) || abs(round((float) $v, $decimals) - (float) $v) < 0.0000001;
++            $s->getStyle([$c, $row])->getNumberFormat()->setFormatCode(self::qtyFormat($fits ? $decimals : 3));
++        }
++    }
++
++    private static function ist(?string $utc): string
++    {
++        if ($utc === null || $utc === '') {
++            return '';
++        }
++
++        return (new \DateTimeImmutable($utc, new \DateTimeZone('UTC')))->setTimezone(new \DateTimeZone('Asia/Kolkata'))->format('d M Y H:i');
++    }
++}

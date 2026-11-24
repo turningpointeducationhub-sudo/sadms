@@ -1,18 +1,29 @@
 # SADMS repository — notes for the next developer
 
-Prepared 2026-09-29 by Turning Point Infotech Pvt. Ltd. at handover; updated 2026-10-05. This repository is the source
+Prepared 2026-09-29 by Turning Point Infotech Pvt. Ltd. at handover; updated 2026-11-23. This repository is the source
 of the application running at https://sadms.shop.
 
-**Current baseline (2026-10-05) = production after the CA / Tally Export release (2026-10-04 11:52Z)**, which includes
-P18, P20, P21 (+P21a, P21b) and the CA / Tally Export with the invoice issue snapshot:
+**Current baseline (2026-11-23) = production after P44 (deployed 2026-11-14 16:05Z)**. Releases since the previous baseline
+(2026-10-05): P22 + P23, P24, P25, P26, P27, P28a, P28b, P28b1, P28c, P28d (with the P28c1 fixes), P29 (+P29a, P29b), P30
+(with the P31 footer fix), P32, P33, P34, P35, P36, P37 and P44. Details and per-release records:
+`.release-audit/release-packages/DEPLOYMENT_LOG.md`.
 
-* **Backend:** every live application file on the server (`src/`, `bin/`, `scripts/`, `public_html/index.php`, 95 files)
-  is byte-identical to `apps/api-php` here (checked read-only on 2026-10-05). Migrations applied in production up to
-  `2026_10_05_invoice_issue_snapshots.sql` are in `apps/api-php/database/migrations/`.
+* **Backend:** every live application file on the server (`src/`, `bin/`, `scripts/`, `public_html/index.php`; 117 files
+  incl. the two assistant `.json` files) is byte-identical to `apps/api-php` here (checked read-only on 2026-11-23). The live
+  list is `.release-audit/release-packages/PRODUCTION_STATE_2026-11-23/backend_files.sha256`.
+* **Database:** all 34 migrations in production's `schema_migrations` are in `apps/api-php/database/migrations/` (list in
+  `PRODUCTION_STATE_2026-11-23/schema_migrations.txt`). `2026_10_02_driver_delivery_collections.sql` is applied in production
+  but has no row in that table.
 * **Frontend:** building `apps/web` with `VITE_API_URL=https://sadms.shop/api/v1` reproduces the live `index.html`
-  (`67e03b42…`) and all 81 deployed files byte-for-byte, **except for one undeployed change**: the sign-in placeholder in
-  `apps/web/src/pages/LoginPage.tsx` reads "Enter your email or mobile number". The deployed LoginPage placeholder showed
-  a phone number matching a deleted production record, so it is intentionally not stored here.
+  (`52346af6…`) and all 86 deployed JS/CSS/font files byte-for-byte, **except for one undeployed change**: the sign-in
+  hint (`login.identifierPlaceholder` in `apps/web/src/i18n/messages.{en,hi,mr}.ts`) reads "Enter your email or mobile
+  number" (and its Hindi / Marathi equivalents). The deployed strings showed a phone number matching a deleted
+  production record, so they are intentionally not stored here. Hashes of everything live:
+  `PRODUCTION_STATE_2026-11-23/public_html_assets.sha256`, `index_html.sha256`.
+* **On top of this baseline, not deployed:** the Tally sync agent (backend `Tally*` classes, 14 routes, `/tally-sync`
+  screen, migration `2026_11_21_tally_sync.sql`, the CA export's agent warning; release package
+  `.release-audit/release-packages/TALLY_SYNC_AGENT_2026-11-24/`). Everything else in this tree is live. Production
+  without it: branch `production-mirror-2026-11-23` (`51256d7`). Not in this baseline: P38–P43 (never deployed).
 
 Start with `HANDOVER/README_HANDOVER.md` and `HANDOVER/TECHNICAL_ARCHITECTURE_AND_MAINTENANCE.md`.
 
@@ -51,7 +62,7 @@ placeholder number (it matched a deleted production record) is replaced in sourc
 the next frontend deployment. Production server copies of old database dumps and `*.bak` files are not source and are
 not included.
 
-## Release status (2026-10-05)
+## Release status (2026-10-05; releases since then: see Current baseline above)
 
 * **P18** (OBS-1 driver data access, OBS-10 executive/retailer cancellation, OBS-2 manual Delivered after partial
   delivery): client-approved and **deployed 2026-09-29 13:20Z**.
@@ -66,7 +77,8 @@ not included.
 * **CA / Tally Export + invoice issue snapshot + UTC invoice date:** **deployed 2026-10-04** (migrations
   `2026_10_04_ca_sales_export_batches`, `2026_10_05_invoice_issue_snapshots`). The CA's Tally test import and the first real
   dispatch snapshot/PDF check are still pending.
-* **Tally sync agent (local build 2026-11-21): not deployed, not yet run against a real TallyPrime.** Posts invoices,
+* **Tally sync agent: not deployed, not yet run against a real TallyPrime; release package
+  `.release-audit/release-packages/TALLY_SYNC_AGENT_2026-11-24/` (built on this P44 baseline).** Posts invoices,
   credit notes, receipts and refunds into the CA's TallyPrime company through an agent on the office PC
   (`tools/tally-agent`), replacing manual entry. Additive migration `2026_11_21_tally_sync.sql`, new `Tally*` backend
   classes, 14 new routes, the `/tally-sync` screen; the CA export now warns about invoices the agent posted or queued

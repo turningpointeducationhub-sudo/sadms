@@ -1,0 +1,34 @@
+PASS  package checksums (SHA256SUMS)
+PASS  live src/ = deployed P28b state (99 files; differences: 0)
+PASS  live src/Domain/DeliveryReturnService.php = baseline 46c724a11fa444c0…
+PASS  live src/Domain/OrderService.php = baseline 715f94fbaf394daa…
+PASS  live src/Domain/TripStockReconciliationService.php = baseline ca3a1af95a0d4325…
+PASS  live src/Http/Controllers/TripStockReconciliationController.php = baseline 05c857917dfe9d4e…
+PASS  live src/routes.php = baseline 41838f6e3a817d69…
+PASS  new file src/Domain/TripReconciliationActionsService.php not present yet
+PASS  live public_html/index.php = P25 52bb17d4… (not touched)
+PASS  live index.html = P28b1 173bf5e741145c13…
+PASS  frontend assets: 63 new (expected 63), 0 name clashes with different content
+INFO  PHP on this server: 8.2.34 (local tests: 8.2.33 and 8.5.9; production last observed 8.2.34)
+PASS  PHP 8.2.x CLI (8.2.34)
+PASS  php -l src/Domain/TripReconciliationActionsService.php (package)
+PASS  php -l src/Domain/DeliveryReturnService.php (package)
+PASS  php -l src/Domain/OrderService.php (package)
+PASS  php -l src/Domain/TripStockReconciliationService.php (package)
+PASS  php -l src/Http/Controllers/TripStockReconciliationController.php (package)
+PASS  php -l src/routes.php (package)
+PASS  free disk > 1 GB (9818696 MB)
+PASS  migration ledger has 31 rows: M12 applied, M13 not yet
+PASS  P28c tables not present yet
+PASS  stock_movements.type has the expected 7 values (M13 appends RETURN_CORRECTION)
+PASS  M12 trigger trg_drr_source_id present (M13 adds its trigger after it)
+PASS  database account may create triggers and procedures
+PASS  P28b control row: go-live 2026-10-18 04:40:03.111, writes ACTIVE, legacy exception DISABLED
+INFO  WRITTEN_OFF return records (historical, kept as recorded): 0
+INFO  P28b return records: 0
+INFO  expected-back rows: 0
+INFO  trips completed under P28b: 0
+----
+PREFLIGHT: ALL PASS
+exit=0
+09:42:32

@@ -1,0 +1,85 @@
+--- ../P29a_shop_selector_all_retailers/tree/apps/api-php/src/Domain/OrderService.php	2026-10-22 19:36:46
++++ tree/apps/api-php/src/Domain/OrderService.php	2026-10-23 14:04:01
+@@ -31,8 +31,13 @@
+  */
+ final class OrderService
+ {
+-    /** @param array<int,array{productId:string,quantity:string,discountPercent?:string}> $items */
+-    public static function create(string $retailerId, array $items, ?string $notes, ?string $expectedDate): string
++    /**
++     * @param array<int,array{productId:string,quantity:string,discountPercent?:string}> $items
++     * @param ?string $submissionKey P29b — one key per intended order, chosen by the form. Stored on the order (unique per
++     *        company), so a retry of a request whose answer never arrived finds the order it already created
++     *        (findSubmission()) instead of placing it twice. Null: no key, behaviour exactly as before.
++     */
++    public static function create(string $retailerId, array $items, ?string $notes, ?string $expectedDate, ?string $submissionKey = null): string
+     {
+         if ($items === []) {
+             throw HttpException::businessRule('items', 'An order must contain at least one product.');
+@@ -45,7 +50,7 @@
+             throw HttpException::businessRule('items', 'The same product appears more than once. Combine the quantities.');
+         }
+ 
+-        return Database::transaction(static function () use ($retailerId, $items, $notes, $expectedDate): string {
++        return Database::transaction(static function () use ($retailerId, $items, $notes, $expectedDate, $submissionKey): string {
+             $tenantId = Auth::tenantId();
+ 
+             $retailer = Database::selectOne(
+@@ -249,7 +254,7 @@
+                 'total_quantity' => Money::weight($totals['quantity']),
+                 'item_count' => count($lines),
+                 'notes' => $notes,
+-            ]);
++            ] + ($submissionKey === null ? [] : ['submission_key' => $submissionKey]));
+ 
+             foreach ($lines as $line) {
+                 Database::insert('order_items', ['order_id' => $orderId] + $line);
+@@ -269,6 +274,48 @@
+     }
+ 
+     /**
++     * P29b — the order an earlier attempt of this same submission already created, or null if none did.
++     *
++     * A phone that loses the answer to "Place order" (timeout, dropped connection, the screen failing mid-save) cannot
++     * know whether the order exists; the form retries with the same key and gets that order back. The key is only
++     * honoured for the same person, the same shop and the same lines — anything else carrying it is refused, never
++     * answered with another order.
++     *
++     * @param array<int,array{productId:string,quantity:string}> $items
++     */
++    public static function findSubmission(string $submissionKey, string $retailerId, array $items): ?string
++    {
++        $order = Database::selectOne(
++            'SELECT id, retailer_id, placed_by_user_id FROM orders WHERE tenant_id = :t AND submission_key = :k',
++            ['t' => Auth::tenantId(), 'k' => $submissionKey]
++        );
++
++        if ($order === null) {
++            return null;
++        }
++
++        $stored = [];
++        foreach (Database::select('SELECT product_id, quantity FROM order_items WHERE order_id = :o', ['o' => $order['id']]) as $line) {
++            $stored[(string) $line['product_id']] = number_format((float) $line['quantity'], 3, '.', '');
++        }
++
++        $sent = [];
++        foreach ($items as $item) {
++            $sent[(string) ($item['productId'] ?? '')] = number_format((float) ($item['quantity'] ?? 0), 3, '.', '');
++        }
++
++        ksort($stored);
++        ksort($sent);
++
++        if ($order['placed_by_user_id'] !== Auth::id() || $order['retailer_id'] !== $retailerId || $stored !== $sent) {
++            throw new HttpException('SUBMISSION_KEY_REUSED',
++                'This order form was already used for a different order. Reload the page and enter the order again.', 409);
++        }
++
++        return (string) $order['id'];
++    }
++
++    /**
+      * @param bool $skipDeliveredFinancials Vehicle Planning Phase 7C —
+      *     quantity-aware partial delivery. Every existing caller omits this
+      *     (default false) and gets the exact original, unconditional

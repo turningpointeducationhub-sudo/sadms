@@ -1,0 +1,22 @@
+--- a/src/Domain/DeliveryReturnService.php
++++ b/src/Domain/DeliveryReturnService.php
+@@ -125,6 +125,19 @@
+                 return self::presentReturnOutcome($orderId, $tenantId, $idempotencyKey, $trimmedReason);
+             }
+ 
++            // P26, finding G2 — the mirror of OrderService::transition()'s cancel guard. Cancelling a dispatched
++            // order is only allowed while nothing was delivered, returned or closed, and it then credits the FULL
++            // ordered quantity back to stock (restoreStock()). Every rejected quantity of a cancelled order is
++            // therefore already counted back: a RESTOCK here would add it twice, a WRITTEN_OFF would contradict it.
++            // Checked under the same order-row lock, so a concurrent cancel and return always serialize — whichever
++            // commits first makes the other refuse. Placed after the replay lookup so a retry of a return recorded
++            // before any cancellation still replays (and such a return makes the cancellation itself refuse).
++            if ($order['status'] === 'CANCELLED') {
++                throw HttpException::conflict(
++                    'This order was cancelled and its full quantity was already returned to stock by the cancellation. '
++                    . 'Nothing can be returned against it again. Record damaged or missing goods as a stock adjustment instead.');
++            }
++
+             // ---------------------------------------------------------------
+             // Genuinely new request — resolve + validate every item BEFORE
+             // any write (VALIDATE-ALL-FIRST).

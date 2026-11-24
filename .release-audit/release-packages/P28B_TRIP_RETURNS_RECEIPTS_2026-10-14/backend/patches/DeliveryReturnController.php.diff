@@ -1,0 +1,15 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/api-php/src/Http/Controllers/DeliveryReturnController.php	2026-09-17 21:03:04
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28b_trip_returns_receipts/tree/apps/api-php/src/Http/Controllers/DeliveryReturnController.php	2026-10-13 19:39:54
+@@ -54,8 +54,11 @@
+             'idempotencyKey' => 'required|string',
+         ]);
+ 
++        // P28b — optional receiving godown (defaults server-side to the trip's own godown).
++        $godown = isset($raw['receivingGodownId']) && is_string($raw['receivingGodownId']) ? $raw['receivingGodownId'] : null;
++
+         Response::json(DeliveryReturnService::receiveReturn(
+-            $params['id'], (string) $data['reason'], $raw['items'] ?? null, (string) $data['idempotencyKey']
++            $params['id'], (string) $data['reason'], $raw['items'] ?? null, (string) $data['idempotencyKey'], $godown
+         ));
+     }
+ }

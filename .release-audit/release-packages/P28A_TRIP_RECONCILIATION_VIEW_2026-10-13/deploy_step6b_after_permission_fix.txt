@@ -1,0 +1,11 @@
+backend mode fix at 06:27:48Z
+644 src/Domain/TripStockReconciliationService.php
+644 src/Http/Controllers/TripStockReconciliationController.php
+644 src/Domain/DeliveryReconciliationService.php
+644 src/Domain/DeliveryReturnService.php
+644 src/Domain/VehiclePlanService.php
+644 src/routes.php
+0
+PASS  existing return records unchanged (0 of 0)
+----
+SERVER CHECK: ALL PASS

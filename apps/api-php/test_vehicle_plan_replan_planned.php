@@ -18,6 +18,7 @@
  */
 
 require __DIR__ . '/test_vehicle_plan_release_bootstrap.php';
+require_once __DIR__ . '/test_p28b_receive_helper.php';
 
 use App\Core\Database;
 use App\Core\HttpException;
@@ -102,6 +103,7 @@ function rvpReleasedFixture(string $suffix, string $qty = '10.000', string $deli
 
     drcSetAdmin();
     rfrCompletePlan($dispatch['planId']);
+    p28bReceiveExpectedReturns($dispatch['planId']); // P28b, D2: receive never-attempted goods before re-planning
     VehiclePlanService::releaseForReplan($dispatch['planId'], $fixture['orderId'], 'Test release for 7E3E1 fixture', Uuid::v4());
 
     return [
@@ -168,9 +170,13 @@ check('A. first-time-only plan unchanged -- APPROVED/PACKED members transition e
     $f2 = drcSeedOrderWithItems('a2', [['productName' => 'A2', 'quantity' => '3.000', 'weightPerUnit' => '1.000']]);
     Database::update('orders', ['status' => 'PACKED'], 'id = :id', ['id' => $f2['orderId']]);
 
+    // P35 — a new member must be PACKED, so the APPROVED member is the pre-P35 shape: added while packable, then left
+    // APPROVED as plans saved before P35 hold it. Such existing plans must still reach PLANNED.
+    Database::update('orders', ['status' => 'PACKED'], 'id = :id', ['id' => $f1['orderId']]);
     $plan = vpoiCreatePlan();
     VehiclePlanService::addOrder($plan['id'], $f1['orderId']);
     VehiclePlanService::addOrder($plan['id'], $f2['orderId']);
+    Database::update('orders', ['status' => 'APPROVED'], 'id = :id', ['id' => $f1['orderId']]);
 
     $result = VehiclePlanService::transitionToPlanned($plan['id']);
     assertSame('PLANNED', $result['status'], 'plan reaches PLANNED');

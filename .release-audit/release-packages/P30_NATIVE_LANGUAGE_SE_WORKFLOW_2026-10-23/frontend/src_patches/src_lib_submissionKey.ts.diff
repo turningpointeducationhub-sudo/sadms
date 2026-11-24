@@ -1,0 +1,89 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P32_today_bookings_cards/tree/apps/web/src/lib/submissionKey.ts	2026-10-23 14:23:17
++++ src/lib/submissionKey.ts	2026-10-25 18:51:44
+@@ -13,6 +13,8 @@
+ 
+ const STORAGE_KEY = 'sadms-submission-keys';
+ const TTL_MS = 6 * 60 * 60 * 1000;
++// P30 — an expired key is remembered (not its content) for a while longer, so a late retry is recognised as one.
++const FORGET_MS = 7 * 24 * 60 * 60 * 1000;
+ 
+ type Entry = { key: string; at: number };
+ 
+@@ -47,26 +49,68 @@
+   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+ }
+ 
+-/** The key for this exact submission: the one already used for it if its outcome is still unconfirmed, else a new one. */
+-export function submissionKeyFor(scope: string, fingerprint: string): string {
++/**
++ * P30 — whose submission it is: company and person. Keys (and drafts) of one sign-in are never used for another in
++ * the same tab.
++ */
++export function submissionOwner(user: { id: string; tenantId: string } | null | undefined): string {
++  return user ? `${user.tenantId}:${user.id}` : '';
++}
++
++/**
++ * P30 — thrown instead of sending when the same submission was tried before but its key has expired: SADMS can no longer
++ * tell whether that earlier try was saved. It is thrown on EVERY attempt (a repeated tap is not a confirmation) until the
++ * person explicitly chooses, after checking the list, to save it as new — `startNewSubmission`.
++ */
++export class StaleSubmissionError extends Error {
++  constructor() {
++    super('stale submission key');
++    this.name = 'StaleSubmissionError';
++  }
++}
++
++/**
++ * The key for this exact submission. While its outcome is unconfirmed, every retry gets the SAME key back, and each use
++ * moves its expiry forward (the key itself never changes), so it lasts as long as the draft saved with the same tap. A
++ * new key is made only for a submission never tried before (or confirmed and cleared). Throws StaleSubmissionError when
++ * an earlier unconfirmed try of this submission was last used longer ago than the key lifetime.
++ */
++export function submissionKeyFor(scope: string, fingerprint: string, owner: string): string {
+   const now = Date.now();
+-  const entries = Object.fromEntries(Object.entries(read()).filter(([, e]) => now - e.at < TTL_MS));
+-  const id = `${scope}|${fingerprint}`;
+-  const entry = entries[id] ?? { key: newKey(), at: now };
+-  entries[id] = entry;
++  const entries = Object.fromEntries(Object.entries(read()).filter(([, e]) => now - e.at < FORGET_MS));
++  const id = `${scope}|${owner}|${fingerprint}`;
++  const held = entries[id];
++  if (held && now - held.at >= TTL_MS) {
++    write(entries);
++    throw new StaleSubmissionError();
++  }
++  entries[id] = { key: held ? held.key : newKey(), at: now };
+   write(entries);
+ 
+-  return entry.key;
++  return entries[id].key;
+ }
+ 
+ /**
++ * P30 — the person checked the list after a StaleSubmissionError and chose to save this as a new submission: the expired
++ * key is replaced by a new one (returned). Only ever called from that explicit choice.
++ */
++export function startNewSubmission(scope: string, fingerprint: string, owner: string): string {
++  const entries = read();
++  const id = `${scope}|${owner}|${fingerprint}`;
++  entries[id] = { key: newKey(), at: Date.now() };
++  write(entries);
++
++  return entries[id].key;
++}
++
++/**
+  * The server confirmed this submission (created or already there), or refused its key as belonging to a different
+  * submission (409 SUBMISSION_KEY_REUSED — e.g. the saved order was changed since): either way its key is done with, so the
+  * next attempt starts a new submission instead of meeting the same refusal again.
+  */
+-export function clearSubmissionKey(scope: string, fingerprint: string): void {
++export function clearSubmissionKey(scope: string, fingerprint: string, owner: string): void {
+   const entries = read();
+-  delete entries[`${scope}|${fingerprint}`];
++  delete entries[`${scope}|${owner}|${fingerprint}`];
+   write(entries);
+ }
+ 

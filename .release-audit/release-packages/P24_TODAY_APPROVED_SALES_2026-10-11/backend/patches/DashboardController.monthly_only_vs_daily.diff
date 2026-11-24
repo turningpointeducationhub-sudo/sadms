@@ -1,0 +1,129 @@
+--- snapshots/DashboardController.daily_only.php	2026-10-11 14:54:00
++++ snapshots/DashboardController.daily_monthly.php	2026-10-11 15:42:52
+@@ -25,6 +25,53 @@
+     private function scope(string $alias = 'o'): array
+     {
+         return Auth::orderScope($alias);
++    }
++
++    /**
++     * The instant the dashboard treats as "now". Always the real clock in production: nothing in src/ sets this; only
++     * the test router pins it (through reflection) to rehearse IST midnights at month ends, December–January and
++     * February in leap years.
++     */
++    private static ?\DateTimeImmutable $now = null;
++
++    private static function businessNow(): \DateTimeImmutable
++    {
++        return (self::$now ?? new \DateTimeImmutable('now'))->setTimezone(new \DateTimeZone(Clock::BUSINESS_TZ));
++    }
++
++    /** 00:00 IST at the start of business date $date ('Y-m-d'), as the UTC value stored timestamps are compared with. */
++    private static function istStartUtc(string $date): string
++    {
++        return (new \DateTimeImmutable($date . ' 00:00:00', new \DateTimeZone(Clock::BUSINESS_TZ)))
++            ->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
++    }
++
++    /**
++     * The summary's date windows (P24, 2026-10-11): Asia/Kolkata business boundaries converted to UTC, each a
++     * half-open range [start, next period's start) on the raw column. order_date and approved_at are stored in UTC, so
++     * comparing them with a bare 'Y-m-01' put every month boundary at 05:30 IST; anything between 00:00 and 05:30 IST
++     * on the 1st fell into the previous month.
++     *
++     * Month arithmetic runs from the 1st ('first day of …'), never from today: Clock::monthStart('-1 month') on the
++     * 31st (or 29–31 March) overflows into the CURRENT month, which made the month-on-month comparison measure the
++     * month against itself. The comparable slice of last month is unchanged in meaning: its first N days, N = today's
++     * day of the month, capped at last month's length.
++     *
++     * @return array{today: array{0:string,1:string}, month: array{0:string,1:string}, prevSlice: array{0:string,1:string}}
++     */
++    public static function windows(\DateTimeImmutable $now): array
++    {
++        $ist = $now->setTimezone(new \DateTimeZone(Clock::BUSINESS_TZ));
++        $date = static fn (string $modify): string => $ist->modify($modify)->format('Y-m-d');
++        $prevFirst = new \DateTimeImmutable($date('first day of last month'), new \DateTimeZone('UTC'));
++        $prevSliceDays = min((int) $ist->format('j'), (int) $prevFirst->format('t'));
++
++        return [
++            'today' => [self::istStartUtc($ist->format('Y-m-d')), self::istStartUtc($date('+1 day'))],
++            'month' => [self::istStartUtc($date('first day of this month')), self::istStartUtc($date('first day of next month'))],
++            'prevSlice' => [self::istStartUtc($prevFirst->format('Y-m-d')),
++                self::istStartUtc($prevFirst->modify("+$prevSliceDays days")->format('Y-m-d'))],
++        ];
+     }
+ 
+     public function summary(Request $request): never
+@@ -38,27 +85,18 @@
+         /*
+          * Today is the IST business day, as a UTC range (P24, 2026-10-11). order_date is stored in UTC, so the old
+          * `DATE(o.order_date) = <IST date>` test put the day boundary at 05:30 IST: anything placed between 00:00 and
+-         * 05:30 IST fell outside "today" all day, and after midnight the whole day read 0. A half-open range on the raw
+-         * column also keeps ix_orders_exec / ix_orders_date usable.
++         * 05:30 IST fell outside "today" all day, and after midnight the whole day read 0. Months: see windows().
++         * Half-open ranges on the raw columns also keep ix_orders_exec / ix_orders_date / ix_orders_approved usable.
+          */
+-        $istDay = new \DateTimeImmutable(Clock::businessDate() . ' 00:00:00', new \DateTimeZone(Clock::BUSINESS_TZ));
+-        $utc = new \DateTimeZone('UTC');
+-        $todayRange = [
+-            'ds' => $istDay->setTimezone($utc)->format('Y-m-d H:i:s'),
+-            'de' => $istDay->modify('+1 day')->setTimezone($utc)->format('Y-m-d H:i:s'),
+-        ];
++        $w = self::windows(self::businessNow());
++        $todayRange = ['ds' => $w['today'][0], 'de' => $w['today'][1]];
++        [$monthStart, $nextMonth] = $w['month'];
+ 
+-        $monthStart = Clock::monthStart();
+-        $nextMonth = Clock::monthStart('+1 month');
+-
+         // The comparable slice of last month. Month-to-date has to be compared
+         // against month-to-date: measuring two days of trade against a full
+         // previous month renders a -99% crash arrow on the 2nd of every month,
+         // which is true and useless.
+-        $daysElapsed = (int) Clock::businessDate('j');
+-        $prevStart = Clock::monthStart('-1 month');
+-        $prevDays = (int) date('t', strtotime($prevStart));
+-        $prevEnd = date('Y-m-d', strtotime($prevStart . ' +' . min($daysElapsed, $prevDays) . ' days'));
++        [$prevStart, $prevEnd] = $w['prevSlice'];
+ 
+         $agg = static fn (string $where, array $extra = []) => Database::selectOne(
+             "SELECT COUNT(*) AS orders,
+@@ -295,17 +333,25 @@
+         $days = max(7, min(365, (int) $request->query('days', 30)));
+         [$scope, $scopeParams] = $this->scope();
+ 
++        /*
++         * IST business days (P24, 2026-10-11): the window is [00:00 IST of the first day, 00:00 IST tomorrow) in UTC,
++         * and each order is bucketed by its IST date — the same CONVERT_TZ-with-offset form IncentiveEngine uses. The
++         * old UTC CURDATE()/DATE(order_date) plotted 00:00–05:30 IST orders on the previous day.
++         */
++        $now = self::businessNow();
+         $rows = Database::select(
+-            "SELECT DATE(o.order_date) AS day,
++            "SELECT DATE(CONVERT_TZ(o.order_date, '+00:00', '" . Clock::BUSINESS_OFFSET . "')) AS day,
+                     COUNT(*) AS orders,
+                     COALESCE(SUM(o.total_amount),0) AS revenue,
+                     COALESCE(SUM(o.total_weight_kg),0) AS weight
+                FROM orders o
+               WHERE o.tenant_id = :t AND o.deleted_at IS NULL
+                 AND o.status NOT IN ('CANCELLED','REJECTED')
+-                AND o.order_date >= DATE_SUB(CURDATE(), INTERVAL :d DAY) $scope
+-              GROUP BY DATE(o.order_date) ORDER BY day ASC",
+-            ['t' => Auth::tenantId(), 'd' => $days - 1] + $scopeParams
++                AND o.order_date >= :a AND o.order_date < :b $scope
++              GROUP BY day ORDER BY day ASC",
++            ['t' => Auth::tenantId(),
++             'a' => self::istStartUtc($now->modify('-' . ($days - 1) . ' days')->format('Y-m-d')),
++             'b' => self::istStartUtc($now->modify('+1 day')->format('Y-m-d'))] + $scopeParams
+         );
+ 
+         $byDay = [];
+@@ -317,7 +363,7 @@
+         // silently compresses quiet periods and misrepresents the trend.
+         $series = [];
+         for ($i = $days - 1; $i >= 0; $i--) {
+-            $date = date('Y-m-d', strtotime("-$i days"));
++            $date = $now->modify("-$i days")->format('Y-m-d');
+             $row = $byDay[$date] ?? null;
+ 
+             $series[] = [

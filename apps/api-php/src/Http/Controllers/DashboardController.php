@@ -27,6 +27,53 @@ final class DashboardController
         return Auth::orderScope($alias);
     }
 
+    /**
+     * The instant the dashboard treats as "now". Always the real clock in production: nothing in src/ sets this; only
+     * the test router pins it (through reflection) to rehearse IST midnights at month ends, December–January and
+     * February in leap years.
+     */
+    private static ?\DateTimeImmutable $now = null;
+
+    private static function businessNow(): \DateTimeImmutable
+    {
+        return (self::$now ?? new \DateTimeImmutable('now'))->setTimezone(new \DateTimeZone(Clock::BUSINESS_TZ));
+    }
+
+    /** 00:00 IST at the start of business date $date ('Y-m-d'), as the UTC value stored timestamps are compared with. */
+    private static function istStartUtc(string $date): string
+    {
+        return (new \DateTimeImmutable($date . ' 00:00:00', new \DateTimeZone(Clock::BUSINESS_TZ)))
+            ->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+    }
+
+    /**
+     * The summary's date windows (P24, 2026-10-11): Asia/Kolkata business boundaries converted to UTC, each a
+     * half-open range [start, next period's start) on the raw column. order_date and approved_at are stored in UTC, so
+     * comparing them with a bare 'Y-m-01' put every month boundary at 05:30 IST; anything between 00:00 and 05:30 IST
+     * on the 1st fell into the previous month.
+     *
+     * Month arithmetic runs from the 1st ('first day of …'), never from today: Clock::monthStart('-1 month') on the
+     * 31st (or 29–31 March) overflows into the CURRENT month, which made the month-on-month comparison measure the
+     * month against itself. The comparable slice of last month is unchanged in meaning: its first N days, N = today's
+     * day of the month, capped at last month's length.
+     *
+     * @return array{today: array{0:string,1:string}, month: array{0:string,1:string}, prevSlice: array{0:string,1:string}}
+     */
+    public static function windows(\DateTimeImmutable $now): array
+    {
+        $ist = $now->setTimezone(new \DateTimeZone(Clock::BUSINESS_TZ));
+        $date = static fn (string $modify): string => $ist->modify($modify)->format('Y-m-d');
+        $prevFirst = new \DateTimeImmutable($date('first day of last month'), new \DateTimeZone('UTC'));
+        $prevSliceDays = min((int) $ist->format('j'), (int) $prevFirst->format('t'));
+
+        return [
+            'today' => [self::istStartUtc($ist->format('Y-m-d')), self::istStartUtc($date('+1 day'))],
+            'month' => [self::istStartUtc($date('first day of this month')), self::istStartUtc($date('first day of next month'))],
+            'prevSlice' => [self::istStartUtc($prevFirst->format('Y-m-d')),
+                self::istStartUtc($prevFirst->modify("+$prevSliceDays days")->format('Y-m-d'))],
+        ];
+    }
+
     public function summary(Request $request): never
     {
         [$scope, $scopeParams] = $this->scope();
@@ -35,18 +82,21 @@ final class DashboardController
 
         $fulfilled = "'" . implode("','", OrderStatus::FULFILLED) . "'";
 
-        $today = Clock::businessDate();
-        $monthStart = Clock::monthStart();
-        $nextMonth = Clock::monthStart('+1 month');
+        /*
+         * Today is the IST business day, as a UTC range (P24, 2026-10-11). order_date is stored in UTC, so the old
+         * `DATE(o.order_date) = <IST date>` test put the day boundary at 05:30 IST: anything placed between 00:00 and
+         * 05:30 IST fell outside "today" all day, and after midnight the whole day read 0. Months: see windows().
+         * Half-open ranges on the raw columns also keep ix_orders_exec / ix_orders_date / ix_orders_approved usable.
+         */
+        $w = self::windows(self::businessNow());
+        $todayRange = ['ds' => $w['today'][0], 'de' => $w['today'][1]];
+        [$monthStart, $nextMonth] = $w['month'];
 
         // The comparable slice of last month. Month-to-date has to be compared
         // against month-to-date: measuring two days of trade against a full
         // previous month renders a -99% crash arrow on the 2nd of every month,
         // which is true and useless.
-        $daysElapsed = (int) Clock::businessDate('j');
-        $prevStart = Clock::monthStart('-1 month');
-        $prevDays = (int) date('t', strtotime($prevStart));
-        $prevEnd = date('Y-m-d', strtotime($prevStart . ' +' . min($daysElapsed, $prevDays) . ' days'));
+        [$prevStart, $prevEnd] = $w['prevSlice'];
 
         $agg = static fn (string $where, array $extra = []) => Database::selectOne(
             "SELECT COUNT(*) AS orders,
@@ -58,7 +108,7 @@ final class DashboardController
             $extra
         );
 
-        $todaySales = $agg("AND o.status IN ($fulfilled) AND DATE(o.order_date) = :d $scope", $p + ['d' => $today]);
+        $todaySales = $agg("AND o.status IN ($fulfilled) AND o.order_date >= :ds AND o.order_date < :de $scope", $p + $todayRange);
         $monthSales = $agg("AND o.status IN ($fulfilled) AND o.order_date >= :a AND o.order_date < :b $scope",
             $p + ['a' => $monthStart, 'b' => $nextMonth]);
         $prevSales = $agg("AND o.status IN ($fulfilled) AND o.order_date >= :a AND o.order_date < :b $scope",
@@ -68,7 +118,80 @@ final class DashboardController
         $count = static fn (string $where, array $extra = []) => (int) Database::scalar(
             "SELECT COUNT(*) FROM orders o WHERE o.tenant_id = :t AND o.deleted_at IS NULL $where", $extra);
 
-        $todayOrders = $count("AND DATE(o.order_date) = :d $scope", $p + ['d' => $today]);
+        $todayOrders = $count("AND o.order_date >= :ds AND o.order_date < :de $scope", $p + $todayRange);
+
+        /*
+         * Today's Approved Sales (P24) — executive only. Orders this executive PLACED today (IST) that the office has
+         * approved, at their stored total. Attribution is the recorded creator, placed_by_user_id, within the caller's
+         * tenant — and nothing else: no territory test. A shop moved to another executive, or an order whose
+         * sales_executive_id was later cleared (fk_orders_exec ON DELETE SET NULL), stays credited to whoever placed
+         * it; admin-created and retailer-placed orders for the executive's shops were not placed by them and do not
+         * count. It returns only a count and a sum of the caller's own orders; access to order details and retailers
+         * is unchanged (OrderController / Auth::orderScope). Approval is the PENDING -> APPROVED transition
+         * (SUPER_ADMIN only) and every later status is reachable only through it, so FULFILLED means "approved and not
+         * since cancelled": packing, dispatch and delivery keep the order counted once; rejected and cancelled drop
+         * out. No join, so invoices, payments and delivery attempts cannot repeat a row. Approved order value, not
+         * invoiced or collected money.
+         */
+        $todayApproved = null;
+        if (Auth::role() === 'SALES_EXECUTIVE') {
+            $row = Database::selectOne(
+                "SELECT COUNT(*) AS n, COALESCE(SUM(o.total_amount),0) AS value
+                   FROM orders o
+                  WHERE o.tenant_id = :t AND o.deleted_at IS NULL AND o.placed_by_user_id = :placer
+                    AND o.status IN ($fulfilled) AND o.order_date >= :ds AND o.order_date < :de",
+                ['t' => $tenant, 'placer' => Auth::id()] + $todayRange
+            );
+            $todayApproved = ['orders' => (int) $row['n'], 'value' => (float) $row['value']];
+        }
+
+        /*
+         * Today's Bookings (P32) — SUPER_ADMIN (all salespeople; P43 adds the executive's own, below). Every order a salesperson booked today (IST business day) — any
+         * salesperson, active or not (OrderController::SALESPERSON_BOOKING_SQL; admin- and retailer-placed orders are
+         * excluded) — in every status (cancelled and rejected included: bookings taken, not completed sales), counted
+         * once at its saved total_amount (the order's grand total after discount, tax and round-off — not current
+         * prices, invoice or payments). The day is order_date, the creation instant (DEFAULT CURRENT_TIMESTAMP(3), UTC,
+         * never rewritten), so an older order approved or delivered today does not count. The WHERE clause and the
+         * retailers join are exactly GET /orders?bookedOn=<date>&bookedBy=SALES_EXECUTIVE, which the cards open.
+         */
+        $todayBookings = null;
+        if (Auth::role() === 'SUPER_ADMIN') {
+            $bookedOn = self::businessNow()->format('Y-m-d');
+            [$bs, $be] = Clock::businessDayRangeUtc($bookedOn);
+            $row = Database::selectOne(
+                'SELECT COUNT(*) AS n, COALESCE(SUM(o.total_amount),0) AS value
+                   FROM orders o
+                   JOIN retailers r ON r.id = o.retailer_id
+                  WHERE o.tenant_id = :t AND o.deleted_at IS NULL AND o.order_date >= :bs AND o.order_date < :be
+                    AND ' . OrderController::SALESPERSON_BOOKING_SQL,
+                ['t' => $tenant, 'bs' => $bs, 'be' => $be]
+            );
+            $todayBookings = ['date' => $bookedOn, 'orders' => (int) $row['n'], 'value' => (float) $row['value']];
+        } elseif (Auth::role() === 'SALES_EXECUTIVE') {
+            /*
+             * P43 — the same two figures for a SALES_EXECUTIVE, limited to the orders THEY booked: the P32 rule
+             * (SALESPERSON_BOOKING_SQL), the same IST day on order_date, every status, SUM(total_amount) — plus
+             * placed_by_user_id = the signed-in user. The user id and company come from the session (Auth), never
+             * from the request, so no parameter can select another executive or company. Attribution is the recorded
+             * creator, as in P24 — not retailer assignment or sales_executive_id — so another person's order for the
+             * executive's shop is not counted, and a shop moved to someone else keeps its past bookings with whoever
+             * booked them. No join: one row per order, so nothing can be counted twice. Only the order's own
+             * submission creates a row (submission keys make a retried request return the saved order), so a saved
+             * order whose response was lost counts once and an unsent draft does not exist on the server.
+             */
+            $bookedOn = self::businessNow()->format('Y-m-d');
+            [$bs, $be] = Clock::businessDayRangeUtc($bookedOn);
+            $row = Database::selectOne(
+                'SELECT COUNT(*) AS n, COALESCE(SUM(o.total_amount),0) AS value
+                   FROM orders o
+                  WHERE o.tenant_id = :t AND o.deleted_at IS NULL AND o.placed_by_user_id = :placer
+                    AND o.order_date >= :bs AND o.order_date < :be
+                    AND ' . OrderController::SALESPERSON_BOOKING_SQL,
+                ['t' => $tenant, 'placer' => Auth::id(), 'bs' => $bs, 'be' => $be]
+            );
+            $todayBookings = ['date' => $bookedOn, 'orders' => (int) $row['n'], 'value' => (float) $row['value']];
+        }
+
         $monthOrders = $count("AND o.order_date >= :a AND o.order_date < :b $scope",
             $p + ['a' => $monthStart, 'b' => $nextMonth]);
 
@@ -102,6 +225,10 @@ final class DashboardController
                 'weightKg' => (float) $todaySales['weight'],
                 'units' => (float) $todaySales['units'],
             ],
+            // P24: null for every role except SALES_EXECUTIVE.
+            'todayApproved' => $todayApproved,
+            // P32/P43: SUPER_ADMIN = all salespeople; SALES_EXECUTIVE = own bookings only; null otherwise.
+            'todayBookings' => $todayBookings,
             'month' => [
                 'ordersReceived' => $monthOrders,
                 'ordersBilled' => (int) $monthSales['orders'],
@@ -167,22 +294,28 @@ final class DashboardController
     public function myOrders(Request $request): never
     {
         $retailerId = Auth::retailerId() ?? '__none__';
+        // P24: every read below is restricted to the signed-in retailer AND the caller's tenant (defence in depth —
+        // retailer ids are UUIDs, so the figures for a real retailer are unchanged).
+        $tenantId = Auth::tenantId();
         $fulfilled = "'" . implode("','", OrderStatus::FULFILLED) . "'";
 
         $byStatus = [];
         foreach (Database::select(
-            'SELECT status, COUNT(*) AS n FROM orders WHERE retailer_id = :r AND deleted_at IS NULL GROUP BY status',
-            ['r' => $retailerId]) as $row) {
+            'SELECT status, COUNT(*) AS n FROM orders WHERE tenant_id = :t AND retailer_id = :r AND deleted_at IS NULL GROUP BY status',
+            ['t' => $tenantId, 'r' => $retailerId]) as $row) {
             $byStatus[$row['status']] = (int) $row['n'];
         }
 
         $agg = static fn (string $where, array $p) => Database::selectOne(
             "SELECT COUNT(*) AS orders, COALESCE(SUM(total_amount),0) AS spend,
                     COALESCE(SUM(total_weight_kg),0) AS weight
-               FROM orders WHERE retailer_id = :r AND deleted_at IS NULL AND status IN ($fulfilled) $where", $p);
+               FROM orders WHERE tenant_id = :t AND retailer_id = :r AND deleted_at IS NULL AND status IN ($fulfilled) $where", $p);
 
-        $month = $agg('AND order_date >= :a', ['r' => $retailerId, 'a' => Clock::monthStart()]);
-        $lifetime = $agg('', ['r' => $retailerId]);
+        // This IST month as a UTC range [00:00 IST on the 1st, 00:00 IST on the next 1st) (P24, see windows()); the old
+        // bare 'Y-m-01' started the month at 05:30 IST. Statuses, amounts and ownership are unchanged.
+        [$monthStart, $nextMonth] = self::windows(self::businessNow())['month'];
+        $month = $agg('AND order_date >= :a AND order_date < :b', ['t' => $tenantId, 'r' => $retailerId, 'a' => $monthStart, 'b' => $nextMonth]);
+        $lifetime = $agg('', ['t' => $tenantId, 'r' => $retailerId]);
 
         $shop = Database::selectOne(
             'SELECT r.shop_name, r.code, r.credit_limit, r.outstanding_amount,
@@ -190,7 +323,7 @@ final class DashboardController
                FROM retailers r
                LEFT JOIN sales_executives se ON se.id = r.sales_executive_id
                LEFT JOIN users u ON u.id = se.user_id
-              WHERE r.id = :r', ['r' => $retailerId]
+              WHERE r.id = :r AND r.tenant_id = :t', ['r' => $retailerId, 't' => $tenantId]
         ) ?? [];
 
         $inFlight = array_sum(array_map(
@@ -249,9 +382,9 @@ final class DashboardController
             ], Database::select(
                 'SELECT o.*, i.invoice_number FROM orders o
                    LEFT JOIN invoices i ON i.order_id = o.id
-                  WHERE o.retailer_id = :r AND o.deleted_at IS NULL
+                  WHERE o.tenant_id = :t AND o.retailer_id = :r AND o.deleted_at IS NULL
                   ORDER BY o.order_date DESC LIMIT 10',
-                ['r' => $retailerId])),
+                ['t' => $tenantId, 'r' => $retailerId])),
         ]);
     }
 
@@ -260,17 +393,25 @@ final class DashboardController
         $days = max(7, min(365, (int) $request->query('days', 30)));
         [$scope, $scopeParams] = $this->scope();
 
+        /*
+         * IST business days (P24, 2026-10-11): the window is [00:00 IST of the first day, 00:00 IST tomorrow) in UTC,
+         * and each order is bucketed by its IST date — the same CONVERT_TZ-with-offset form IncentiveEngine uses. The
+         * old UTC CURDATE()/DATE(order_date) plotted 00:00–05:30 IST orders on the previous day.
+         */
+        $now = self::businessNow();
         $rows = Database::select(
-            "SELECT DATE(o.order_date) AS day,
+            "SELECT DATE(CONVERT_TZ(o.order_date, '+00:00', '" . Clock::BUSINESS_OFFSET . "')) AS day,
                     COUNT(*) AS orders,
                     COALESCE(SUM(o.total_amount),0) AS revenue,
                     COALESCE(SUM(o.total_weight_kg),0) AS weight
                FROM orders o
               WHERE o.tenant_id = :t AND o.deleted_at IS NULL
                 AND o.status NOT IN ('CANCELLED','REJECTED')
-                AND o.order_date >= DATE_SUB(CURDATE(), INTERVAL :d DAY) $scope
-              GROUP BY DATE(o.order_date) ORDER BY day ASC",
-            ['t' => Auth::tenantId(), 'd' => $days - 1] + $scopeParams
+                AND o.order_date >= :a AND o.order_date < :b $scope
+              GROUP BY day ORDER BY day ASC",
+            ['t' => Auth::tenantId(),
+             'a' => self::istStartUtc($now->modify('-' . ($days - 1) . ' days')->format('Y-m-d')),
+             'b' => self::istStartUtc($now->modify('+1 day')->format('Y-m-d'))] + $scopeParams
         );
 
         $byDay = [];
@@ -282,7 +423,7 @@ final class DashboardController
         // silently compresses quiet periods and misrepresents the trend.
         $series = [];
         for ($i = $days - 1; $i >= 0; $i--) {
-            $date = date('Y-m-d', strtotime("-$i days"));
+            $date = $now->modify("-$i days")->format('Y-m-d');
             $row = $byDay[$date] ?? null;
 
             $series[] = [
@@ -301,14 +442,18 @@ final class DashboardController
         $limit = max(3, min(20, (int) $request->query('limit', 5)));
         [$scope, $scopeParams] = $this->scope();
         $fulfilled = "'" . implode("','", OrderStatus::FULFILLED) . "'";
-        $p = ['t' => Auth::tenantId(), 'a' => Clock::monthStart()] + $scopeParams;
+        // This IST month as a UTC range [00:00 IST on the 1st, 00:00 IST on the next 1st) — the same window as Monthly
+        // Sale (P24, see windows()); the old bare 'Y-m-01' started the month at 05:30 IST. Only the dates changed:
+        // scope, statuses, amounts and ranking are as before.
+        [$monthStart, $nextMonth] = self::windows(self::businessNow())['month'];
+        $p = ['t' => Auth::tenantId(), 'a' => $monthStart, 'b' => $nextMonth] + $scopeParams;
 
         $topProducts = Database::select(
             "SELECT oi.product_id, oi.product_name, oi.sku,
                     SUM(oi.quantity) AS quantity, SUM(oi.weight_kg) AS weight, SUM(oi.line_total) AS revenue
                FROM order_items oi JOIN orders o ON o.id = oi.order_id
               WHERE o.tenant_id = :t AND o.deleted_at IS NULL AND o.status IN ($fulfilled)
-                AND o.order_date >= :a $scope
+                AND o.order_date >= :a AND o.order_date < :b $scope
               GROUP BY oi.product_id, oi.product_name, oi.sku
               ORDER BY revenue DESC LIMIT $limit", $p);
 
@@ -317,7 +462,7 @@ final class DashboardController
                     SUM(o.total_amount) AS revenue, SUM(o.total_weight_kg) AS weight
                FROM orders o JOIN retailers r ON r.id = o.retailer_id
               WHERE o.tenant_id = :t AND o.deleted_at IS NULL AND o.status IN ($fulfilled)
-                AND o.order_date >= :a $scope
+                AND o.order_date >= :a AND o.order_date < :b $scope
               GROUP BY o.retailer_id, r.shop_name, r.code
               ORDER BY revenue DESC LIMIT $limit", $p);
 
@@ -328,13 +473,13 @@ final class DashboardController
                JOIN sales_executives se ON se.id = o.sales_executive_id
                JOIN users u ON u.id = se.user_id
               WHERE o.tenant_id = :t AND o.deleted_at IS NULL AND o.status IN ($fulfilled)
-                AND o.order_date >= :a
+                AND o.order_date >= :a AND o.order_date < :b
               GROUP BY o.sales_executive_id, u.name, se.employee_code
-              ORDER BY weight DESC LIMIT $limit", ['t' => Auth::tenantId(), 'a' => Clock::monthStart()]);
+              ORDER BY weight DESC LIMIT $limit", ['t' => Auth::tenantId(), 'a' => $monthStart, 'b' => $nextMonth]);
 
         $statusBreakdown = Database::select(
             "SELECT o.status, COUNT(*) AS n FROM orders o
-              WHERE o.tenant_id = :t AND o.deleted_at IS NULL AND o.order_date >= :a $scope
+              WHERE o.tenant_id = :t AND o.deleted_at IS NULL AND o.order_date >= :a AND o.order_date < :b $scope
               GROUP BY o.status", $p);
 
         Response::json([

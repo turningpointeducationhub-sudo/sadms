@@ -1,0 +1,214 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28b1_trip_product_status_label/tree/apps/api-php/src/Http/Controllers/TripStockReconciliationController.php	2026-10-15 19:09:47
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28c_shortage_loss_signoff/tree/apps/api-php/src/Http/Controllers/TripStockReconciliationController.php	2026-10-19 10:10:03
+@@ -46,6 +46,27 @@
+         Response::json(['receipt' => $result] + TripStockReconciliationService::forPlan($params['id']));
+     }
+ 
++    /**
++     * P28c — trip-reconciliation actions after receipt. Each responds with its result and the refreshed trip read model.
++     * Rules, locks, retry protection and pause handling: TripReconciliationActionsService.
++     */
++    public function declareShortage(Request $request, array $params): never { $this->act($params, fn () => \App\Domain\TripReconciliationActionsService::declareShortage($params['id'], $request->all())); }
++    public function withdrawShortage(Request $request, array $params): never { $this->act($params, fn () => \App\Domain\TripReconciliationActionsService::withdrawShortage($params['id'], $params['shortageId'], $request->all())); }
++    public function approveLoss(Request $request, array $params): never { $this->act($params, fn () => \App\Domain\TripReconciliationActionsService::approveLoss($params['id'], $request->all())); }
++    public function damagedDecision(Request $request, array $params): never { $this->act($params, fn () => \App\Domain\TripReconciliationActionsService::decideDamaged($params['id'], $request->all())); }
++    public function recovery(Request $request, array $params): never { $this->act($params, fn () => \App\Domain\TripReconciliationActionsService::recoverLoss($params['id'], $request->all())); }
++    public function correction(Request $request, array $params): never { $this->act($params, fn () => \App\Domain\TripReconciliationActionsService::correct($params['id'], $request->all())); }
++    public function signOff(Request $request, array $params): never { $this->act($params, fn () => \App\Domain\TripReconciliationActionsService::signOff($params['id'], $request->all())); }
++    public function reopen(Request $request, array $params): never { $this->act($params, fn () => \App\Domain\TripReconciliationActionsService::reopen($params['id'], $request->all())); }
++
++    private function act(array $params, callable $action): never
++    {
++        Auth::requireRole('SUPER_ADMIN');
++        $result = $action();
++
++        Response::json(['result' => $result] + TripStockReconciliationService::forPlan($params['id']));
++    }
++
+     public function export(Request $request, array $params): never
+     {
+         Auth::requireRole('SUPER_ADMIN');
+@@ -72,17 +93,19 @@
+         $s->setTitle('Product Summary');
+         self::title($s, $data);
+         $cols = ['Product', 'SKU', 'Unit', 'Planned', 'Delivered', 'Not Accepted (attempts)', 'Expected Back — Not Attempted (recorded)',
+-            'Restocked', 'Damaged (held, not in stock)', 'Written Off', 'Resolved (legacy, no detail)', 'Pending Return',
++            'Restocked', 'Damaged: awaiting decision', 'Damaged: disposed', 'Damaged: back to stock after inspection', 'Lost (approved)',
++            'Recovered after loss', 'Net lost', 'Missing — under investigation', 'Awaiting Return', 'Resolved (legacy, no detail)',
+             'Not Attempted (no return record)', 'Cancelled Order Qty', 'Planned Weight (KG, order snapshot)', 'Orders'];
+         self::header($s, 6, $cols);
+         $row = 7;
+         foreach ($data['products'] as $p) {
+             $vals = [$p['productName'], $p['sku'], $p['unit'], $p['plannedQty'], $p['deliveredQty'], $p['notAcceptedQty'],
+-                $p['expectedNotAttemptedQty'], $p['restockedQty'], $p['damagedQty'], $p['writtenOffQty'], $p['legacyResolvedQty'],
+-                $p['pendingReturnQty'], $p['notAttemptedQty'], $p['cancelledOrderQty'], $p['plannedWeightKg'], $p['orderCount']];
++                $p['expectedNotAttemptedQty'], $p['restockedQty'], $p['damagedUndecidedQty'], $p['damagedDisposedQty'], $p['damagedRestockedQty'],
++                $p['lostQty'], $p['recoveredSaleableQty'] + $p['recoveredDamagedQty'], $p['netLostQty'], $p['missingQty'], $p['awaitingReturnQty'],
++                $p['legacyResolvedQty'], $p['notAttemptedQty'], $p['cancelledOrderQty'], $p['plannedWeightKg'], $p['orderCount']];
+             self::put($s, $row, $vals);
+-            self::formatQtyCells($s, $row, 'D', 'N', (int) $p['unitDecimals']);
+-            $s->getStyle("O$row")->getNumberFormat()->setFormatCode('#,##0.000');
++            self::formatQtyCells($s, $row, 'D', 'S', (int) $p['unitDecimals']);
++            $s->getStyle("T$row")->getNumberFormat()->setFormatCode('#,##0.000');
+             $row++;
+         }
+         $row++;
+@@ -91,7 +114,10 @@
+             '"Planned" is the trip plan. Physical loading is not recorded in this version, so no quantity here is a confirmed load.',
+             '"Expected back — not attempted (recorded)": recorded when the trip was completed; receivable like not-accepted goods.',
+             '"Not attempted (no return record)": a calculation for trips still out or completed before trip stock reconciliation; not receivable.',
+-            '"Damaged (held)": physically received, not saleable, not in stock; awaiting a decision.',
++            '"Damaged": physically received, not saleable; it enters saleable stock only when returned after inspection; disposal moves no stock.',
++            '"Missing — under investigation": declared shortage, not written off. "Lost (approved)": approved loss of declared missing goods (quantities only, no money).',
++            '"Recovered after loss" / "Net lost": goods found after an approved loss, recorded separately; the original loss stays as recorded.',
++            '"Resolved": return quantities are accounted for — every not-accepted or never-attempted quantity has a record (restocked, damaged (held) or written off). Damaged (held) goods may still await a separate decision. This is not a reconciliation sign-off.',
+             '"Cancelled order qty": the order was cancelled after dispatch and its quantity was credited back to stock by the cancellation, without a physical receipt.',
+         ] as $note) {
+             $s->setCellValue("A$row", 'Note: ' . $note);
+@@ -103,17 +129,18 @@
+         $s->setTitle('Order Lines');
+         self::title($s, $data);
+         self::header($s, 6, ['Stop', 'Order', 'Order Status', 'Shop', 'Product', 'Unit', 'Planned', 'Planned From', 'Delivered',
+-            'Not Accepted', 'Expected Back (not attempted)', 'Restocked', 'Damaged (held)', 'Written Off', 'Resolved (legacy)', 'Pending Return',
+-            'Not Attempted (no record)', 'State']);
++            'Not Accepted', 'Expected Back (not attempted)', 'Restocked', 'Damaged: awaiting decision', 'Damaged: disposed', 'Damaged: back to stock',
++            'Lost (approved)', 'Recovered after loss', 'Net lost', 'Missing', 'Awaiting Return', 'Resolved (legacy)', 'Not Attempted (no record)', 'State']);
+         $row = 7;
+         foreach ($data['orders'] as $o) {
+             foreach ($o['lines'] as $l) {
+                 self::put($s, $row, [$o['stopSequence'], $o['orderNumber'], $o['orderStatus'], $o['retailerName'], $l['productName'], $l['unit'],
+                     $l['plannedQty'], $l['plannedSource'] === 'TRIP_SNAPSHOT' ? 'Trip snapshot' : 'Order quantity (older plan)',
+-                    $l['deliveredQty'], $l['notAcceptedQty'], $l['expectedNotAttemptedQty'], $l['restockedQty'], $l['damagedQty'], $l['writtenOffQty'],
+-                    $l['legacyResolvedQty'], $l['pendingReturnQty'], $l['notAttemptedQty'], self::stateLabel($l['state'])]);
++                    $l['deliveredQty'], $l['notAcceptedQty'], $l['expectedNotAttemptedQty'], $l['restockedQty'], $l['damagedUndecidedQty'],
++                    $l['damagedDisposedQty'], $l['damagedRestockedQty'], $l['lostQty'], $l['recoveredSaleableQty'] + $l['recoveredDamagedQty'], $l['netLostQty'],
++                    $l['missingQty'], $l['awaitingReturnQty'], $l['legacyResolvedQty'], $l['notAttemptedQty'], self::stateLabel($l['state'])]);
+                 self::formatQtyCells($s, $row, 'G', 'G', (int) $l['unitDecimals']);
+-                self::formatQtyCells($s, $row, 'I', 'Q', (int) $l['unitDecimals']);
++                self::formatQtyCells($s, $row, 'I', 'V', (int) $l['unitDecimals']);
+                 $row++;
+             }
+         }
+@@ -144,7 +171,8 @@
+         $row = 7;
+         foreach ($data['returns'] as $r) {
+             self::put($s, $row, [self::ist($r['createdAt']), $r['orderNumber'], $r['productName'], $r['unit'], $r['returnedQty'],
+-                $r['disposition'] === 'RESTOCK' ? 'Restocked' : ($r['disposition'] === 'DAMAGED_RECEIVED' ? 'Damaged — held' : 'Written off'),
++                $r['disposition'] === 'RESTOCK' ? 'Restocked' : ($r['disposition'] === 'DAMAGED_RECEIVED' ? 'Damaged — held'
++                    : ($r['historicalWriteOff'] ? 'Written off before P28c (no shortage declaration)' : 'Lost (approved)')),
+                 $r['tripReturnExpectationId'] !== null ? 'Never attempted' : 'Not accepted at attempt', $r['receivingGodownName'] ?? '—',
+                 $r['reason'], $r['receivedByUserName'],
+                 $r['reversedAt'] !== null ? self::ist($r['reversedAt']) : '',
+@@ -153,6 +181,51 @@
+             $row++;
+         }
+ 
++        // ---- Sheet 5 (P28c): history — shortages, withdrawals, approved losses, recoveries, damaged decisions, corrections, sign-off
++        $s = $book->createSheet();
++        $s->setTitle('History');
++        self::title($s, $data);
++        self::header($s, 6, ['When (IST)', 'Action', 'Order', 'Quantity', 'Details', 'Reason', 'By', 'Corrected']);
++        $row = 7;
++        $orderNo = [];
++        foreach ($data['orders'] as $o) { $orderNo[$o['orderId']] = $o['orderNumber']; }
++        $events = [];
++        foreach ($data['shortages'] as $sh) {
++            $events[] = [$sh['declaredAt'], 'Shortage declared', $orderNo[$sh['orderId']] ?? '', $sh['declaredQty'],
++                'Driver\'s explanation (told to admin by the driver): ' . $sh['driverExplanation'], $sh['adminReason'], $sh['declaredByName'], ''];
++            foreach ($sh['withdrawals'] as $w) {
++                $events[] = [$w['createdAt'], 'Shortage withdrawn', $orderNo[$sh['orderId']] ?? '', (float) $w['qty'], '', $w['reason'], $w['actorName'], ''];
++            }
++        }
++        foreach ($data['returns'] as $r) {
++            if ($r['disposition'] === 'WRITTEN_OFF' && !$r['historicalWriteOff']) {
++                $events[] = [$r['createdAt'], 'Loss approved', $r['orderNumber'], $r['returnedQty'], 'Quantities only — no stock or money change', $r['reason'],
++                    $r['receivedByUserName'], $r['reversedAt'] !== null ? self::ist($r['reversedAt']) . ' — ' . $r['reversalReason'] : ''];
++            }
++        }
++        foreach ($data['recoveries'] as $r) {
++            $events[] = [$r['createdAt'], 'Recovered after loss', $orderNo[$r['orderId']] ?? '', $r['saleableQty'] + $r['damagedQty'],
++                'saleable ' . $r['saleableQty'] . ', damaged ' . $r['damagedQty'] . ($r['afterRedispatch'] ? ' — after replacement dispatch' : ''), $r['reason'], $r['actorName'],
++                $r['reversedAt'] !== null ? self::ist($r['reversedAt']) . ' — ' . $r['reversalReason'] : ''];
++        }
++        foreach ($data['decisions'] as $d) {
++            $events[] = [$d['createdAt'], $d['decision'] === 'DISPOSED' ? 'Damaged — disposed' : 'Damaged — back to stock after inspection', $orderNo[$d['orderId']] ?? '',
++                $d['qty'], (string) $d['inspectionNote'], $d['reason'], $d['actorName'], $d['reversedAt'] !== null ? self::ist($d['reversedAt']) . ' — ' . $d['reversalReason'] : ''];
++        }
++        foreach ($data['corrections'] as $c) {
++            $events[] = [$c['createdAt'], 'Correction', $orderNo[$c['orderId']] ?? '', (float) $c['stockReducedQty'], 'Entry ' . $c['entryType'], $c['reason'], $c['actorName'], ''];
++        }
++        foreach ($data['reconciliation']['history'] as $h) {
++            $events[] = [$h['createdAt'], $h['action'] === 'SIGN_OFF' ? 'Signed off — physical stock only, not a financial settlement' : 'Reopened', '', null, '', (string) $h['note'], $h['actorName'], ''];
++        }
++        usort($events, static fn (array $a, array $b): int => strcmp((string) $a[0], (string) $b[0]));
++        foreach ($events as $e) {
++            $e[0] = self::ist($e[0]);
++            self::put($s, $row, $e);
++            $s->getStyle("D$row")->getNumberFormat()->setFormatCode('#,##0.###');
++            $row++;
++        }
++
+         // Column widths from the table only: the header row (6) and the rows below it up to the first empty row.
+         // Auto-size also measured the title lines (A1–A4) and the "Note:" lines under the Product Summary table, so
+         // column A became as wide as the longest sentence on every sheet; those lines still show in full, flowing into
+@@ -162,7 +235,7 @@
+             while ($maxRow < $sheet->getHighestRow() && (string) $sheet->getCell('A' . ($maxRow + 1))->getValue() !== '') {
+                 $maxRow++;
+             }
+-            foreach (range(1, 18) as $i) {
++            foreach (range(1, 23) as $i) {
+                 $col = Coordinate::stringFromColumnIndex($i);
+                 $len = 0;
+                 for ($r = 6; $r <= $maxRow; $r++) {
+@@ -181,12 +254,15 @@
+     {
+         return match ($state) {
+             TripStockReconciliationService::LINE_DELIVERED => 'Delivered',
+-            TripStockReconciliationService::LINE_ACCOUNTED => 'Accounted (returned / written off)',
++            // P28c (O8): the same words as the screen and print.
++            TripStockReconciliationService::LINE_ACCOUNTED => 'Resolved',
+             TripStockReconciliationService::LINE_AWAITING_RETURN => 'Awaiting return',
+-            TripStockReconciliationService::LINE_NOT_ATTEMPTED => 'Not attempted — no return record',
+-            TripStockReconciliationService::LINE_ON_VEHICLE => 'On vehicle / trip not completed',
+-            TripStockReconciliationService::LINE_CANCELLED => 'Order cancelled — restored by cancellation, not verified',
+-            TripStockReconciliationService::LINE_INCONSISTENT => 'Inconsistent quantities',
++            TripStockReconciliationService::LINE_MISSING => 'Missing — under investigation',
++            TripStockReconciliationService::LINE_DAMAGED_UNDECIDED => 'Damaged — awaiting decision',
++            TripStockReconciliationService::LINE_NOT_ATTEMPTED => 'Not attempted',
++            TripStockReconciliationService::LINE_ON_VEHICLE => 'Trip in progress',
++            TripStockReconciliationService::LINE_CANCELLED => 'Order cancelled',
++            TripStockReconciliationService::LINE_INCONSISTENT => 'Inconsistent',
+             default => $state,
+         };
+     }
+@@ -199,10 +275,29 @@
+         $s->setCellValue('A2', 'Vehicle ' . $p['vehicleRegistrationNumber'] . ' · Driver ' . $p['driverName'] . ' · Godown '
+             . ($p['godownName'] ?? '—') . ($p['godownCode'] ? ' (' . $p['godownCode'] . ')' : ''));
+         $s->setCellValue('A3', 'Trip status ' . $p['status'] . ($p['completedAt'] ? ' · completed ' . self::ist($p['completedAt']) . ' IST' : '')
+-            . ' · Reconciliation: ' . $data['tripState'] . ' · ' . $data['loading']['label']);
++            . ' · ' . self::tripStateLabel($data) . ' · ' . $data['loading']['label']);
+         $s->setCellValue('A4', 'Read-only report. Generated ' . self::ist(gmdate('Y-m-d H:i:s')) . ' IST. Not a loading document — see Vehicle Plan Summary for that.');
+     }
+ 
++    /** Trip status in the screen's words; "return quantities resolved" is never a sign-off. */
++    public static function tripStateLabel(array $data): string
++    {
++        $r = $data['reconciliation'] ?? [];
++        if (($r['signedOff'] ?? false) === true) {
++            return 'Physical stock reconciled — signed off ' . self::ist($r['signedOffAt']) . ' IST by ' . $r['signedOffByName'] . ' (physical stock only, not a financial settlement)';
++        }
++        $label = match ($data['tripState']) {
++            'NOT_DISPATCHED' => 'Not dispatched',
++            'IN_TRANSIT' => 'Trip in progress',
++            'OUTSTANDING' => 'Outstanding quantities',
++            'ALL_ACCOUNTED' => 'All return quantities resolved (not signed off)',
++            'INCONSISTENT' => 'Inconsistent quantities',
++            default => (string) $data['tripState'],
++        };
++
++        return ($r['legacy'] ?? false) === true ? 'Legacy trip — completed before trip reconciliation · ' . $label : $label;
++    }
++
+     private static function header(Worksheet $s, int $row, array $cols): void
+     {
+         self::put($s, $row, $cols);

@@ -1,0 +1,69 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/web/src/types/tripStockReconciliation.ts	2026-10-13 15:14:31
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28b_trip_returns_receipts/tree/apps/web/src/types/tripStockReconciliation.ts	2026-10-14 16:17:33
+@@ -26,14 +26,30 @@
+   deliveredQty: number;
+   notAcceptedQty: number;
+   restockedQty: number;
++  /** P28b — physically received damaged, held outside saleable stock. */
++  damagedQty: number;
++  /** P28b — never-attempted quantity recorded at Complete Plan (a real return source). */
++  expectedNotAttemptedQty: number;
++  notAttemptedRecorded: boolean;
++  /** P28b — what can be received now on this line, one entry per source. */
++  receivableSources: TripReceivableSource[];
+   writtenOffQty: number;
+   legacyResolvedQty: number;
+   pendingReturnQty: number;
++  /** Not attempted WITHOUT a return record (trip still out, or completed before P28b): a calculation only. */
+   notAttemptedQty: number;
+   state: TripLineState;
+   outstanding: boolean;
+ }
+ 
++export interface TripReceivableSource {
++  sourceType: 'ATTEMPT_LINE' | 'EXPECTATION';
++  sourceId: string;
++  pendingQty: number;
++  label: string;
++  occurredAt: string;
++}
++
+ export interface TripAttemptLine {
+   deliveryEventItemId: string;
+   orderItemId: string;
+@@ -82,6 +98,8 @@
+   deliveredQty: number;
+   notAcceptedQty: number;
+   restockedQty: number;
++  damagedQty: number;
++  expectedNotAttemptedQty: number;
+   writtenOffQty: number;
+   legacyResolvedQty: number;
+   pendingReturnQty: number;
+@@ -100,7 +118,10 @@
+   productName: string | null;
+   unit: string | null;
+   returnedQty: number;
+-  disposition: 'RESTOCK' | 'WRITTEN_OFF';
++  disposition: 'RESTOCK' | 'WRITTEN_OFF' | 'DAMAGED_RECEIVED';
++  tripReturnExpectationId?: string | null;
++  receiptBatchId?: string | null;
++  receivingGodownName?: string | null;
+   reason: string;
+   receivedByUserName: string | null;
+   createdAt: string;
+@@ -125,7 +146,14 @@
+     completedAt: string | null;
+     completedByName: string | null;
+     completionNotes: string | null;
++    godownId?: string | null;
++    /** P28b — completed under trip stock reconciliation (never-attempted goods recorded). */
++    returnsRecorded?: boolean;
+   };
++  /** P28b — receipts can be recorded for this trip (DISPATCHED or COMPLETED). */
++  receiptsAllowed?: boolean;
++  /** P28b recovery mode — set while the office has paused receipts; reads continue. */
++  receiptsPausedMessage?: string | null;
+   loading: { evidence: 'NOT_RECORDED'; label: string };
+   tripState: TripReconciliationState;
+   counts: { lines: number; linesOutstanding: number; awaitingReturnLines: number; notAttemptedLines: number; inconsistentLines: number };

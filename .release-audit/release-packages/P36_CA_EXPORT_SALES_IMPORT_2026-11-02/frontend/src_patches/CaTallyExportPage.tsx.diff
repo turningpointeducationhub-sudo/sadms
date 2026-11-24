@@ -1,0 +1,20 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P36_ca_export_sales_import_v5/baseline_ca_files/CaTallyExportPage.tsx	2026-10-27 00:50:29
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P36_ca_export_sales_import_v5/tree/apps/web/src/pages/CaTallyExportPage.tsx	2026-11-02 07:03:30
+@@ -13,7 +13,7 @@
+ /**
+  * CA / Tally Export — invoice-line Excel for the CA's Tally sales import (CaSalesExportController.php).
+  *
+- * The column layout (profile ca-sales-v4: the client's final 29-column sheet) lives server-side in
++ * The column layout (profile ca-sales-v5: the CA's 44-column SALES IMPORT template) lives server-side in
+  * CaSalesExportProfile.php — the same definition the workbook writer uses; this screen only shows it. Validation messages and batch metadata stay here, never inside the workbook.
+  * "File generated" and "CA confirmed imported" are separate states — downloading never implies an import.
+  */
+@@ -288,7 +288,7 @@
+       <div className="mb-4 flex items-start gap-3 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm" role="note">
+         <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" />
+         <p>
+-          Laid out like the client&apos;s final sheet (29 columns A–AC; a column with no recorded SADMS value stays blank), not yet tested in the CA&apos;s
++          Laid out like the CA&apos;s SALES IMPORT template (44 columns A–AR, headers in row 1; a column with no recorded SADMS value stays blank), not yet tested in the CA&apos;s
+           Tally importer. Treat each file as unconfirmed until the CA
+           reports a successful test import.
+         </p>

@@ -1,0 +1,5 @@
+WOULD RETIRE  P22_P23_COMBINED_RELEASE_2026-10-08/tools/9_rollback.sh  b477a72409b63e86…  (would restore:routes.php)
+WOULD RETIRE  P26_STOCK_DELIVERY_G2_S5_L02_2026-10-12/tools/9_rollback.sh  fecc46d798610184…  (would restore:DeliveryReconciliationService.php,DeliveryReturnService.php,OrderService.php,VehiclePlanService.php)
+WOULD RETIRE  P28A_TRIP_RECONCILIATION_VIEW_2026-10-13/tools/9_rollback.sh  eda2d6c1bfae2e89…  (would restore:DeliveryReconciliationService.php,DeliveryReturnService.php,TripStockReconciliationService.php,VehiclePlanService.php,TripStockReconciliationController.php,routes.php)
+superseded rollback tools to retire: 3 · problems: 0 (dry run — rerun with --apply)
+exit=0

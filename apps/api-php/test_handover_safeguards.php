@@ -342,10 +342,16 @@ check('B4 manual Delivered after closure refused; kg 6, revenue 600, shop column
 $OC = order('seC', 'RC', 10); toPacked($OC); $PC = plan([$OC], 'drv1');
 $r = deliver($PC, $OC, '6'); must(http('POST', "/vehicle-plans/$PC/complete", $tok['admin'], ['acknowledged' => true, 'completionNotes' => 'synthetic: remainder unresolved']), 'complete C');
 $s0 = stock();
+// P28b (owner decision D2): the 4 never-attempted units were recorded as expected back at completion; they are received
+// at the godown before re-planning (+4), and the new trip takes them out again (−4) — stock ends where it was.
+$tre = (string) DB::scalar('SELECT id FROM trip_return_expectations WHERE order_id = :o', ['o' => $OC]);
+$r = http('POST', "/orders/$OC/delivery-reconciliation/returns", $tok['admin'], ['reason' => 'synthetic: back at the godown', 'idempotencyKey' => Uuid::v4(),
+    'items' => [['tripReturnExpectationId' => $tre, 'returnQty' => '4', 'disposition' => 'RESTOCK']]]);
+check('C0 the 4 never-attempted units are received before re-planning (stock +4)', $r['s'] === 200 && (float) stock() === (float) $s0 + 4, "HTTP {$r['s']} " . substr($r['raw'], 0, 160));
 $r = http('POST', "/vehicle-plans/$PC/orders/$OC/release-for-replan", $tok['admin'], ['reason' => 'synthetic', 'idempotencyKey' => Uuid::v4()]);
 check('C1 release remaining 4 for re-planning', $r['s'] === 200, "HTTP {$r['s']} " . substr($r['raw'], 0, 160));
 $PC2 = plan([$OC], 'drv2');
-check('C2 re-plan dispatch takes no new stock (goods never came back) and raises no second invoice', stock() === $s0
+check('C2 re-plan dispatch takes the received 4 out again once (stock back to its value before the receipt) and raises no second invoice', stock() === $s0
     && (int) DB::scalar('SELECT COUNT(*) FROM invoices WHERE order_id = :o', ['o' => $OC]) === 1, 'stock ' . stock());
 $r = deliver($PC2, $OC, '4', '0', null, 'drv2'); $fc = figures('seC', 'RC', $OC);
 check('C3 remainder delivered on the new trip → Delivered; kg 10, revenue 1000, incentive 10', $r['s'] === 200 && $fc['status'] === 'DELIVERED'

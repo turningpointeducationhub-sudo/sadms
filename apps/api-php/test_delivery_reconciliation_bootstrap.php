@@ -222,7 +222,10 @@ function drcSeedReturn(string $orderId, string $orderItemId, string $deliveryEve
         'request_fingerprint' => hash('sha256', Uuid::v4()),
     ], $overrides);
 
+    // P28c: a seeded WRITTEN_OFF stands for a historical (pre-P28c) write-off — the M13 trigger's test-fixture switch.
+    Database::run('SET @sadms_fixture_historical_write_off = 1');
     Database::insert('delivery_rejection_returns', $row);
+    Database::run('SET @sadms_fixture_historical_write_off = 0');
 
     return $row;
 }

@@ -2,7 +2,8 @@ import { CheckCircle2, Loader2, MapPin } from 'lucide-react';
 import * as React from 'react';
 import { Button } from '@/components/ui';
 import { AttendanceLocationLink } from '@/components/attendance/AttendanceLocationLink';
-import { ATTENDANCE_GPS_ERROR_MESSAGES, getAttendanceGpsPosition } from '@/lib/attendanceGeolocation';
+import { getAttendanceGpsPosition } from '@/lib/attendanceGeolocation';
+import { type MessageKey, useT } from '@/i18n';
 
 /**
  * A single explicit-action GPS capture, reusable anywhere a fixed point
@@ -26,7 +27,7 @@ export interface CapturedLocation {
 type Status = 'idle' | 'capturing' | 'success' | 'error';
 
 export function LocationCapture({
-  label = 'Capture location',
+  label,
   value,
   onCapture,
   disabled,
@@ -38,6 +39,7 @@ export function LocationCapture({
   onCapture: (location: CapturedLocation | null) => void;
   disabled?: boolean;
 }) {
+  const t = useT();
   const [status, setStatus] = React.useState<Status>(value ? 'success' : 'idle');
   const [error, setError] = React.useState<string | null>(null);
 
@@ -49,7 +51,7 @@ export function LocationCapture({
 
     if (!result.ok) {
       setStatus('error');
-      setError(ATTENDANCE_GPS_ERROR_MESSAGES[result.reason]);
+      setError(t(`gps.${result.reason}` as MessageKey));
       onCapture(null);
 
       return;
@@ -74,7 +76,7 @@ export function LocationCapture({
         className="w-full sm:w-auto"
       >
         {status === 'capturing' ? <Loader2 className="animate-spin" /> : <MapPin />}
-        {status === 'capturing' ? 'Capturing…' : value ? 'Recapture location' : label}
+        {status === 'capturing' ? t('loc.capturing') : value ? t('loc.recapture') : (label ?? t('loc.capture'))}
       </Button>
 
       {status === 'success' && value && (
@@ -89,7 +91,7 @@ export function LocationCapture({
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <span className="flex items-center gap-1 text-success">
             <CheckCircle2 className="size-3.5" aria-hidden />
-            Location captured · ±{Math.round(value.accuracy)} m
+            {t('loc.captured', { m: Math.round(value.accuracy) })}
           </span>
           <AttendanceLocationLink latitude={value.latitude} longitude={value.longitude} accuracy={value.accuracy} />
         </div>

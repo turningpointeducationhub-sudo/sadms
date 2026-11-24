@@ -12,6 +12,7 @@
  */
 
 require __DIR__ . '/test_vehicle_plan_release_bootstrap.php';
+require_once __DIR__ . '/test_p28b_receive_helper.php';
 
 use App\Core\Auth;
 use App\Core\Database;
@@ -81,6 +82,7 @@ function vdpBaseFixture(string $suffix, string $qty = '10.000', string $delivere
 
     drcSetAdmin();
     rfrCompletePlan($dispatch['planId']);
+    p28bReceiveExpectedReturns($dispatch['planId']); // P28b, D2: receive never-attempted goods before re-planning
 
     return [
         'orderId' => $fixture['orderId'], 'itemId' => $itemId, 'planId' => $dispatch['planId'],
@@ -150,6 +152,7 @@ check('C. chain A->B->C: Plan C\'s previousPlanNumber is Plan B\'s, never Plan A
 
     drcSetAdmin();
     VehiclePlanService::complete($planB['id'], true, 'Plan B closed with remainder for chain test.');
+    p28bReceiveExpectedReturns($planB['id']); // P28b, D2: receive never-attempted goods before re-planning
     VehiclePlanService::releaseForReplan($planB['id'], $f['orderId'], 'Reason B', Uuid::v4());
 
     $planBRow = Database::selectOne('SELECT plan_number FROM vehicle_plans WHERE id = :id', ['id' => $planB['id']]);

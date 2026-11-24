@@ -1,0 +1,82 @@
+--- a/test/DeliveryReconciliationSection.test.tsx
++++ b/test/DeliveryReconciliationSection.test.tsx
+@@ -1722,3 +1722,79 @@
+     expect(await screen.findByRole('button', { name: 'Close Remaining Quantity' })).toBeInTheDocument();
+   });
+ });
++
++describe('DeliveryReconciliationSection — P26 remediation (findings G2 and L-02)', () => {
++  beforeEach(() => {
++    apiGet.mockReset();
++    apiPost.mockReset();
++    fetchAdminPodEvidenceByOrder.mockReset();
++    fetchEvidenceImageUrl.mockReset();
++    fetchEvidenceImageUrl.mockResolvedValue('blob:mock-url');
++  });
++
++  // First-trip "Cancel Delivery": order still DISPATCHED, nothing delivered (OPEN), everything pending return,
++  // one FAILED attempt recorded, trip COMPLETED.
++  const firstTripCancelled = (overrides: Partial<DeliveryReconciliation> = {}) => reconciliation({
++    orderStatus: 'DISPATCHED', deliveryProgress: 'OPEN', resolutionState: 'OPEN',
++    deliveredQtyTotal: 0, remainingQtyTotal: 10,
++    items: [{
++      orderItemId: 'item1', productName: 'आटा', sku: 'SKU-1', unit: 'KG',
++      orderedQty: 10, cumulativeDeliveredQty: 0, cumulativeRejectedQty: 10,
++      activeClosedQty: 0, remainingQty: 10, unresolvedPendingReturnQty: 10, dataInconsistent: false,
++    }],
++    attempts: [{
++      eventId: 'ev1', eventType: 'FAILED', occurredAt: '2026-10-12T10:00:00.000Z',
++      driverName: 'Suresh Kumar', driverCode: 'DRV-1', vehiclePlanId: 'vpA', vehiclePlanNumber: 'VP/2026-27/00001',
++      recipientName: null, notes: null, failureReason: 'SHOP_CLOSED',
++      items: [{
++        deliveryEventItemId: 'dei1', orderItemId: 'item1', productName: 'आटा', deliveredQty: 0, rejectedQty: 10,
++        rejectionReason: 'Shop closed', returnStatus: 'PENDING_RETURN', pendingReturnQty: 10,
++      }],
++    }],
++    activeVehiclePlanId: 'vpA', activeVehiclePlanNumber: 'VP/2026-27/00001', activeVehiclePlanStatus: 'COMPLETED',
++    ...overrides,
++  });
++
++  it('P26-L02a. first-trip Cancel Delivery, trip COMPLETED: Close and Release are both offered', async () => {
++    apiGet.mockResolvedValue(firstTripCancelled());
++    setup();
++
++    expect(await screen.findByRole('button', { name: /^close remaining quantity$/i })).toBeInTheDocument();
++    expect(screen.getByRole('button', { name: /release remaining for re-planning/i })).toBeInTheDocument();
++  });
++
++  it('P26-L02b. same order while its trip is still DISPATCHED: neither is offered', async () => {
++    apiGet.mockResolvedValue(firstTripCancelled({ activeVehiclePlanStatus: 'DISPATCHED' }));
++    setup();
++
++    await screen.findByText('Delivery Reconciliation');
++    expect(screen.queryByRole('button', { name: /^close remaining quantity$/i })).not.toBeInTheDocument();
++    expect(screen.queryByRole('button', { name: /release remaining for re-planning/i })).not.toBeInTheDocument();
++  });
++
++  it('P26-L02c. a DISPATCHED order with no recorded attempt: neither is offered (unchanged)', async () => {
++    apiGet.mockResolvedValue(firstTripCancelled({ attempts: [] }));
++    setup();
++
++    await screen.findByText('Delivery Reconciliation');
++    expect(screen.queryByRole('button', { name: /^close remaining quantity$/i })).not.toBeInTheDocument();
++    expect(screen.queryByRole('button', { name: /release remaining for re-planning/i })).not.toBeInTheDocument();
++  });
++
++  it('P26-G2a. a CANCELLED order with goods pending return: no Receive Rejected Return button, and the reason is shown', async () => {
++    apiGet.mockResolvedValue(firstTripCancelled({ orderStatus: 'CANCELLED' }));
++    setup();
++
++    expect(await screen.findByText(/full quantity was already returned to stock/i)).toBeInTheDocument();
++    expect(screen.queryByRole('button', { name: /^receive rejected return$/i })).not.toBeInTheDocument();
++    expect(screen.queryByRole('button', { name: /^close remaining quantity$/i })).not.toBeInTheDocument();
++  });
++
++  it('P26-G2b. the same goods on a still-DISPATCHED order keep the Receive Rejected Return button', async () => {
++    apiGet.mockResolvedValue(firstTripCancelled());
++    setup();
++
++    expect(await screen.findByRole('button', { name: /^receive rejected return$/i })).toBeInTheDocument();
++    expect(screen.queryByText(/full quantity was already returned to stock/i)).not.toBeInTheDocument();
++  });
++});

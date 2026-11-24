@@ -13,7 +13,7 @@ export type ResolutionState = 'OPEN' | 'PARTIAL' | 'FULLY_DELIVERED' | 'CLOSED_W
 export type ReturnStatus = 'NONE' | 'PENDING_RETURN' | 'RETURN_CONFIRMED' | 'WRITTEN_OFF';
 
 /** Vehicle Planning Phase 7F1/7F3 — the only two disposition values DeliveryReturnService::receiveReturn() accepts. */
-export type ReturnDisposition = 'RESTOCK' | 'WRITTEN_OFF';
+export type ReturnDisposition = 'RESTOCK' | 'WRITTEN_OFF' | 'DAMAGED_RECEIVED';
 
 /** Vehicle Planning Phase 7E3G — no single shared Vehicle Plan status type exists across domains today (driverPortal.ts's own VehiclePlanStatus is Driver-scoped); defined locally here rather than importing across an unrelated domain boundary. */
 export type ActiveVehiclePlanStatus = 'DRAFT' | 'PLANNED' | 'DISPATCHED' | 'COMPLETED' | 'CANCELLED';
@@ -23,6 +23,8 @@ export interface ReconciliationItem {
   productName: string;
   sku: string;
   unit: string;
+  /** P28a — whole-unit rule for this line's unit (units.decimal_places, default 3, capped 0..3). Absent from an older backend. */
+  unitDecimals?: number;
   orderedQty: number;
   cumulativeDeliveredQty: number;
   cumulativeRejectedQty: number;
@@ -91,7 +93,10 @@ export interface ClosureHistoryEntry {
  */
 export interface ReturnHistoryEntry {
   id: string;
-  deliveryEventItemId: string;
+  /** null for a record of a never-attempted (expected) return — P28b. */
+  deliveryEventItemId: string | null;
+  tripReturnExpectationId?: string | null;
+  receivingGodownName?: string | null;
   orderItemId: string;
   productId: string;
   returnedQty: number;
@@ -103,6 +108,8 @@ export interface ReturnHistoryEntry {
   stockMovementId: string | null;
   reconsumedQty: number;
   unconsumedQty: number;
+  /** P28a — recorded before the whole-unit check (e.g. 0.5 BAG); shown exactly as recorded, never modified. */
+  breaksWholeUnitRule?: boolean;
 }
 
 /**
@@ -161,6 +168,10 @@ export interface DeliveryReconciliation {
   returnHistory: ReturnHistoryEntry[];
   /** Vehicle Planning Phase 7F1/7F3 — always present, empty in the overwhelming common case. See ReturnDataInconsistency's own doc comment for why this is a separate array from dataInconsistencies above. */
   returnDataInconsistencies: ReturnDataInconsistency[];
+  /** P28b — goods planned on a trip but never attempted, recorded at Complete Plan. Absent on an older backend. */
+  expectedReturns?: ExpectedReturn[];
+  /** P28b recovery mode — set while the office has paused receipts (Receive Rejected Return refuses). */
+  receiptsPausedMessage?: string | null;
   /**
    * Vehicle Planning Phase 7E3G — additive planning/release metadata only,
    * never affecting deliveryProgress/resolutionState/any quantity total
@@ -188,4 +199,16 @@ export interface DeliveryReconciliation {
   releaseReason: string | null;
   releasedByUserName: string | null;
   releasedFromPlanNumber: string | null;
+}
+
+/** P28b — an expected return: planned on a trip, never actioned, recorded when the trip was completed. */
+export interface ExpectedReturn {
+  tripReturnExpectationId: string;
+  orderItemId: string;
+  vehiclePlanId: string;
+  vehiclePlanNumber: string;
+  expectedQty: number;
+  pendingReturnQty: number;
+  recordedAt: string;
+  basis: 'PLANNED_LOADING_NOT_RECORDED';
 }

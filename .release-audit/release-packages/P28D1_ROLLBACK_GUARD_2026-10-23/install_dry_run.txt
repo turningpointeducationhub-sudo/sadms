@@ -1,0 +1,6 @@
+04:37:11 UTC
+WOULD INSTALL  guarded tools/9_rollback.sh (ad1a30e65446bba9…) over the original (4a49b89bf0e14dbe…) — dry run, rerun with --apply
+--- guarded tool, read-only check (bash tools/9_rollback.sh <backup> --check):
+(dry run: the guarded tool is not installed yet, so its check was not run)
+exit=0
+4a49b89bf0e14dbe83c2a2726002da3618fc7458903910ca2376b6ff375a2e3b

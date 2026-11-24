@@ -1,0 +1,11 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28b1_trip_product_status_label/tree/apps/api-php/test_delivery_rejection_returns.php	2026-10-14 02:08:49
++++ test_delivery_rejection_returns.php	2026-10-19 10:27:20
+@@ -116,7 +116,7 @@
+         "SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE
+           WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'delivery_rejection_returns' AND REFERENCED_TABLE_NAME IS NOT NULL"
+     );
+-    assertSame(10, $fkCount, 'expected exactly 10 foreign keys (tenant, order, order_item, event_item, product, actor, stock_movement, reversed_by; P28b: expectation, receiving_godown)');
++    assertSame(11, $fkCount, 'expected exactly 11 foreign keys (tenant, order, order_item, event_item, product, actor, stock_movement, reversed_by; P28b: expectation, receiving_godown; P28c: shortage)');
+ });
+ 
+ check('D. delivery_return_reconsumptions — columns, FKs present, no idempotency columns', function () {

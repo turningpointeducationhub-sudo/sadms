@@ -1,0 +1,14 @@
+--- work/P37_vehicle_plan_filters_invoices_vehicle_summary/tree/apps/web/src/i18n/messages.hi.ts	2026-11-07 01:53:33
++++ work/P44_se_cards_only/tree/apps/web/src/i18n/messages.hi.ts	2026-11-14 17:53:19
+@@ -270,6 +270,11 @@
+   'dash.kgDelivered': '{n} KG डिलीवर हुआ',
+   'dash.todayApproved': 'आज की मंज़ूर बिक्री',
+   'dash.todayApprovedHint': '{n} ऑर्डर · आज दिए गए और एडमिन द्वारा मंज़ूर ऑर्डर।',
++  'dash.todayBookings': 'आज की बुकिंग',
++  'dash.todayBookingsHint': 'आज आपके द्वारा बुक किए गए ऑर्डर · सभी स्थितियाँ',
++  'dash.todayBookingAmount': 'आज की बुकिंग राशि',
++  'dash.todayBookingAmountHint': 'आज की आपकी बुकिंग का कुल मूल्य · सभी स्थितियाँ',
++  'dash.bookingsError': 'आपकी बुकिंग लोड नहीं हो सकी। दोबारा कोशिश करने के लिए रिफ़्रेश करें।',
+   'dash.totalProducts': 'कुल उत्पाद',
+   'dash.productsLow': '{low} रीऑर्डर स्तर से कम · कुल {total}',
+   'dash.productsOk': 'कुल {total} · सभी रीऑर्डर स्तर से ऊपर',

@@ -1,0 +1,51 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P24_today_approved_sales/baseline/apps/web/src/pages/DashboardPage.tsx	2026-10-07 23:05:08
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P24_today_approved_sales/tree/apps/web/src/pages/DashboardPage.tsx	2026-10-11 15:22:25
+@@ -27,6 +27,8 @@
+ 
+ interface Summary {
+   today: { ordersReceived: number; ordersBilled: number; sales: number; weightKg: number; units: number };
++  /** P24 — executive only (null for admin): orders they placed today (IST) that the office has approved. */
++  todayApproved?: { orders: number; value: number } | null;
+   month: { ordersReceived: number; ordersBilled: number; sales: number; weightKg: number; units: number };
+   lifetime: { orders: number; revenue: number; weightKg: number; units: number };
+   orderStatus: { pending: number; approved: number; delivered: number; cancelled: number };
+@@ -254,11 +256,17 @@
+       */}
+       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+         {isExecutive ? (
++          /*
++            P24 — orders this executive placed today and the office approved,
++            at their order value. Not "billed": the tax invoice is raised only
++            at dispatch.
++          */
+           <StatCard
+             tone="primary"
+-            label="Today's sales"
+-            value={formatCurrency(s?.today.sales)}
+-            hint={`${formatNumber(s?.today.ordersReceived)} orders received · ${formatNumber(s?.today.ordersBilled)} billed`}
++            label="Today's Approved Sales"
++            value={formatCurrency(s?.todayApproved?.value)}
++            hint={`${formatNumber(s?.todayApproved?.orders)} ${s?.todayApproved?.orders === 1 ? 'order' : 'orders'} · Orders placed today and approved by Admin.`}
++            wrapHint
+             icon={<IndianRupee className="size-5" />}
+             loading={summary.isLoading}
+           />
+@@ -298,7 +306,7 @@
+           hint={
+             s && s.previousMonth.sales > 0
+               ? `${formatNumber(s.month.weightKg, 1)} KG · ${formatCurrency(s.previousMonth.sales)} same days last month`
+-              : `${formatNumber(s?.month.weightKg, 1)} KG · ${formatNumber(s?.month.ordersBilled)} orders billed`
++              : `${formatNumber(s?.month.weightKg, 1)} KG · ${formatNumber(s?.month.ordersBilled)} orders approved`
+           }
+           icon={<TrendingUp className="size-5" />}
+           loading={summary.isLoading}
+@@ -333,7 +341,8 @@
+           <StatCard
+             label="Today's sales"
+             value={formatCurrency(s?.today.sales)}
+-            hint={`${formatNumber(s?.today.weightKg, 1)} KG · ${formatNumber(s?.today.ordersReceived)} received · ${formatNumber(s?.today.ordersBilled)} billed`}
++            hint={`${formatNumber(s?.today.weightKg, 1)} KG · ${formatNumber(s?.today.ordersReceived)} received · ${formatNumber(s?.today.ordersBilled)} approved`}
++            wrapHint
+             icon={<IndianRupee className="size-5" />}
+             loading={summary.isLoading}
+             index={4}

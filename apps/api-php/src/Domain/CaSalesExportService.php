@@ -102,7 +102,7 @@ final class CaSalesExportService
 
         $lines = Database::select(
             "SELECT oi.id, oi.order_id, oi.product_name, oi.hsn_code, oi.unit_code, oi.quantity, oi.unit_price,
-                    oi.discount_amount, oi.tax_rate, oi.taxable_amount, oi.cgst_amount, oi.sgst_amount,
+                    oi.discount_percent, oi.discount_amount, oi.tax_rate, oi.taxable_amount, oi.cgst_amount, oi.sgst_amount,
                     oi.igst_amount, oi.cess_amount, oi.is_free_item
                FROM order_items oi
                JOIN invoices i ON i.order_id = oi.order_id
@@ -441,7 +441,9 @@ final class CaSalesExportService
     }
 
     /**
-     * One row per invoice line, invoice lines kept together, in the profile's column order.
+     * One row per invoice line, invoice lines kept together, in the profile's column order. Values are the sheet's
+     * own representation, shared by the preview and the workbook: numbers as "General" shows them (exact stored
+     * value, no padding zeros: 1403, 0.17, 2.5), the invoice date as "21-Nov-25", identifiers as stored.
      *
      * @return list<array{invoiceId:string,cells:array<string,?string>}>
      */
@@ -449,11 +451,12 @@ final class CaSalesExportService
     {
         $interState = (int) $invoice['is_inter_state'] === 1;
         $everyRow = CaSalesExportProfile::INVOICE_LEVEL_VALUES === 'EVERY_ROW';
+        $stateCode = self::text($invoice['place_of_supply']);
         $rows = [];
 
         foreach ($lines as $index => $line) {
             $rate = (string) $line['tax_rate'];
-            $half = Money::round(Money::div($rate, '2'), 3);
+            $half = self::general(Money::round(Money::div($rate, '2'), 3));
             $invoiceLevel = $everyRow || $index === 0;
 
             $cells = [
@@ -463,26 +466,32 @@ final class CaSalesExportService
                 'city' => self::text($invoice['eff_city']),
                 'pin_code' => self::text($invoice['eff_pin']),
                 'invoice_number' => (string) $invoice['invoice_number'],
-                'invoice_date' => $invoice['eff_date'],
-                'total_value' => $invoiceLevel ? Money::money((string) $invoice['total_amount']) : null,
+                'invoice_date' => self::dateText($invoice['eff_date']),
+                'total_value' => $invoiceLevel ? self::general(Money::money((string) $invoice['total_amount'])) : null,
+                'place_of_supply' => CaSalesExportProfile::gstStateName($stateCode),
+                'gst_state_code' => $stateCode,
+                'cess_amount' => self::general(Money::money((string) $line['cess_amount'])),
                 'item_name' => self::text($line['product_name']),
-                'item_gst_rate' => Money::money($rate),
-                'qty' => Money::weight((string) $line['quantity']),
+                'item_gst_rate' => self::general(Money::money($rate)),
+                'qty' => self::general(Money::weight((string) $line['quantity'])),
                 'unit' => self::text($line['unit_code']),
-                'item_rate' => Money::money((string) $line['unit_price']),
-                'taxable_value' => Money::money((string) $line['taxable_amount']),
-                'igst_rate' => $interState ? Money::money($rate) : '0.00',
-                'igst_amt' => Money::money((string) $line['igst_amount']),
-                'cgst_rate' => $interState ? '0.00' : $half,
-                'cgst_amt' => Money::money((string) $line['cgst_amount']),
-                'sgst_rate' => $interState ? '0.00' : $half,
-                'sgst_amt' => Money::money((string) $line['sgst_amount']),
-                'rounded_off' => $invoiceLevel ? Money::money((string) $invoice['round_off']) : null,
+                'item_rate' => self::general(Money::money((string) $line['unit_price'])),
+                'discount' => self::discountMatches($line) ? self::general(Money::money((string) $line['discount_percent'])) : null,
+                'taxable_value' => self::general(Money::money((string) $line['taxable_amount'])),
+                'hsn' => self::text($line['hsn_code']),
+                'igst_rate' => $interState ? self::general(Money::money($rate)) : '0',
+                'igst_amt' => self::general(Money::money((string) $line['igst_amount'])),
+                'cgst_rate' => $interState ? '0' : $half,
+                'cgst_amt' => self::general(Money::money((string) $line['cgst_amount'])),
+                'sgst_rate' => $interState ? '0' : $half,
+                'sgst_amt' => self::general(Money::money((string) $line['sgst_amount'])),
+                'rounded_off' => $invoiceLevel ? self::general(Money::money((string) $invoice['round_off'])) : null,
             ];
 
+            // Blank template columns are always null, even where related data exists (address line 2, retailer code…).
             $ordered = [];
             foreach (CaSalesExportProfile::columns() as $column) {
-                $ordered[$column['key']] = $cells[$column['key']];
+                $ordered[$column['key']] = $column['type'] === 'blank' ? null : $cells[$column['key']];
             }
             $rows[] = ['invoiceId' => (string) $invoice['id'], 'cells' => $ordered];
         }
@@ -565,8 +574,11 @@ final class CaSalesExportService
             }
         }
 
-        if ($invoice['place_of_supply'] === null) {
-            $add('warning', 'PLACE_OF_SUPPLY_MISSING', 'The invoice has no place of supply recorded.');
+        if (self::text($invoice['place_of_supply']) === null) {
+            $add('warning', 'PLACE_OF_SUPPLY_MISSING', 'The invoice has no place of supply recorded, so Place Of Supply (State) and GST State Code are empty.');
+        } elseif (CaSalesExportProfile::gstStateName((string) $invoice['place_of_supply']) === null) {
+            $add('warning', 'PLACE_OF_SUPPLY_STATE_UNKNOWN', sprintf('Place of supply code "%s" is not a current GST state code: GST State Code is exported as stored and Place Of Supply (State) is empty.',
+                trim((string) $invoice['place_of_supply'])));
         }
 
         // ---- Lines against the frozen invoice ------------------------------
@@ -580,6 +592,7 @@ final class CaSalesExportService
         $igstMissing = 0;
         $localMissing = 0;
         $missingHsn = 0;
+        $discountMismatch = 0;
         $freeLines = 0;
         $splitWrong = false;
         $unexpectedTax = 0;
@@ -615,6 +628,9 @@ final class CaSalesExportService
             if (trim((string) $line['hsn_code']) === '') {
                 $missingHsn++;
             }
+            if (!self::discountMatches($line)) {
+                $discountMismatch++;
+            }
             if ((int) $line['is_free_item'] === 1) {
                 $freeLines++;
             }
@@ -643,7 +659,7 @@ final class CaSalesExportService
                 : 'Intra-state invoice has IGST on its lines.');
         }
         if (!Money::isZero(Money::money($sum['cess']))) {
-            $add('error', 'CESS_NOT_EXPORTABLE', 'The invoice has cess, but no cess column is in the selected export columns.');
+            $add('error', 'CESS_NOT_EXPORTABLE', 'The invoice has cess. Cess is not supported by this export yet, so the invoice cannot be exported.');
         }
         if ($igstMissing > 0) {
             $add('error', 'IGST_AMOUNT_MISSING', "$igstMissing line(s) on this inter-state invoice have a GST rate but no recorded IGST amount. It is not recalculated.");
@@ -655,13 +671,28 @@ final class CaSalesExportService
             $add('warning', 'TAX_AMOUNT_UNEXPECTED', "$unexpectedTax line(s): stored GST differs from taxable value × GST rate by more than 0.01. Exported as stored.");
         }
         if ($missingHsn > 0) {
-            $add('warning', 'HSN_MISSING', "$missingHsn line(s) have no HSN code recorded.");
+            $add('warning', 'HSN_MISSING', "$missingHsn line(s) have no HSN code recorded, so HSN is empty on those rows.");
+        }
+        if ($discountMismatch > 0) {
+            $add('warning', 'DISCOUNT_PERCENT_INCONSISTENT', "$discountMismatch line(s): the stored discount amount is not Qty x Item Rate x the recorded discount %, so Discount is empty on those rows. Taxable Value and tax are exported as stored.");
         }
         if ($freeLines > 0) {
             $add('warning', 'FREE_ITEM_LINE', "$freeLines free-item line(s) are included with their stored values.");
         }
 
         return $issues;
+    }
+
+    /**
+     * The line's recorded discount percentage agrees with its stored discount amount — the amount OrderService and a
+     * rate change derive from it (Qty x Item Rate x % / 100, to 2 dp), within 0.01. Only then is the percentage exported:
+     * an amount is never put in the CA's percentage column and no percentage is inferred from an amount.
+     */
+    private static function discountMatches(array $line): bool
+    {
+        $expected = Money::money(Money::div(Money::mul(Money::mul((string) $line['quantity'], (string) $line['unit_price']), (string) $line['discount_percent']), '100'));
+
+        return Money::compare(self::abs(Money::sub($expected, Money::money((string) $line['discount_amount']))), '0.01') <= 0;
     }
 
     /** Latest recorded edit of each retailer (audit log), for the changed-after-issue check. */
@@ -812,6 +843,23 @@ final class CaSalesExportService
     private static function exclusion(array $invoice, string $code, string $reason): array
     {
         return ['invoiceId' => (string) $invoice['id'], 'invoiceNumber' => (string) $invoice['invoice_number'], 'code' => $code, 'reason' => $reason];
+    }
+
+    /** A stored decimal as Excel's "General" format shows it: exact value, no padding zeros ("1403.00" → "1403", "2.500" → "2.5"). */
+    private static function general(string $decimal): string
+    {
+        if (!str_contains($decimal, '.')) {
+            return $decimal;
+        }
+        $trimmed = rtrim(rtrim($decimal, '0'), '.');
+
+        return $trimmed === '-0' || $trimmed === '' ? '0' : $trimmed;
+    }
+
+    /** The invoice date as the CA's CSV writes it: text "21-Nov-25". */
+    private static function dateText(string $isoDate): string
+    {
+        return \DateTimeImmutable::createFromFormat('!Y-m-d', $isoDate)->format(CaSalesExportProfile::DATE_TEXT_FORMAT);
     }
 
     private static function text(mixed $value): ?string

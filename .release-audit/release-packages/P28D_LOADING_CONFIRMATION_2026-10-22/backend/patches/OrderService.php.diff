@@ -1,0 +1,76 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28c_shortage_loss_signoff/tree/apps/api-php/src/Domain/OrderService.php	2026-10-20 11:18:52
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28d_loading_confirmation/tree/apps/api-php/src/Domain/OrderService.php	2026-10-22 19:36:46
+@@ -289,9 +289,9 @@
+      *     3 and 6 for why this could not safely be left unmodified.
+      */
+     public static function transition(string $orderId, string $toStatus, ?string $remarks, bool $skipDeliveredFinancials = false, bool $physicalReturnConfirmed = false,
+-        bool $officeTripResolution = false): void
++        bool $officeTripResolution = false, bool $vehiclePlanDispatch = false): void
+     {
+-        Database::transaction(static function () use ($orderId, $toStatus, $remarks, $skipDeliveredFinancials, $physicalReturnConfirmed, $officeTripResolution): void {
++        Database::transaction(static function () use ($orderId, $toStatus, $remarks, $skipDeliveredFinancials, $physicalReturnConfirmed, $officeTripResolution, $vehiclePlanDispatch): void {
+             $tenantId = Auth::tenantId();
+ 
+             /*
+@@ -328,6 +328,21 @@
+                 $tripRefusal = self::tripStatusRefusal($order, $toStatus);
+                 if ($tripRefusal !== null) {
+                     throw HttpException::conflict($tripRefusal);
++                }
++            }
++
++            /*
++             * P28d — once the loading gate is live, an order on a DRAFT or PLANNED vehicle plan leaves only with that plan's
++             * Dispatch Vehicle, which checks its loading confirmation. The generic status endpoint (any screen, or an older
++             * browser tab) would otherwise send it out — stock and invoice — around the check. Checked after the order row
++             * lock; the membership rows are read with a shared lock, so a concurrent Add Order (plan lock, then this order's
++             * lock) is either already visible here or waits and then finds the order dispatched and ineligible. Orders never
++             * put on a vehicle plan keep the generic Dispatched button exactly as before.
++             */
++            if ($toStatus === 'DISPATCHED' && !$vehiclePlanDispatch) {
++                $planRefusal = self::loadingGatePlanRefusal($order);
++                if ($planRefusal !== null) {
++                    throw HttpException::conflict($planRefusal);
+                 }
+             }
+ 
+@@ -604,6 +619,39 @@
+         return 'This order went out on trip ' . $row['last_trip'] . ', which is over, and it is not out on a trip now, so it cannot be marked '
+             . ($toStatus === 'DELIVERED' ? 'Delivered' : 'Out for Delivery') . ' by hand. Use Delivery Reconciliation (Close Remaining Quantity, or '
+             . 'Release for Re-planning — it is then delivered on its next trip).';
++    }
++
++    /**
++     * P28d — refusal text when the loading gate is live and this order is an active member of a DRAFT or PLANNED vehicle
++     * plan; null otherwise (also on databases without M14, which have no gate). Local, like p28bWritesMode(): older suites
++     * load this file on its own.
++     */
++    private static function loadingGatePlanRefusal(array $order): ?string
++    {
++        try {
++            $gate = Database::scalar('SELECT loading_gate_go_live_at FROM trip_reconciliation_control WHERE id = 1');
++        } catch (\PDOException $e) {
++            if (!in_array($e->getCode(), ['42S02', '42S22'], true)) {
++                throw $e;
++            }
++
++            return null;
++        }
++        if ($gate === null || $gate === false) {
++            return null;
++        }
++        $plan = Database::selectOne(
++            "SELECT vp.plan_number, vp.status FROM vehicle_plan_orders vpo JOIN vehicle_plans vp ON vp.id = vpo.vehicle_plan_id
++              WHERE vpo.tenant_id = :t AND vpo.order_id = :o AND vpo.removed_at IS NULL AND vp.status IN ('DRAFT','PLANNED')
++              LIMIT 1 LOCK IN SHARE MODE",
++            ['t' => $order['tenant_id'], 'o' => $order['id']]
++        );
++        if ($plan === null) {
++            return null;
++        }
++
++        return 'Order ' . $order['order_number'] . ' is on vehicle plan ' . $plan['plan_number'] . ' (' . strtolower((string) $plan['status'])
++            . '). Dispatch it with that plan (Dispatch Vehicle, after its loading check), or remove it from the plan first.';
+     }
+ 
+     /** P28b recovery mode as M12's control row says (local copy of DeliveryReturnService::control(): older suites load this file alone). */

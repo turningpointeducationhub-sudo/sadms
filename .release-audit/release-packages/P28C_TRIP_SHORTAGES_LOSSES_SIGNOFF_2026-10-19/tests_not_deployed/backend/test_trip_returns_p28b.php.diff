@@ -1,0 +1,44 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28b1_trip_product_status_label/tree/apps/api-php/test_trip_returns_p28b.php	2026-10-17 23:34:45
++++ test_trip_returns_p28b.php	2026-10-20 11:40:00
+@@ -226,7 +226,17 @@
+     foreach ($set as $col => $v) { DB::run("UPDATE trip_reconciliation_control SET `$col` = :v WHERE id = 1", ['v' => $v]); }
+ }
+ /** P28b goes live NOW (as tools/4 records it): every trip completed before this moment is a pre-go-live trip. */
+-function goLiveNow(): void { usleep(5000); control(['go_live_at' => DB::scalar('SELECT UTC_TIMESTAMP(3)')]); usleep(5000); }
++/**
++ * P28c: deterministic boundary. completed_at is PHP time truncated to whole seconds (Clock::utc) while go_live_at is DB
++ * time in milliseconds; a 5 ms gap flipped "completed before go-live" whenever the Docker VM clock lagged PHP by more
++ * than a few ms at the start of a second. Waiting for the next whole second before and after recording go-live keeps
++ * trips completed before it and after it in different seconds.
++ */
++function goLiveNow(): void
++{
++    $toNextSecond = static function (): void { usleep((int) ((1 - fmod(microtime(true), 1)) * 1_000_000) + 20_000); };
++    $toNextSecond(); control(['go_live_at' => DB::scalar('SELECT UTC_TIMESTAMP(3)')]); $toNextSecond();
++}
+ /** A trip completed before P28b: no expected-return record, no marker, completed before the recorded go-live. */
+ function legacyTrip(string $p): void
+ {
+@@ -300,9 +310,9 @@
+ check('B 2 KG against 1 pending -> refused (exceeds pending), stock unchanged', $r['s'] === 422 && str_contains(msg($r), 'exceeds pending') && stock('RICE') === 98.0, msg($r));
+ $r = tripReceipt($p, [['sourceType' => 'EXPECTATION', 'sourceId' => $exp['BAG'], 'saleableQty' => '0.5']]);
+ check('B 0.5 BAG refused ("whole numbers only")', $r['s'] === 422 && str_contains(msg($r), 'whole numbers only'), msg($r));
+-check('B the same expectation via the ORDER-level route shares the limit: 2 KG refused, 1 KG Write Off accepted',
++check('B the same expectation via the ORDER-level route shares the limit: 2 KG refused, 1 KG Damaged (held) accepted (P28c: no direct write-off)',
+     orderReceipt($oB, [['tripReturnExpectationId' => $exp['KG'], 'returnQty' => '2', 'disposition' => 'RESTOCK']])['s'] === 422
+-    && orderReceipt($oB, [['tripReturnExpectationId' => $exp['KG'], 'returnQty' => '1', 'disposition' => 'WRITTEN_OFF']])['s'] === 200 && stock('RICE') === 98.0);
++    && orderReceipt($oB, [['tripReturnExpectationId' => $exp['KG'], 'returnQty' => '1', 'disposition' => 'DAMAGED_RECEIVED']])['s'] === 200 && stock('RICE') === 98.0);
+ $r = orderReceipt($oB, [['tripReturnExpectationId' => $exp['BAG'], 'returnQty' => '1', 'disposition' => 'DAMAGED_RECEIVED']]);
+ check('B order-level DAMAGED_RECEIVED: no stock; godown defaults to the trip godown', $r['s'] === 200 && stock('ATTA') === 97.0
+     && DB::scalar("SELECT receiving_godown_id FROM delivery_rejection_returns WHERE trip_return_expectation_id = :e", ['e' => $exp['BAG']]) === $ids['G']);
+@@ -311,8 +321,8 @@
+     && (int) DB::scalar('SELECT COUNT(*) FROM delivery_rejection_returns WHERE receiving_godown_id = :g', ['g' => $ids['G_OTHER']]) === 1);
+ $t = data(http('GET', "/vehicle-plans/$p/stock-reconciliation", $tok['admin']));
+ $kg = null; foreach ($t['products'] as $pp) { if ($pp['unit'] === 'KG') { $kg = $pp; } }
+-check('B trip view RICE: expected 5, restocked 3, damaged 1, written off 1, pending 0', $kg['expectedNotAttemptedQty'] == 5 && $kg['restockedQty'] == 3
+-    && $kg['damagedQty'] == 1 && $kg['writtenOffQty'] == 1 && $kg['pendingReturnQty'] == 0, json_encode($kg));
++check('B trip view RICE: expected 5, restocked 3, damaged 2, written off 0, pending 0', $kg['expectedNotAttemptedQty'] == 5 && $kg['restockedQty'] == 3
++    && $kg['damagedQty'] == 2 && $kg['writtenOffQty'] == 0 && $kg['pendingReturnQty'] == 0, json_encode($kg));
+ check('B no record moves damaged goods into stock: RICE movements = SALE -5, REJECTED_RETURN +3',
+     array_map(fn ($r) => $r['type'] . ' ' . (float) $r['quantity'], DB::select('SELECT type, quantity FROM stock_movements WHERE product_id = :p ORDER BY created_at', ['p' => $ids['RICE']])) === ['SALE -5', 'REJECTED_RETURN 3']);
+ 

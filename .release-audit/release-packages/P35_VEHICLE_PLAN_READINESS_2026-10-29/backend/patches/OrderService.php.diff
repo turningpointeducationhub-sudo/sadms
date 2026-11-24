@@ -1,0 +1,95 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/release-packages/P35_VEHICLE_PLAN_READINESS_2026-10-29/backend/baseline/src/Domain/OrderService.php	2026-10-29 14:02:14
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/release-packages/P35_VEHICLE_PLAN_READINESS_2026-10-29/backend/files/src/Domain/OrderService.php	2026-10-29 14:02:14
+@@ -391,6 +391,13 @@
+                 if ($planRefusal !== null) {
+                     throw HttpException::conflict($planRefusal);
+                 }
++                // P35 — when THIS order's company has "dispatch only through a vehicle plan" switched on, orders NOT on a
++                // plan lose the generic Dispatched button too: an order leaves the godown (stock out, invoice — both at
++                // DISPATCHED) only with a vehicle and driver, through its plan's Dispatch Vehicle (Start Delivery Run).
++                // Out for Delivery follows Dispatched, so it is covered too. Switch off (the default) = pre-P35 behaviour.
++                if (self::vehiclePlanRequired((string) $order['tenant_id'])) {
++                    throw HttpException::conflict(self::vehiclePlanRequiredMessage((string) $order['order_number']));
++                }
+             }
+ 
+             /*
+@@ -701,6 +708,78 @@
+             . '). Dispatch it with that plan (Dispatch Vehicle, after its loading check), or remove it from the plan first.';
+     }
+ 
++    /** P35 — per-company switch in the existing `settings` key/value table: '1' = on; '0' or no row = off (the default). */
++    public const VEHICLE_PLAN_REQUIRED_KEY = 'vehicle_planning.required';
++
++    /**
++     * P35 — true when the given company requires every order to leave through a vehicle plan's dispatch. Always the
++     * order's own company: one company's switch never affects another. A database without the settings table reads as
++     * off. Local, like p28bWritesMode(): older suites load this file on its own.
++     */
++    public static function vehiclePlanRequired(string $tenantId): bool
++    {
++        return self::vehiclePlanningSetting($tenantId)['required'];
++    }
++
++    /** @return array{required:bool,changedAt:?string} */
++    public static function vehiclePlanningSetting(string $tenantId): array
++    {
++        try {
++            $row = Database::selectOne('SELECT value, updated_at FROM settings WHERE tenant_id = :t AND `key` = :k',
++                ['t' => $tenantId, 'k' => self::VEHICLE_PLAN_REQUIRED_KEY]);
++        } catch (\PDOException $e) {
++            if ($e->getCode() !== '42S02') {
++                throw $e;
++            }
++
++            return ['required' => false, 'changedAt' => null];
++        }
++
++        return ['required' => ($row['value'] ?? null) === '1', 'changedAt' => $row['updated_at'] ?? null];
++    }
++
++    /**
++     * P35 — switch the company's own setting (SUPER_ADMIN of that company only: enforced by the route; the tenant comes
++     * from the session, never from the request). Changes no order, plan, stock or invoice: it only decides whether the
++     * generic Dispatched button is offered from the next request on. The audit row is written in the same transaction,
++     * so a change is never left without its history. Saving the current value again changes nothing.
++     *
++     * @return array{required:bool,changedAt:?string}
++     */
++    public static function saveVehiclePlanRequired(string $tenantId, bool $required): array
++    {
++        Database::transaction(static function () use ($tenantId, $required): void {
++            $current = Database::selectOne('SELECT value FROM settings WHERE tenant_id = :t AND `key` = :k FOR UPDATE',
++                ['t' => $tenantId, 'k' => self::VEHICLE_PLAN_REQUIRED_KEY]);
++            $was = ($current['value'] ?? null) === '1';
++            if ($current !== null && $was === $required) {
++                return;
++            }
++            Database::run(
++                'INSERT INTO settings (id, tenant_id, `key`, value) VALUES (:id, :t, :k, :v) ON DUPLICATE KEY UPDATE value = VALUES(value)',
++                ['id' => Uuid::v4(), 't' => $tenantId, 'k' => self::VEHICLE_PLAN_REQUIRED_KEY, 'v' => $required ? '1' : '0']
++            );
++            Database::insert('audit_logs', [
++                'id' => Uuid::v4(), 'tenant_id' => $tenantId, 'user_id' => Auth::check() ? Auth::id() : null,
++                'action' => 'updated', 'entity_type' => 'vehicle_planning_settings', 'entity_id' => $tenantId,
++                'description' => $required
++                    ? 'Dispatch only through a vehicle plan: switched ON (generic Dispatched button no longer offered)'
++                    : 'Dispatch only through a vehicle plan: switched OFF (generic Dispatched button offered again)',
++                'changes' => json_encode(['from' => ['required' => $was], 'to' => ['required' => $required]]),
++                'ip_address' => $_SERVER['REMOTE_ADDR'] ?? null,
++            ]);
++        });
++
++        return self::vehiclePlanningSetting($tenantId);
++    }
++
++    /** P35 — refusal text for a generic Dispatched request while vehicle planning is required. */
++    public static function vehiclePlanRequiredMessage(string $orderNumber): string
++    {
++        return 'Order ' . $orderNumber . ' can leave the godown only on a vehicle plan. Assign it to a plan (Vehicle Plans → '
++            . 'New Vehicle Plan, once it is Packed) and start the delivery run with Dispatch Vehicle.';
++    }
++
+     /** P28b recovery mode as M12's control row says (local copy of DeliveryReturnService::control(): older suites load this file alone). */
+     private static function p28bWritesMode(): string
+     {

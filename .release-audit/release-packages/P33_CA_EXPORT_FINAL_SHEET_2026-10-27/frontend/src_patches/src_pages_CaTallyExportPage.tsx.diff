@@ -1,0 +1,38 @@
+--- P30_native_language/tree/apps/web/src/pages/CaTallyExportPage.tsx	2026-10-25 18:51:33
++++ P33_ca_export_template_v4/tree/apps/web/src/pages/CaTallyExportPage.tsx	2026-10-27 00:50:29
+@@ -13,7 +13,7 @@
+ /**
+  * CA / Tally Export — invoice-line Excel for the CA's Tally sales import (CaSalesExportController.php).
+  *
+- * The column layout (profile ca-sales-v3: the CA's 44-column template, 21 columns filled) lives server-side in
++ * The column layout (profile ca-sales-v4: the client's final 29-column sheet) lives server-side in
+  * CaSalesExportProfile.php — the same definition the workbook writer uses; this screen only shows it. Validation messages and batch metadata stay here, never inside the workbook.
+  * "File generated" and "CA confirmed imported" are separate states — downloading never implies an import.
+  */
+@@ -22,7 +22,7 @@
+   original: number;
+   header: string;
+   key: string;
+-  type: 'text' | 'number' | 'date' | 'blank';
++  type: 'text' | 'number' | 'date' | 'code' | 'blank';
+   letter: string;
+   source: string;
+ }
+@@ -288,7 +288,7 @@
+       <div className="mb-4 flex items-start gap-3 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm" role="note">
+         <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" />
+         <p>
+-          CA template layout (44 columns, the 21 client-confirmed fields filled, all others left empty), not yet tested in the CA&apos;s
++          Laid out like the client&apos;s final sheet (29 columns A–AC; a column with no recorded SADMS value stays blank), not yet tested in the CA&apos;s
+           Tally importer. Treat each file as unconfirmed until the CA
+           reports a successful test import.
+         </p>
+@@ -427,7 +427,7 @@
+                 {data.rows.map((row, idx) => (
+                   <tr key={idx} className="border-b last:border-0">
+                     {data.profile.columns.map((c) => (
+-                      <td key={c.key} className={`whitespace-nowrap px-2 py-1 ${c.type === 'number' ? 'text-right tabular-nums' : ''}`}>
++                      <td key={c.key} className={`whitespace-nowrap px-2 py-1 ${c.type === 'number' || c.type === 'date' ? 'text-right tabular-nums' : ''}`}>
+                         {row[c.key] ?? ''}
+                       </td>
+                     ))}

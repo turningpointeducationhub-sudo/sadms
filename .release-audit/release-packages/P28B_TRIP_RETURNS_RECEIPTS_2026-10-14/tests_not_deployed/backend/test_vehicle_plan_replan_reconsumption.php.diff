@@ -1,0 +1,82 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/api-php/test_vehicle_plan_replan_reconsumption.php	2026-09-25 02:22:55
++++ test_vehicle_plan_replan_reconsumption.php	2026-10-14 00:30:14
+@@ -16,6 +16,7 @@
+  */
+ 
+ require __DIR__ . '/test_vehicle_plan_release_bootstrap.php';
++require_once __DIR__ . '/test_p28b_receive_helper.php';
+ require __DIR__ . '/src/Domain/Stock.php';
+ require __DIR__ . '/src/Domain/DeliveryReturnService.php';
+ 
+@@ -103,6 +104,7 @@
+     // 2 units simply untouched (10 ordered - 6 delivered - 2 rejected = 2 untouched).
+     drcSetAdmin();
+     rfrCompletePlan($dispatch['planId']);
++    p28bMarkCompletedBeforeGoLive($dispatch['planId']); // P28b: this suite tests the legacy (pre-go-live) untouched-remainder path
+ 
+     $eventItemId = drcLatestEventItemId($itemId);
+     DeliveryReturnService::receiveReturn($f['orderId'], 'Rejected 2 returned', [
+@@ -147,6 +149,7 @@
+     drcDeliverAttempt($dispatch['planId'], $f['orderId'], [$itemId => ['delivered' => '6.000', 'rejected' => '4.000']]);
+     drcSetAdmin();
+     rfrCompletePlan($dispatch['planId']);
++    p28bMarkCompletedBeforeGoLive($dispatch['planId']); // P28b: this suite tests the legacy (pre-go-live) untouched-remainder path
+ 
+     $eventItemId = drcLatestEventItemId($itemId);
+     DeliveryReturnService::receiveReturn($f['orderId'], 'All 4 returned', [
+@@ -186,6 +189,7 @@
+     drcDeliverAttempt($dispatch['planId'], $f['orderId'], [$itemId => ['delivered' => '8.000', 'rejected' => '2.000']]);
+     drcSetAdmin();
+     rfrCompletePlan($dispatch['planId']);
++    p28bMarkCompletedBeforeGoLive($dispatch['planId']); // P28b: this suite tests the legacy (pre-go-live) untouched-remainder path
+ 
+     $eventItemId = drcLatestEventItemId($itemId);
+     DeliveryReturnService::receiveReturn($f['orderId'], 'Damaged, written off', [
+@@ -224,6 +228,7 @@
+     ]);
+     drcSetAdmin();
+     rfrCompletePlan($dispatch['planId']);
++    p28bMarkCompletedBeforeGoLive($dispatch['planId']); // P28b: this suite tests the legacy (pre-go-live) untouched-remainder path
+ 
+     VehiclePlanService::releaseForReplan($dispatch['planId'], $f['orderId'], 'Replan', Uuid::v4());
+     $planB = vpoiCreatePlan(['driverId' => $dispatch['driverId']]);
+@@ -268,6 +273,7 @@
+     ]);
+     drcSetAdmin();
+     rfrCompletePlan($dispatch['planId']);
++    p28bMarkCompletedBeforeGoLive($dispatch['planId']); // P28b: this suite tests the legacy (pre-go-live) untouched-remainder path
+ 
+     VehiclePlanService::releaseForReplan($dispatch['planId'], $f['orderId'], 'Replan', Uuid::v4());
+     $planB = vpoiCreatePlan(['driverId' => $dispatch['driverId']]);
+@@ -310,6 +316,7 @@
+     drcDeliverAttempt($dispatchB['planId'], $fB['orderId'], [$itemB => ['delivered' => '8.000', 'rejected' => '2.000']]);
+     drcSetAdmin();
+     rfrCompletePlan($dispatchB['planId']);
++    p28bMarkCompletedBeforeGoLive($dispatchB['planId']); // P28b: this suite tests the legacy (pre-go-live) untouched-remainder path
+     $eventItemB = drcLatestEventItemId($itemB);
+     DeliveryReturnService::receiveReturn($fB['orderId'], 'Restocked', [
+         ['deliveryEventItemId' => $eventItemB, 'returnQty' => '2', 'disposition' => 'RESTOCK'],
+@@ -343,6 +350,7 @@
+     drcDeliverAttempt($dispatchC['planId'], $orderCId, [$itemC => ['delivered' => '5.000', 'rejected' => '3.000']]);
+     drcSetAdmin();
+     rfrCompletePlan($dispatchC['planId']);
++    p28bMarkCompletedBeforeGoLive($dispatchC['planId']); // P28b: this suite tests the legacy (pre-go-live) untouched-remainder path
+     $eventItemC = drcLatestEventItemId($itemC);
+     DeliveryReturnService::receiveReturn($orderCId, 'Restocked', [
+         ['deliveryEventItemId' => $eventItemC, 'returnQty' => '3', 'disposition' => 'RESTOCK'],
+@@ -421,6 +429,7 @@
+     drcDeliverAttempt($dispatch['planId'], $orderId, [$itemId => ['delivered' => '8.000', 'rejected' => '2.000']]);
+     drcSetAdmin();
+     rfrCompletePlan($dispatch['planId']);
++    p28bMarkCompletedBeforeGoLive($dispatch['planId']); // P28b: this suite tests the legacy (pre-go-live) untouched-remainder path
+     $eventItemId = drcLatestEventItemId($itemId);
+     DeliveryReturnService::receiveReturn($orderId, 'Restocked', [
+         ['deliveryEventItemId' => $eventItemId, 'returnQty' => '2', 'disposition' => 'RESTOCK'],
+@@ -494,6 +503,7 @@
+     drcDeliverAttempt($dispatch['planId'], $f['orderId'], [$itemId => ['delivered' => '6.000', 'rejected' => '4.000']]);
+     drcSetAdmin();
+     rfrCompletePlan($dispatch['planId']);
++    p28bMarkCompletedBeforeGoLive($dispatch['planId']); // P28b: this suite tests the legacy (pre-go-live) untouched-remainder path
+ 
+     $eventItemId = drcLatestEventItemId($itemId);
+ 

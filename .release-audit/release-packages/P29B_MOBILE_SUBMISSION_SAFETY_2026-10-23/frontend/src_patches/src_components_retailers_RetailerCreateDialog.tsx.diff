@@ -1,0 +1,39 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P29a_shop_selector_all_retailers/tree/apps/web/src/components/retailers/RetailerCreateDialog.tsx	2026-09-01 13:43:02
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P29b_mobile_submission_safety/tree/apps/web/src/components/retailers/RetailerCreateDialog.tsx	2026-10-23 14:23:17
+@@ -6,6 +6,8 @@
+ import { useCrud } from '@/hooks/useCrud';
+ import { useMyBeatToday } from '@/hooks/useMyBeatToday';
+ import { useOptions } from '@/hooks/useOptions';
++import { apiErrorCode } from '@/lib/api';
++import { clearSubmissionKey, retailerFingerprint, submissionKeyFor } from '@/lib/submissionKey';
+ import { useAuth } from '@/store/auth';
+ 
+ export interface CreatedRetailer {
+@@ -74,6 +76,7 @@
+     endpoint: '/retailers',
+     queryKey: ['retailers'],
+     label: 'Retailer',
++    safeRetryLabel: 'Create retailer',
+   });
+ 
+   const fields = buildRetailerFields({
+@@ -112,8 +115,17 @@
+ 
+         const payload = { ...withLocation, imageUrl: imageUrlDraft === '' ? null : imageUrlDraft };
+ 
+-        crud.create.mutate(payload, {
+-          onSuccess: (created) => onCreated(created),
++        // P29b — the same shop submitted again (after a lost answer or a reload) reuses its key: no second shop.
++        const fingerprint = retailerFingerprint(payload);
++
++        crud.create.mutate({ ...payload, submissionKey: submissionKeyFor('retailer', fingerprint) }, {
++          onSuccess: (created) => {
++            clearSubmissionKey('retailer', fingerprint);
++            onCreated(created);
++          },
++          onError: (error) => {
++            if (apiErrorCode(error) === 'SUBMISSION_KEY_REUSED') clearSubmissionKey('retailer', fingerprint);
++          },
+         });
+       }}
+       renderExtra={() => (

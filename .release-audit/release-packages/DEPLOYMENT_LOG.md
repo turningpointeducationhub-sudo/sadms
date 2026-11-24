@@ -1794,3 +1794,281 @@ document-history code untouched.
 - Backup: `~/sadms_release_backups/pre_caexport_20261004_114002Z/`. No rollback. Business data unchanged. Batch B0001 (2026-10-03, 45 invoices) generated for verification, not marked imported.
 - Pending: next real dispatch (snapshot/PDF check); CA test import.
 - Details: `CA_TALLY_EXPORT_RELEASE_2026-10-05/DEPLOYMENT_LOG.md`.
+
+## 2026-10-07 (UTC) — P22 + P23 combined release: SADMS Help Assistant (guided, no AI) + dashboard Top-products overflow fix
+- Owner-authorised (exact approval wording). The separate GST rounding release was NOT deployed; coupgrade.com untouched.
+- The first preflight stopped on a tooling fault (host has no /dev/fd, so `<(…)` failed). Production was unchanged; the script was fixed and re-rehearsed; the second preflight was ALL PASS.
+- Migration M11 `2026_10_07_ask_sadms_assistant.sql` (18:57:34Z): 4 new assistant_* tables; ledger 29 → 30.
+- Backend: 14 files 18:57:40–41Z (`routes.php` last). Frontend: `index.html` `67e03b42…` → `cd58d40b…` at 18:57:51Z, 61 new assets.
+- Backup: `~/sadms_release_backups/pre_p22p23_20261007_185714Z/`. No rollback. Business counts unchanged.
+- Pending (owner): signed-in web check (tools/7), SE/Driver browser checks, hPanel cron for assistant_purge.php, P21 signed-in check.
+- Details: `P22_P23_COMBINED_RELEASE_2026-10-08/DEPLOYMENT_LOG.md`.
+
+## 2026-10-11 (UTC) / 2026-10-12 (IST) — P24: Today's Approved Sales + IST day/month boundaries (dashboard widgets, retailer home)
+- Owner-authorised (exact approval wording). Preceded by a read-only comparison: 97/97 live src = expected baseline, index cd58d40b…, 0 asset clashes. coupgrade.com untouched. No migration; no business data changed; no production test transactions.
+- Preflight ALL PASS 19:55:21Z (incl. live DB connection time zone = UTC). PHP on the host is now 8.2.34.
+- Backend: `src/Http/Controllers/DashboardController.php` ab02c1eb… → 174bc0fa… at 19:56:23Z (php -l clean). Frontend: `index.html` cd58d40b… → 77d24c99… at 19:56:43Z, 60 new assets, 18 identical, none overwritten.
+- Backup: `~/sadms_release_backups/pre_p24_20261011_195531Z/` (68-table dump, checksums OK). No rollback. Server check ALL PASS; business counts unchanged; ledger 30.
+- Anonymous checks: site serves 77d24c99…; all 78 assets 200 with package hashes; dashboard/orders/auth endpoints 401 without sign-in; error logs not written since 5 Oct.
+- Not verified (needs sign-in): all signed-in screens. Pending (owner): tools/7 as Super Admin; Sales Executive phone check with genuine orders; admin month figures; retailer "Spend this month".
+- Rollback: `bash tools/9_rollback.sh ~/sadms_release_backups/pre_p24_20261011_195531Z` (index first, then the controller; no DB step).
+- Details: `P24_TODAY_APPROVED_SALES_2026-10-11/DEPLOYMENT_LOG.md`, `POST_DEPLOY_CHECKLIST.md` (incl. the known findings kept for separate work).
+
+## 2026-10-12 (UTC) / 2026-10-13 (IST) — P25: retailer credit terms admin-only (S1) + portal-off / delete ends sessions (S3)
+- Owner-authorised (exact approval wording, confirmed). Deployed first and verified before P26. coupgrade.com untouched. No migration; no business data changed; no production test transactions.
+- Read-only live baseline 19:04:35Z: 97/97 src = P24; index.php 37231880…; index.html 77d24c99…. Preflight ALL PASS 19:05:08Z.
+- Backend 19:05:18Z: AuthController ad154db4…, RetailerController 16f6f73f…, public_html/index.php 52bb17d4…. Server check ALL PASS; counts unchanged; ledger 30.
+- Backup: `~/sadms_release_backups/pre_p25_20261012_190517Z/`. No rollback. Anonymous checks: protected routes 401, invalid refresh 401.
+- Pending (owner, signed-in): see `P25_ACCESS_CONTROL_S1_S3_2026-10-12/POST_DEPLOY_CHECKLIST.md`.
+- Details: `P25_ACCESS_CONTROL_S1_S3_2026-10-12/DEPLOYMENT_LOG.md`.
+
+## 2026-10-12 (UTC) / 2026-10-13 (IST) — P26: no double restock after cancellation (G2), movement sign by type (S5), office close/release after first-trip Cancel Delivery (L-02)
+- Owner-authorised (exact approval wording, confirmed). Started after P25 was verified. coupgrade.com untouched. No migration; no business data changed; no production test transactions.
+- Read-only live baseline 19:06Z: src = P24 except P25's two files (package hashes); index.php 52bb17d4…; index.html 77d24c99…. Preflight ALL PASS 19:06:54Z (P25 accepted; 60 new assets, 0 clashes).
+- Backend 19:07:19Z: OrderService 1227d3dd…, DeliveryReconciliationService 2cf8b9dd…, VehiclePlanService e906d89f…, DeliveryReturnService a08eaf1a…, ProductController 6fbc43f7…. Frontend index.html 77d24c99… → 8d4902b0… at 19:07:20Z (60 added, 18 identical).
+- Backup: `~/sadms_release_backups/pre_p26_20261012_190711Z/`. No rollback. Server check ALL PASS; all 78 assets served with package hashes.
+- Error log: one pre-deployment entry 12 Oct 11:43:26Z (DB connection "Operation not permitted", as on 5 Oct); nothing written since either deployment.
+- Pending (owner, signed-in): see `P26_STOCK_DELIVERY_G2_S5_L02_2026-10-12/POST_DEPLOY_CHECKLIST.md`. Historical-impact investigation NOT approved, NOT run.
+- Details: `P26_STOCK_DELIVERY_G2_S5_L02_2026-10-12/DEPLOYMENT_LOG.md`.
+
+## 2026-10-13 (UTC) — Historical-impact investigation for G2, S5, S1, S3, L-02 (read-only; no deployment)
+- Owner-approved (confirmed in own words). Server-confirmed READ ONLY sessions, SELECT only, rolled back; nothing changed.
+- Result: no confirmed findings and no candidates. G2, S5, S3 and L-02 are determined as no impact (complete records since 3 Aug). S1: no executive-set restricted setting is in effect; changes later reverted cannot be determined (the audit trail has no field values).
+- Report: `FINDINGS_HISTORICAL_IMPACT_PLAN_2026-10-12/HISTORICAL_IMPACT_REPORT_2026-10-13.md`. Owner checklist: `OWNER_CHECKLIST_P24_P25_P26_2026-10-13.md`.
+
+## 2026-10-13 (UTC/IST) — P27: CA / Tally export uses the CA's full 44-column template layout (layout only)
+- Owner-authorised 2026-10-13, acknowledging that the CA has not yet test-imported the full template. No migration; no financial or business data changed; no batch created or marked imported; GST-rounding/warning package NOT included; coupgrade.com and the CRM untouched.
+- Read-only live baseline 07:00Z: 97/97 src = expected P26 state; index.php 52bb17d4…; index.html 8d4902b0…. Preflight ALL PASS 07:03:29Z (6/6 saved batch files intact).
+- Backend 07:04:49Z: CaSalesExportProfile fa7b6209…, CaSalesExportWorkbook f91c3f31…, CaSalesExportService 90b788fe…. Frontend index.html 8d4902b0… → 0d0b13e4… at 07:04:55Z (60 added, 18 identical).
+- Backup: `~/sadms_release_backups/pre_p27_20261013_070431Z/`. No rollback. Server check ALL PASS (counts unchanged; saved batches B0001–B0006 byte-identical; B0006 = b07d241b…). All 78 assets served with package hashes; CA routes 401 without sign-in; no error log written.
+- Read-only live verification ALL PASS: live profile 44 columns A..AR; B0006 rows through the live writer: 39,795 values under matching headers, 23 additional columns blank, totals unchanged.
+- Pending (owner, signed-in): preview on screen, B0006 download via the app, first new v3 batch, CA test import — `P27_CA_EXPORT_TEMPLATE_LAYOUT_2026-10-13/POST_DEPLOY_CHECKLIST.md`.
+- Details: `P27_CA_EXPORT_TEMPLATE_LAYOUT_2026-10-13/DEPLOYMENT_LOG.md`.
+
+## 2026-10-15 (UTC) — P28a: read-only Trip Stock Reconciliation view + report; whole-unit rule on Receive Rejected Return
+- Owner-authorised (exact approval wording). No migration; no business data changed; no production test transactions; coupgrade.com and the CRM untouched.
+- Before approval: legacy-order blocker for P28b resolved — test order SO/2026-27/00318 cancelled by the owner (06:19Z), verified read-only, legacy report A = 0 (see P28b package).
+- Preflight ALL PASS 06:25:57Z (fresh live comparison: 97/97 src = recorded P27 state; index.php 52bb17d4; index.html 0d0b13e4; 62 new assets, 0 clashes).
+- Backend 06:26:25Z (6 files, routes.php last). Frontend index.html 0d0b13e4 → 40ab1939 at 06:26:36Z (62 added, 18 identical). Server check ALL PASS.
+- **Incident:** homepage 403 for ~45 s (06:26:36–06:27:21Z) — new frontend files installed mode 600 (package extracted with umask 077 + cp -p). Fixed by chmod 644 on exactly those files; backend files aligned 06:27:48Z; server check ALL PASS again; all assets 200; no error log written. No rollback.
+- Backup: `~/sadms_release_backups/pre_p28a_20261015_062609Z/`.
+- Pending (owner, signed-in): `P28A_TRIP_RECONCILIATION_VIEW_2026-10-13/POST_DEPLOY_CHECKLIST.md`.
+- Details: `P28A_TRIP_RECONCILIATION_VIEW_2026-10-13/DEPLOYMENT_LOG.md`.
+
+
+## 2026-10-18 (UTC) — P28b: expected returns at Complete Plan, Record Receipt (damaged held), dispatched-order cancel guard, manual-status rule, recovery mode
+- Owner-authorised (exact MANIFEST §A wording, revised 2026-10-17 with the precision rule for expected-back rows). P28a accepted with its two display defects, fixed here. coupgrade.com and the CRM untouched; no production test transaction.
+- Preflight ALL PASS 04:38:54Z (fresh: live = P28a, 99 files; index 40ab1939); legacy gate 1 A = 0.
+- Backup `~/sadms_release_backups/pre_p28b_20261018_043905Z/` (BACKUP_SHA256SUMS 16/16 verified). M12 04:39:50Z (ledger 31). Backend 04:40:03Z (9 files, mode 644; go-live 04:40:03.111). Frontend index.html 40ab1939 → 33272093 at 04:40:24Z (63 added). Server check ALL PASS 04:40:35Z incl. web-readable files and legacy gate 2 A = 0. Step 7 not run (exception DISABLED). Step 8 retired P22_P23 / P26 / P28A rollback tools (originals preserved).
+- No incident. Pending (owner, signed-in): `P28B_TRIP_RETURNS_RECEIPTS_2026-10-14/POST_DEPLOY_CHECKLIST.md`.
+- Details: `P28B_TRIP_RETURNS_RECEIPTS_2026-10-14/DEPLOYMENT_LOG.md`. Separate open issue: `ISSUE_ORDER_ENTRY_UNIT_PRECISION_2026-10-17.md`.
+
+## 2026-10-19 (UTC) — P28b1: Trip Stock Reconciliation product status wording (frontend only)
+- Owner-authorised (MANIFEST §A). index.html 33272093 → 173bf5e7 at 03:25:04Z (63 assets added). No backend, migration, record or setting change; coupgrade.com and the CRM untouched; no production test transaction.
+- Preflight ALL PASS 03:24:37Z; backup `~/sadms_release_backups/pre_p28b1_20261019_032444Z/` (4/4 verified); server check ALL PASS 03:25:15Z (81 files mode 644; HTTP 200 with package bytes for / and 65 files; P28b src/M12/control/records unchanged).
+- No incident. Pending: owner look-only checks; genuine receipt + stock effect (P28b item 8).
+- Details: `P28B1_TRIP_PRODUCT_STATUS_LABEL_2026-10-19/DEPLOYMENT_LOG.md`.
+
+## 2026-10-20 (UTC) — P28c: Declare Shortage → Approve Loss (no direct Write Off), damaged decisions, linked loss recovery, guarded corrections, physical-stock sign-off with Reopen; order acceptance locks product rows
+- Owner-authorised (exact MANIFEST §A wording). coupgrade.com and the CRM untouched; no production test transaction; legacy cancellation exception stays DISABLED; P28d not started.
+- Preflight ALL PASS 09:42:32Z (fresh: live = P28b src 99 files, index 173bf5e7, PHP 8.2.34, ledger 31).
+- Backup `~/sadms_release_backups/pre_p28c_20261020_094242Z/` (13/13 verified, 71-table dump complete). M13 a7bc7014 09:43:25Z (ledger 32). Backend 09:43:36Z (6 files, routes.php last, mode 644): TripReconciliationActionsService b3e53ab9, DeliveryReturnService 27f2cbb4, OrderService d29e7e1a, TripStockReconciliationService a784d3b3, TripStockReconciliationController d72a5ea1, routes 9cfeb476. Frontend index.html 173bf5e7 → 107f28e4 at 09:43:51Z (63 added). Server check ALL PASS 09:44:04Z (87 files 644, HTTP 200 with package bytes, counts unchanged). Step 7 status only (ACTIVE / DISABLED). Step 8 retired only P28B tools/9_rollback.sh (original preserved).
+- No incident. Pending (owner, signed in, look only): `P28C_TRIP_SHORTAGES_LOSSES_SIGNOFF_2026-10-19/POST_DEPLOY_CHECKLIST.md`; genuine receipt + stock effect (P28b item 8).
+- Details: `P28C_TRIP_SHORTAGES_LOSSES_SIGNOFF_2026-10-19/DEPLOYMENT_LOG.md`.
+
+## 2026-10-22 (UTC) — P28d: loading confirmation before dispatch (database-enforced gate) + server-only emergency bypass; contains the P28c1 frontend fixes
+- Owner-authorised (approval of the final 279-file package: index a8335be9, TripLoadingService 292eaa57, M14 aaf99ec0). coupgrade.com and the CRM untouched; no production test transaction; emergency bypass OFF; legacy cancellation exception DISABLED; P28c1 not deployed separately; P29 not deployed.
+- Upload 19:18:14Z (279/279 OK on server). Preflight ALL PASS 19:18:26Z (live = P28c src 100 files, index 107f28e4, PHP 8.2.34, ledger 32; 7 PLANNED plans listed).
+- Backup `~/sadms_release_backups/pre_p28d_20261022_191836Z/` (15/15 verified, 77-table dump complete). M14 aaf99ec0 19:19:03Z (ledger 33). Gate ON 19:19:15.725Z, then backend (8 files, routes.php last, mode 644): TripLoadingService 292eaa57 (new), TripLoadingController 02c84b5b (new), OrderService 8973eccf, VehiclePlanService 1d83bc62, TripStockReconciliationService a2c9e548, TripStockReconciliationController 74ea1148, VehiclePlanController 84e1586b, routes 6f0b080e. Frontend 19:19:21Z → index.html a8335be9. Server check ALL PASS 19:19:33Z. Bypass OFF. P28c tools/9_rollback.sh retired.
+- No incident. Pending (owner, signed in, look only): `P28D_LOADING_CONFIRMATION_2026-10-22/POST_DEPLOY_CHECKLIST.md`.
+- Details: `P28D_LOADING_CONFIRMATION_2026-10-22/DEPLOYMENT_LOG.md`.
+
+## 2026-10-22 (UTC) — P29 Shop-wise Order Report: attempt 1 STOPPED at preflight — production NOT changed
+- Owner approval (exact §A). Upload verified (244 files). Step 1 FAILED 20:11:39Z only on "P29 route not live yet" (HTTP 307 from the Hostinger CDN for unknown paths; following it → 404). All baseline checks passed.
+- Stopped per the owner's rule: no backup, no rollback, no file changed (verified read-only). Details: `P29_ATTEMPT1_STOPPED_AT_PREFLIGHT_2026-10-22.md`.
+
+## 2026-10-22 (UTC) — P29 attempt 2: deployed 20:19:28–33Z, step 5 FAILED on one check, ROLLED BACK 20:20:14Z — production = P28d (verified)
+- Corrected tools (CDN self-redirect retry; deployed files unchanged, owner-approved retry). Preflight ALL PASS; backup `~/sadms_release_backups/pre_p29_20261022_201917Z` (verified).
+- Step 5: everything passed except `/reports/shop-orders/summary.xlsx` 404 (other 3 P29 routes 401). 16 s later it answered 401 → transient (worker still on the previous routes.php). Per the owner's rule: rollback guard `--check` passed → `tools/9_rollback.sh` → P28d's own server check ALL PASS. No data changed.
+- Details: `P29_ATTEMPT2_ROLLED_BACK_2026-10-22.md`.
+
+## 2026-10-22 (UTC) — P29 Shop-wise Order Report DEPLOYED (attempt 3) 20:49:40–20:50:19Z — SERVER CHECK ALL PASS
+- Owner-approved (exact §A; retries authorised). Preflight ALL PASS; backup `~/sadms_release_backups/pre_p29_20261022_204929Z` (verified). Backend 99783de9 / 7b55a36f / routes 05dd55a2; step 3 readiness: all 4 routes 401 in 5 consecutive rounds at 29 s (`.xlsx` 404s in the first 18 s, recorded). Frontend index.html 97b00049. Step 5 ALL PASS (single run). P28d preserved (its tools/6: only the 4 expected differences; gate, triggers, M14, bypass OFF, control ACTIVE/DISABLED).
+- Pending: owner's 12 signed-in checks. Rollback order: P29 before P28d. Details: `P29_SHOP_ORDER_REPORT_2026-10-23/DEPLOYMENT_LOG.md`.
+
+## 2026-10-23 (UTC) — P28D1: guarded P28d rollback tool (server staging only)
+- Owner-approved. 04:37:19Z: staged P28d `tools/9_rollback.sh` 4a49b89b → guarded ad1a30e6 (original kept as `9_rollback.sh.superseded_by_P28D1` + `~/release_staging/_P28D1_superseded_tools/`). Guarded `--check`: REFUSED exit 7 while P29 is installed. No application, public_html, database or setting change (fingerprints identical). No incident.
+- Details: `P28D1_ROLLBACK_GUARD_2026-10-23/DEPLOYMENT_LOG.md`.
+
+## 2026-10-23 (UTC) — P29a shop selector (every retailer) + pending-filter notice DEPLOYED 05:04:44–05:04:57Z — SERVER CHECK ALL PASS
+- Owner-approved (exact §A). Preflight ALL PASS; backup `~/sadms_release_backups/pre_p29a_20261023_050432Z` (verified). Backend ShopOrderReportService be7a8825, ShopOrderReportController e6da03e7 (routes.php unchanged 05dd55a2); frontend index.html 18aa5353. Step 3: 4 report routes 401 × 5 rounds at 9 s. Step 5 ALL PASS incl. server-side selector check 1,283 = SQL 1,283 in order. P28d intact (its tools/6: only the 4 known differences). Pending: owner's 12 signed-in checks. Rollback order P29a → P29 → P28d. Details: `P29A_SHOP_SELECTOR_ALL_RETAILERS_2026-10-23/DEPLOYMENT_LOG.md`.
+
+## 2026-10-23 (UTC) — P29b mobile save safety DEPLOYED 11:37:13–11:37:41Z — SERVER CHECK ALL PASS
+- Owner-approved (exact §A, confirmed in-session); all-clear from the P28d and P29 sessions. P30 (Hindi/Marathi) NOT deployed.
+- Backup `~/sadms_release_backups/pre_p29b_20261023_113658Z` (verified). M15 d4800232 (ledger 34; orders/retailers.submission_key + unique
+  indexes; existing rows unchanged). Backend OrderService cd5d1019, OrderController ab0ed361, RetailerController c32ba760 (routes.php unchanged
+  05dd55a2). Frontend index.html f6589dba. Step 6 ALL PASS (single run). P28d (triggers, gate go-live, control, bypass 0) and P29/P29a
+  (shop-report files, routes 401) preserved. Records SO/02261, SO/02262, RTL742539 unchanged.
+- Rollback order now P29b → P29a → P29 → P28d (P29b guard --check: allowed). Pending: owner signed-in checks; field check on the SE's phone.
+- Details: `P29B_MOBILE_SUBMISSION_SAFETY_2026-10-23/DEPLOYMENT_LOG.md`, server output `P29B_server_steps_2026-10-23.log`.
+
+## 2026-10-24 (UTC) — P32 Today's Bookings cards: attempt 1 ROLLED BACK 03:12:14Z — production = P29b (verified)
+- Owner-approved (exact §A); all-clear from all four sessions. Preflight ALL PASS (0 source/creator mismatches). Backup
+  `~/sadms_release_backups/pre_p32_20261024_031126Z` (now in `rolled_back/`). Step 3 installed the 3 backend files but its read-only
+  functional check silently did not run (process substitution needs /dev/fd, absent on the host) → treated as a failure → guarded
+  rollback (check allowed). Frontend never installed. After: P29b's own server check ALL PASS; P28d/P29/P29a preserved.
+- Not redeployed; tools fix + new owner approval needed. Details: `P32_TODAY_BOOKINGS_CARDS_2026-10-24/DEPLOYMENT_LOG.md`,
+  `P32_server_steps_2026-10-24.log`.
+
+## 2026-10-25 (UTC) — P32 Today's Bookings cards DEPLOYED (attempt 2, revision 2) 13:19:28–13:19:46Z — SERVER CHECK ALL PASS
+- Owner-approved (exact §A revision 2); all-clear from all four sessions. Preflight ALL PASS (0 source/creator mismatches).
+  Backup `~/sadms_release_backups/pre_p32_20261025_131913Z` (verified). Backend Clock 0711f914, OrderController 36ef2dc0,
+  DashboardController 52dcc759 (routes.php unchanged 05dd55a2); frontend index.html 781610b6. Step 3 + step 5 functional checks
+  ran 5/5 on the live code. Step 5 ALL PASS single run. P28d / P29 / P29a / P29b preserved.
+- Rollback order now P32 → P29b → P29a → P29 → P28d. Pending: owner's signed-in checks (POST_DEPLOY_CHECKLIST.md).
+- Details: `P32_TODAY_BOOKINGS_CARDS_2026-10-24/DEPLOYMENT_LOG.md`, `P32_server_steps_2026-10-24.log`.
+
+## 2026-10-26 04:00:32Z — P30_NATIVE_LANGUAGE_SE_WORKFLOW_2026-10-23 DEPLOYED (codex-crm-81)
+
+- Owner's exact MANIFEST §A approval given directly to codex-crm-81 (text matched §A exactly); all-clears codex-crm-22, -97,
+  -f8, -cc. Package SHA256SUMS 83f56319987d0347… (510 files) verified locally and on the server after upload.
+- Step 1 PREFLIGHT ALL PASS (live = P32 781610b6, src 104 = P32 state). Step 2 backup
+  `~/sadms_release_backups/pre_p30_20261026_040002Z` (verified; holds P32 index 781610b6). Step 3: 66 assets added, 17
+  identical, index.html → 34b59bd76387c59aa2914aa2053989b698574f30865e08e1ea91df9c34a31f11. Step 4 SERVER CHECK ALL PASS
+  (single run). Frontend only: backend unchanged (Clock 0711f914, OrderController 36ef2dc0, DashboardController 52dcc759,
+  ShopOrderReportService be7a8825, ShopOrderReportController e6da03e7, routes 05dd55a2); 84 files mode 644.
+- Read-only after: P30 9_rollback --check allowed (nothing changed); P32 9_rollback --check REFUSES while P30 is live;
+  report + dashboard routes 401 signed out; pages 200.
+- Rollback order now P30 → P32 → P29b → P29a → P29 → P28d. Pending: owner's signed-in checks (POST_DEPLOY_CHECKLIST.md A1–A9)
+  and a real workflow on Demo Exec's phone (B) — his incident stays open until then.
+- Details: `P30_NATIVE_LANGUAGE_SE_WORKFLOW_2026-10-23/DEPLOYMENT_LOG.md`, `P30_server_steps_2026-10-26.log`.
+
+## 2026-10-26 19:51:24Z (server clock) — P33_CA_EXPORT_FINAL_SHEET_2026-10-27 DEPLOYED (codex-crm-cc [c73c4e]) — SERVER CHECK ALL PASS
+
+- The owner's approval text matched MANIFEST §A exactly. All-clears from codex-crm-22, -f8, -81, -97. Package SHA256SUMS d401ab2a… (209 files) verified on the server.
+- Step 1 PREFLIGHT ALL PASS. Step 2 backup `~/sadms_release_backups/pre_p33_20261026_195058Z` (verified).
+- Step 3 backend: CaSalesExportWorkbook 4a604295, CaSalesExportService 96f6e85c, CaSalesExportProfile 3d988195 (replacing P27 f91c3f31 / 90b788fe / fa7b6209); routes.php 05dd55a2 unchanged; functional check 6/6 on live data; 9 saved batches byte-identical.
+- Step 4 frontend: index.html → fd701dccedf3e6a4ce0e104b7b25243a2c8ee4144367b89ea3294808f2f84de5. Step 5 SERVER CHECK ALL PASS (single run).
+- P32 / P29 files unchanged; shop-order routes 401.
+- Rollback order now P33 → P30 → P32 → P29b → P29a → P29 → P28d. Pending: owner's signed-in checks, the CA's Tally import, and the still-open P30 checks (A1–A9, Demo Exec's phone).
+- Details: `P33_CA_EXPORT_FINAL_SHEET_2026-10-27/DEPLOYMENT_LOG.md`, `P33_server_steps_2026-10-27.log`.
+
+## 2026-10-28 07:28:27Z (server clock) — P34_SALES_REPORT_FILTERS_2026-10-28 DEPLOYED (SADMS sales report filters [a3a5cb]) — SERVER CHECK ALL PASS
+
+- The owner's approval text matched MANIFEST §A exactly (diffed byte-for-byte). All-clears from codex-crm-22, -f8, -81, -97, -cc [c73c4e], -cc [bb4518].
+  Archive ba9ec0e1…; package SHA256SUMS (268 files) verified locally and on the server.
+- Step 1 PREFLIGHT ALL PASS (live = P33: src 104, routes 05dd55a2, index fd701dcc; newest backup pre_p33). The package code ran on live data: 11/11.
+  INFO: the old page's default "this month" started on 30 Sep (+35 orders, 81,974.00). No IST-midnight or duplicate-address differences.
+- Step 2 backup `~/sadms_release_backups/pre_p34_20261028_072732Z` (verified).
+- Step 3 backend: SalesReportService 78232093 (new), SalesReportController a4b1a19b (new), routes.php 05dd55a2 → d128ec86.
+  src 106 files; 9 routes 401 in 5 rounds; functional check 11/11.
+- Step 4 frontend: 70 assets added, 14 identical; index.html → cc3f0626b5ff60cb921bbe14f4d345ba2ba7a42b0a1827e7c0c57c9a1679c901.
+- Step 5 SERVER CHECK ALL PASS (single run). 88 files at mode 644. No public_html file changed except index.html. Business
+  counts unchanged. Ledger 34.
+- After, read-only:
+  * unchanged: Clock 0711f914, OrderController 36ef2dc0, DashboardController 52dcc759, ShopOrderReportService be7a8825,
+    ShopOrderReportController e6da03e7, CaSalesExport Workbook 4a604295 / Service 96f6e85c / Profile 3d988195;
+  * 401 signed out: P28d loading-checks / dispatch, the 4 shop-orders routes, CA profile, dashboard, orders;
+  * pages 200;
+  * P34 9_rollback --check allowed; P33's refuses (newer backup) as designed.
+- Rollback order now P34 → P33 → P30 → P32 → P29b → P29a → P29 → P28d. Pending: the owner's signed-in checks (P34
+  POST_DEPLOY_CHECKLIST.md), plus those still open for P33 and P30.
+- Details: `P34_SALES_REPORT_FILTERS_2026-10-28/DEPLOYMENT_LOG.md`, `P34_server_steps_2026-10-28.log`.
+- 07:30Z (codex-crm-22, read-only): P28d intact after P34 — routes d128ec86 with P28d routes present, index cc3f0626, src 106, ledger 34, triggers and gate present, bypass OFF; P28d guarded rollback --check REFUSES (exit 7, pre_p34 newer) as designed. Logged in P28d's DEPLOYMENT_LOG.
+
+## 2026-10-29 — P35_VEHICLE_PLAN_READINESS_2026-10-29 DEPLOYED (codex-crm-f4, owner's exact MANIFEST §A approval)
+- All 7 peer sessions gave an all-clear before SSH and were sent a done notice afterwards.
+- Upload sha256 74940fe0…; SHA256SUMS b94d79d2… verified on the server (0 failures).
+- Step 1 preflight 09:27:44Z: ALL PASS.
+  * Isolation I1 READ-COMMITTED (u339720665_sadms@localhost); I2 INFO (no PROCESS privilege); I3 PASS (154 files).
+  * Global isolation READ-COMMITTED; init_connect empty.
+  * Package code check 7/7.
+- Step 2 backup 09:27:57Z: `/home/u339720665/sadms_release_backups/pre_p35_20261029_092757Z`, sums OK.
+- Step 3 backend 09:28:18Z: 6 files installed at mode 644; src/ 107 files; 7 routes answered 401 in 5 rounds; isolation PASS; check 7/7.
+- Step 4 frontend 09:30:07Z: 69 assets added, 17 identical; index.html 056f2734….
+- Step 5 server check 09:30:16Z, single run: SERVER CHECK ALL PASS.
+  * Business counts unchanged; ledger 34 (no migration).
+  * The switch is ON for 0 companies.
+  * HTTP checks pass; isolation PASS; check 7/7.
+- Peer read-only confirmations after deployment (all as expected):
+  * ShopOrderReportService be7a8825, Controller e6da03e7, ShopOrderReportPage.tsx c050610c (live chunk Di7QBorL d0efb492);
+    4 shop-orders routes 401.
+  * SalesReportService 78232093, Controller a4b1a19b; sales-report routes 401.
+  * Clock 0711f914, DashboardController 52dcc759, OrderController 959444dc (P35).
+  * CA files 4a604295 / 96f6e85c / 3d988195 unchanged, controller = backup; ca-export/sales/{profile,preview,batches} 401.
+  * Triggers trg_vp_loading_gate and trg_orders_loading_gate present; gate ACTIVE since 2026-10-22 19:19:15Z; 0 bypass
+    windows.
+  * Live src differs from the pre-P35 backup only in the 5 package files, plus the new controller.
+  * P30 staging and the pre_p30 / pre_p33 / pre_p34 backups are present and untouched.
+- NOT done (no approval): the switch was not enabled for any company; no plan or order was corrected; the database
+  isolation setting was not changed; coupgrade.com and the CRM were not touched.
+- Rollback order now P35 → P34 → P33 → P30 → P32 → P29b → P29a → P29 → P28d.
+- 9_rollback --check was not run on production after the deployment; it was validated in the rehearsal.
+- Pending: the owner's signed-in UI checks (P35 POST_DEPLOY_CHECKLIST A1–A9). Enabling the switch needs a separate
+  approval (checklist C).
+- Server log: `P35_server_steps_2026-10-29.log`.
+- 2026-10-29 09:34:43Z (codex-crm-f4, owner-requested, read-only): P35 `9_rollback.sh pre_p35_20261029_092757Z --check`
+  was run after all 7 peer sessions gave an all-clear (done notices sent).
+  * **Exit 0**, no refusal: "guard: live = P34 + 6/6 P35 files, routes.php bd196252…, index.html 056f2734… — no other
+    deployment found; rollback allowed / CHECK ONLY: nothing changed".
+  * The staging SHA256SUMS still verify on the server, and live is unchanged afterwards (index 056f2734, routes
+    bd196252, src 107).
+  * No rollback was executed.
+- Package checksum note: the local package `SHA256SUMS` (b94d79d2…) is kept **unchanged**. It now flags only
+  `DEPLOYMENT_LOG.md`, because the post-deploy record was appended to it; the first 19 lines still hash to the listed
+  f263da74…. Evidence is in `P35_post_deploy_checksum_evidence_2026-10-29/CHECKSUM_NOTE.md`.
+
+## 2026-11-02 05:49:22–05:50:41Z (server clock) — P36_CA_EXPORT_SALES_IMPORT_2026-11-02 DEPLOYED (codex-crm-cc [c73c4e]) — SERVER CHECK ALL PASS
+- The owner's approval text matched MANIFEST §A byte-for-byte. All-clears came from all 8 other sessions: codex-crm-81, -f8, -d9,
+  -22, codex-crm-cc [bb4518], SADMS sales report filters, -97 and -f4.
+- Upload archive sha256 4ed62ddf…; server `sha256sum -c SHA256SUMS` OK; `_p36.sh` d3c6e9e3, `p36_check.php` 1b63dc32.
+- Step 1 PREFLIGHT ALL PASS: src 107 = P35, CA files = P33, routes bd196252, index 056f2734, ledger 34, PhpSpreadsheet 5.9.0,
+  PHP 8.2.35, no backup newer than pre_p35.
+- Step 2 backup `~/sadms_release_backups/pre_p36_20261102_054937Z`, verified. It lists 12 saved batches, all sha-ok:
+  B1–B6 v2, B7–B9 v3, B10–B12 v4.
+- Step 3 installed Workbook 1f5e5aa3, Service 78fd3129 and Profile 76cceffb; routes unchanged; 6 routes returned 401 in
+  5 rounds (9 s).
+  - Functional check 6/6 on live data: 3,027 lines, 133,188 cells = prepare(); sums 3,177,322.60 / 3,042,166.71 = the
+    stored invoices.
+  - All 12 batches re-download byte-identical; nothing written.
+- Step 4: 67 assets added, 19 identical; index.html → 7ee514a3.
+- Step 5 SERVER CHECK ALL PASS (single run): 90 files at mode 644; business counts unchanged; the same 6/6 functional check.
+- Afterwards, read-only, all unchanged:
+  - Clock 0711f914, DashboardController 52dcc759, OrderController 959444dc;
+  - ShopOrderReportService be7a8825, ShopOrderReportController e6da03e7;
+  - SalesReportService 78232093, SalesReportController a4b1a19b.
+  - The 4 /reports/shop-orders routes and /reports/sales-report answer 401.
+- Rollback order now: **P36 → P35 → P34 → P33 → P30 → P32 → P29b → P29a → P29 → P28d**. P35's rollback refuses while
+  P36's backup is the newest.
+- Pending:
+  - the owner's signed-in checks (P36 POST_DEPLOY_CHECKLIST A1–A4; B is optional);
+  - the CA's real Tally import (C1/C2). No Tally compatibility is claimed.
+- Server log: `P36_server_steps_2026-11-02.log`.
+
+## 2026-11-06 21:48:43–21:50:30Z (server clock; 2026-11-07 IST) — P37_VEHICLE_PLAN_FILTERS_INVOICES_VEHICLE_SUMMARY_2026-11-07 DEPLOYED (session <other-session>) — SERVER CHECK ALL PASS
+- The owner's approval text matched APPROVAL_WORDING.md. Fresh all-clears (explicit replies before any SSH) from <other-session> and <other-session>; both work only on the separate JGS VPS. Done notices sent afterwards.
+- Host in-mum-web1994.main-hosting.eu, user u339720665, app root ~/domains/sadms.shop (domain→path proven by the preflight). Upload archive sha256 0cd2115a…; server `sha256sum -c SHA256SUMS` OK (149 files); SHA256SUMS bcd0dcbe…, tools/_p37.sh 03de39e0…, tools/p37_check.php 491b8f32… as approved.
+- Step 1 PREFLIGHT ALL PASS: src 107 = P36, three files = P36 baseline, routes bd196252…, index 7ee514a3…(full hash matched), ledger 34, PHP 8.2.35, PhpSpreadsheet 5.9.0, no later backup.
+- Step 2 backup `~/sadms_release_backups/pre_p37_20261106_214858Z`, verified. Counts before: orders 2931, items 7871, invoices 2280, payments 7, stock_movements 6549, vehicle_plans 25, vehicle_plan_orders 63, ledger 34.
+- Step 3 backend 21:49:33Z: VehiclePlanController, VehiclePlanSummaryController, routes.php (c70599a1…) installed at mode 644; 401 on all checked routes in 5 rounds (9 s); functional check 6/6 on live data (15 plans for one real vehicle = database; 11 invoice numbers shown, 11 real; read-only).
+- Step 4 frontend 21:49:57Z: 68 assets added, 18 identical; index.html -> f062ba6c849366ba64b6b46dbae7020bf2e30173cb8cf9c87aa082518979708a.
+- Step 5 SERVER CHECK ALL PASS (single run): src 107 = expected after P37, 90 files at 644, all business counts unchanged, ledger 34 (no migration), HTTP 70/70 files with the package's bytes, 11 routes 401.
+- NOT done: no migration, no business data written, no enforcement setting changed; owner's signed-in checks (POST_DEPLOY_CHECKLIST.md) pending. Known untested: production-scale performance (see MANIFEST §8).
+- Rollback order now: P37 → P36 → P35 → P34 → P33 → P30 → P32 → P29b → P29a → P29 → P28d. Staged package: ~/release_staging/P37_VEHICLE_PLAN_FILTERS_INVOICES_VEHICLE_SUMMARY_2026-11-07.
+
+## 2026-11-14 15:57:37–16:05:40Z (server clock) — P44_SE_CARDS_ONLY_2026-11-14 DEPLOYED (session hiteshkulkarni-c0) — SERVER CHECK ALL PASS (with one approved, checker-only deviation)
+- Owner's approval text matched APPROVAL_WORDING.md exactly. Fresh explicit all-clears (replies before any SSH) from hiteshkulkarni-1a (local security audit), -6a (local website), -9d (read-only SSH only; asked that public_html/staging/ not be deleted or overwritten — untouched, still only default.php). hiteshkulkarni-56 had left the session list and gave none.
+- Host in-mum-web1994.main-hosting.eu, user u339720665, app root ~/domains/sadms.shop. Upload archive sha256 315c2038…; server `sha256sum -c SHA256SUMS` OK (227 files); SHA256SUMS ef3a25c3…, tools/_p44.sh 1f88b2ae…, tools/p44_check.php f311bfba… as approved.
+- Step 1 PREFLIGHT ALL PASS (src 107 = P37, DashboardController 52dcc759…, routes c70599a1…, index f062ba6c…, ledger 34, no later backup, PHP 8.2.35).
+- Step 2 backup `~/sadms_release_backups/pre_p44_20261114_155737Z`, checksums verified.
+- Step 3 backend 15:58:02Z: DashboardController.php installed, 70db1e4e…, mode 644, 401 on all checked routes in 5 rounds. **Its read-only functional check FAILED: "companies 1, passed 0 (need 6…)"; the script stopped itself.**
+  - Cause (read-only diagnosis): `PHP Fatal error: Uncaught Error: Call to undefined function exec() in tools/p44_check.php:69` — Hostinger's CLI PHP disables exec(); the checker runs itself through exec(). A defect in the checker, not in the installed code (hash correct). The local rehearsal did not show it because exec() works locally.
+  - Stopped and reported to the owner. Owner then approved a limited deviation: enable exec() for the CHECKER PROCESS ONLY by a command-line flag; no php.ini, hosting setting, application file or approved tool file changed.
+  - Exact override, evidence run (read-only, one company): `php -d disable_functions= tools/p44_check.php ~/domains/sadms.shop check dae0f79d-b2f8-4c9c-bbe2-e4c3bd22e90e` → 6/6 PASS, exit 0.
+  - Step 5 was run with a temporary wrapper outside the package (`~/p44_override_bin/php`, put first on PATH for that one run, removed afterwards) that adds `-d disable_functions=` only when the php command line contains `p44_check.php`; all other php calls ran the real /usr/bin/php untouched.
+- Before step 4 the owner-required state check passed: P44 backend, P37 index f062ba6c…, backup newest and verified, 0 of 67 new assets present, no intervening deployment.
+- Step 4 frontend 16:05:40Z: 67 assets added, 19 identical; index.html → 52346af6d2b5cee00ffb7693c74331a653821d6fb611d002be31a35fb05a8461.
+- Step 5 `bash tools/5_post_deploy_server_check.sh ~/sadms_release_backups/pre_p44_20261114_155737Z` (with the wrapper) — SERVER CHECK ALL PASS, every check run: src 107 = expected after P44 (0 differences); routes.php c70599a1…; 88 files at 644, none unreadable; index.php unchanged (52bb17d4…); no previously deployed public file removed or changed except index.html; business counts unchanged (orders 3186, items 8634, invoices 2282, payments 7, stock_movements 6554, vehicle_plans 27, vehicle_plan_orders 65, ledger 34); HTTP GET / = P44 index, entry files + all new assets 70/70 = 200 with the package's bytes; 6 routes 401 signed out; functional check 6/6 on live data — Admin and 23 salesperson logins answer, each card = independent recount of that salesperson's own bookings (23 checked), their sum = Admin card (28 bookings, ₹71,948.07 at the check), split by booker = company total, nothing written.
+- Afterwards, read-only: controller 70db1e4e… mode 644, index 52346af6… mode 644 (publicly fetched hash identical), signed-out /dashboard/summary 401, public_html/staging/ unchanged, wrapper removed.
+- NOT done / pending: the owner's signed-in checks (P44 POST_DEPLOY_CHECKLIST.md A/B, on a phone); no test transactions created; checker to be fixed separately (no exec()) — the sealed package was not modified. Known untested: real-phone display, production-scale speed.
+- Rollback: `bash ~/release_staging/P44_SE_CARDS_ONLY_2026-11-14/tools/9_rollback.sh ~/sadms_release_backups/pre_p44_20261114_155737Z --check`, then without --check (restores exactly P37; refuses if anything newer was deployed). Rollback order now: P44 → P37 → P36 → P35 → P34 → P33 → P30 → P32 → P29b → P29a → P29 → P28d. Staged package: ~/release_staging/P44_SE_CARDS_ONLY_2026-11-14. (tools/9_rollback.sh does not call the checker or exec(), so it needs no override.)

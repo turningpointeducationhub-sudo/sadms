@@ -1,0 +1,14 @@
+--- work/P37_vehicle_plan_filters_invoices_vehicle_summary/tree/apps/web/src/i18n/messages.en.ts	2026-11-07 01:53:33
++++ work/P44_se_cards_only/tree/apps/web/src/i18n/messages.en.ts	2026-11-14 17:53:19
+@@ -273,6 +273,11 @@
+   'dash.kgDelivered': '{n} KG delivered',
+   'dash.todayApproved': 'Today\'s Approved Sales',
+   'dash.todayApprovedHint': '{n} orders · Orders placed today and approved by Admin.',
++  'dash.todayBookings': 'Today\'s Bookings',
++  'dash.todayBookingsHint': 'Orders you booked today · All statuses',
++  'dash.todayBookingAmount': 'Today\'s Booking Amount',
++  'dash.todayBookingAmountHint': 'Total value of your bookings today · All statuses',
++  'dash.bookingsError': 'Couldn\'t load your bookings. Refresh to try again.',
+   'dash.totalProducts': 'Total products',
+   'dash.productsLow': '{low} below reorder level · {total} on record',
+   'dash.productsOk': '{total} on record · all above reorder level',

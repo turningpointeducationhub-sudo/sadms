@@ -13,8 +13,8 @@ import { apiGet, apiPost, getAccessToken, parseApiError } from '@/lib/api';
 /**
  * CA / Tally Export — invoice-line Excel for the CA's Tally sales import (CaSalesExportController.php).
  *
- * The client-confirmed 21-column shape (profile ca-sales-v2) lives server-side in CaSalesExportProfile.php; this
- * screen only shows them. Validation messages and batch metadata stay here, never inside the workbook.
+ * The column layout (profile ca-sales-v5: the CA's 44-column SALES IMPORT template) lives server-side in
+ * CaSalesExportProfile.php — the same definition the workbook writer uses; this screen only shows it. Validation messages and batch metadata stay here, never inside the workbook.
  * "File generated" and "CA confirmed imported" are separate states — downloading never implies an import.
  */
 
@@ -22,7 +22,7 @@ interface ProfileColumn {
   original: number;
   header: string;
   key: string;
-  type: 'text' | 'number' | 'date';
+  type: 'text' | 'number' | 'date' | 'code' | 'blank';
   letter: string;
   source: string;
 }
@@ -308,7 +308,8 @@ export function CaTallyExportPage() {
       <div className="mb-4 flex items-start gap-3 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm" role="note">
         <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" />
         <p>
-          Client-confirmed 21-column layout, not yet tested in the CA&apos;s Tally importer. Treat each file as unconfirmed until the CA
+          Laid out like the CA&apos;s SALES IMPORT template (44 columns A–AR, headers in row 1; a column with no recorded SADMS value stays blank), not yet tested in the CA&apos;s
+          Tally importer. Treat each file as unconfirmed until the CA
           reports a successful test import.
         </p>
       </div>
@@ -459,7 +460,7 @@ export function CaTallyExportPage() {
                 <tr className="border-b bg-muted/50">
                   {data.profile.columns.map((c) => (
                     <th key={c.key} className="whitespace-nowrap px-2 py-1.5 text-left font-medium">
-                      <span className="text-muted-foreground">{c.letter} · </span>{c.header}
+                      <span className="text-muted-foreground">{c.letter}{c.header !== '' && ' · '}</span>{c.header}
                     </th>
                   ))}
                 </tr>
@@ -468,7 +469,7 @@ export function CaTallyExportPage() {
                 {data.rows.map((row, idx) => (
                   <tr key={idx} className="border-b last:border-0">
                     {data.profile.columns.map((c) => (
-                      <td key={c.key} className={`whitespace-nowrap px-2 py-1 ${c.type === 'number' ? 'text-right tabular-nums' : ''}`}>
+                      <td key={c.key} className={`whitespace-nowrap px-2 py-1 ${c.type === 'number' || c.type === 'date' ? 'text-right tabular-nums' : ''}`}>
                         {row[c.key] ?? ''}
                       </td>
                     ))}
@@ -505,7 +506,7 @@ export function CaTallyExportPage() {
               <table className="w-full text-xs">
                 <thead>
                   <tr className="border-b text-left">
-                    <th className="py-1 pr-2">Col</th><th className="py-1 pr-2">Original #</th><th className="py-1 pr-2">Header</th><th className="py-1">Filled from</th>
+                    <th className="py-1 pr-2">Col</th><th className="py-1 pr-2">Template #</th><th className="py-1 pr-2">Header</th><th className="py-1">Filled from</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -513,7 +514,7 @@ export function CaTallyExportPage() {
                     <tr key={c.key} className="border-b last:border-0 align-top">
                       <td className="py-1 pr-2 font-mono">{c.letter}</td>
                       <td className="py-1 pr-2">{c.original}</td>
-                      <td className="py-1 pr-2 font-medium">{c.header}</td>
+                      <td className="py-1 pr-2 font-medium">{c.header || <span className="text-muted-foreground">(unnamed)</span>}</td>
                       <td className="py-1 text-muted-foreground">{c.source}</td>
                     </tr>
                   ))}

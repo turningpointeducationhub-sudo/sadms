@@ -1,0 +1,44 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/api-php/src/Http/Controllers/OrderController.php	2026-09-29 17:29:45
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28b_trip_returns_receipts/tree/apps/api-php/src/Http/Controllers/OrderController.php	2026-10-14 17:47:13
+@@ -155,6 +155,23 @@
+         if (in_array('DELIVERED', $allowed, true) && OrderService::hasItemLevelDelivery(Auth::tenantId(), (string) $order['id'])) {
+             $allowed = array_values(array_diff($allowed, ['DELIVERED']));
+         }
++        // P28b — the cancellation guard, so the screen never offers a cancel the server refuses and asks for the
++        // physical-return confirmation exactly when the server requires it.
++        $presented['cancellation'] = null;
++        if (in_array('CANCELLED', $allowed, true) && in_array((string) $order['status'], ['DISPATCHED', 'OUT_FOR_DELIVERY'], true)) {
++            $guard = OrderService::cancellationGuard($order);
++            if ($guard['mode'] === 'REFUSED') {
++                $allowed = array_values(array_diff($allowed, ['CANCELLED']));
++            }
++            $presented['cancellation'] = $guard;
++        }
++        // P28b — the server refuses a manual Out for Delivery / Delivered once the order's vehicle trips are over and it
++        // is not out again (OrderService::tripStatusRefusal); the screen does not offer them either.
++        foreach (['OUT_FOR_DELIVERY', 'DELIVERED'] as $to) {
++            if (in_array($to, $allowed, true) && OrderService::tripStatusRefusal($order, $to) !== null) {
++                $allowed = array_values(array_diff($allowed, [$to]));
++            }
++        }
+         $presented['allowedTransitions'] = $allowed;
+         $presented['items'] = array_map([$this, 'camel'], $order['items']);
+         // The timeline reads `entry.changedBy.name`, so the joined name has to
+@@ -240,6 +257,8 @@
+         $data = Validator::validate($request->all(), [
+             'status' => 'required|in:APPROVED,PACKED,DISPATCHED,OUT_FOR_DELIVERY,DELIVERED,CANCELLED,REJECTED',
+             'remarks' => 'nullable|string|max:500',
++            // P28b — required only when cancelling an order whose trips all predate trip stock reconciliation.
++            'physicalReturnConfirmed' => 'nullable|bool',
+         ]);
+ 
+         $permitted = OrderStatus::PERMITTED_BY_ROLE[Auth::role()] ?? [];
+@@ -252,7 +271,7 @@
+         // Scope check before the service touches anything.
+         $order = $this->find($params['id']);
+ 
+-        OrderService::transition($order['id'], $data['status'], $data['remarks'] ?? null);
++        OrderService::transition($order['id'], $data['status'], $data['remarks'] ?? null, false, filter_var($data['physicalReturnConfirmed'] ?? false, FILTER_VALIDATE_BOOLEAN));
+ 
+         Audit::record('status_changed', 'order', $order['id'],
+             $order['order_number'] . ' -> ' . $data['status']);

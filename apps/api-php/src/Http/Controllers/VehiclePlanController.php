@@ -13,6 +13,7 @@ use App\Domain\DeliveryProgressClassifier;
 use App\Domain\RemainingQuantityService;
 use App\Domain\VehiclePlanService;
 use App\Domain\VehiclePlanSnapshotReadService;
+use App\Support\Clock;
 use App\Support\Money;
 
 /**
@@ -32,19 +33,23 @@ use App\Support\Money;
  */
 final class VehiclePlanController
 {
-    /** FIRST_TIME eligibility only — an order that has never been dispatched. Deliberately never widened to include OUT_FOR_DELIVERY; see the REPLAN branch in eligibleOrders() below instead. */
-    private const FIRST_TIME_STATUSES = ['APPROVED', 'PACKED'];
-
     /**
-     * Vehicle Planning Phase 7E3D — "released OUT_FOR_DELIVERY, remaining
-     * unresolved" eligibility, added as an explicit, separate branch
-     * alongside FIRST_TIME rather than by widening FIRST_TIME_STATUSES —
-     * the Phase 7E3D pre-implementation audit's own explicit recommendation
-     * (Option A over Option B), so a plain APPROVED/PACKED order and a
-     * released re-plan candidate can never be confused by a single shared
-     * status list. See eligibleOrders()'s own WHERE clause for exactly how
-     * this branch combines with active-ownership/release-history checks;
-     * this class never grants eligibility on order.status alone.
+     * P35 — "Ready for Vehicle Assignment" candidates. Eligibility is the ONE shared rule
+     * VehiclePlanService::assignmentCandidateSql() (Packed, no active plan) — the same rule every save re-checks under
+     * lock — so the list and the save never disagree. `mode=replan` lists the separate, controlled re-plan candidates
+     * (released Out for Delivery orders, Phase 7E3D); they are never mixed into the normal list.
+     *
+     * Order date filters (orderDateFrom / orderDateTo, India dates, both optional) are independent of the plan's own
+     * date: before P35 the picker's "Plan date" field was sent as planDate and compared with DATE(o.order_date) — the UTC
+     * calendar date of the booking — so choosing a plan date hid every ready order booked on any other day (and orders
+     * booked 00:00–05:30 IST fell on the previous UTC date). planDate is now ignored here. Each date is converted to its
+     * full India-day UTC range (Clock::businessDayRangeUtc), compared half-open.
+     *
+     * `all=1` returns every matching row (at most VehiclePlanService::SELECT_ALL_LIMIT) for "select all matching orders"
+     * across pages and for pruning a selection when the filters change.
+     *
+     * Kept from before (unchanged): Area, Route/Beat, Salesperson, Retailer and Search filters, the remaining/planning
+     * quantity figures and the previous-plan number of a re-plan row.
      */
     public function eligibleOrders(Request $request): never
     {
@@ -53,40 +58,186 @@ final class VehiclePlanController
         $query = new ListQuery($request, ['order_number', 'order_date', 'total_amount'], 'order_date', 'desc');
         $tenantId = Auth::tenantId();
 
-        // Tenant-scoped even inside every correlated check below — an
-        // identical order id colliding across two tenants (constructible
-        // only in a test, never in real data) must not make one tenant's
-        // order look assigned/released because of the other's plan.
-        //
-        // ACTIVE OWNERSHIP (Vehicle Planning Phase 7E3D) is decided by
-        // active_order_id, never removed_at — a released-for-replan row
-        // deliberately keeps removed_at NULL (it stays visible on its own
-        // historical plan), so "removed_at IS NULL" alone would wrongly
-        // treat a released order as still assigned. active_order_id is
-        // NULL for both REMOVED_PRE_DISPATCH and RELEASED_POST_COMPLETION
-        // rows (the three-state CHECK, Phase 7E3A), and non-NULL only for
-        // the one true current owner — exactly the fact this NOT EXISTS
-        // needs.
-        $noActiveOwner = 'NOT EXISTS (SELECT 1 FROM vehicle_plan_orders vpo
-                          WHERE vpo.order_id = o.id AND vpo.tenant_id = o.tenant_id AND vpo.active_order_id = o.id)';
-        $releaseHistoryExists = 'EXISTS (SELECT 1 FROM vehicle_plan_orders vpo2
-                          WHERE vpo2.order_id = o.id AND vpo2.tenant_id = o.tenant_id AND vpo2.released_for_replan_at IS NOT NULL)';
+        $mode = (string) ($request->query('mode') ?? '');
+        if ($mode === '') {
+            // An older screen selected re-plan candidates with status=OUT_FOR_DELIVERY.
+            $mode = $request->query('status') === 'OUT_FOR_DELIVERY' ? 'replan' : 'ready';
+        }
+        if (!in_array($mode, ['ready', 'replan'], true)) {
+            throw HttpException::validation(['mode' => ['mode must be ready or replan.']]);
+        }
 
-        $where = [
-            'o.tenant_id = :t',
-            'o.deleted_at IS NULL',
-            '(' .
-                "(o.status IN ('" . implode("','", self::FIRST_TIME_STATUSES) . "') AND $noActiveOwner)" .
-                ' OR ' .
-                "(o.status = 'OUT_FOR_DELIVERY' AND $noActiveOwner AND $releaseHistoryExists)" .
-            ')',
-        ];
+        $where = ['o.tenant_id = :t', 'o.deleted_at IS NULL', VehiclePlanService::assignmentCandidateSql('o', $mode)];
         $params = ['t' => $tenantId];
 
-        if (is_string($request->query('planDate')) && $request->query('planDate') !== '') {
-            $where[] = 'DATE(o.order_date) = :planDate';
-            $params['planDate'] = $request->query('planDate');
+        $this->appendOrderDateFilter($request, $where, $params);
+
+        $this->appendEligibleFilters($request, $query, $where, $params);
+        $this->respondEligible($request, $query, $where, $params, $tenantId);
+    }
+
+    /** P37 — the most specific order dates one request may carry. */
+    private const MAX_SPECIFIC_DATES = 62;
+    /** P37 — the most salespersons one request may carry. */
+    private const MAX_SALESPERSON_IDS = 200;
+
+    /**
+     * P37 — order-date filter with an explicit mode, so a range and a list of specific dates can never silently
+     * combine. dateMode=range (default): orderDateFrom / orderDateTo exactly as in P35. dateMode=specific: `orderDates`
+     * (comma-separated yyyy-mm-dd India dates, de-duplicated) matches an order booked on ANY of them; each date is its
+     * own half-open India-day UTC range (Clock::businessDayRangeUtc), the same field and semantics as the range. Sending
+     * the other mode's parameters is refused (422), never ignored.
+     *
+     * @param list<string> $where
+     * @param array<string,mixed> $params
+     */
+    private function appendOrderDateFilter(Request $request, array &$where, array &$params): void
+    {
+        $mode = $request->query('dateMode');
+        $mode = is_string($mode) && $mode !== '' ? $mode : 'range';
+        if (!in_array($mode, ['range', 'specific'], true)) {
+            throw HttpException::validation(['dateMode' => ['dateMode must be range or specific.']]);
         }
+        $hasRange = (is_string($request->query('orderDateFrom')) && $request->query('orderDateFrom') !== '')
+            || (is_string($request->query('orderDateTo')) && $request->query('orderDateTo') !== '');
+        $rawDates = $request->query('orderDates');
+        $hasDates = is_string($rawDates) && trim($rawDates) !== '';
+
+        if ($mode === 'specific') {
+            if ($hasRange) {
+                throw HttpException::validation(['dateMode' => ['Specific dates cannot be combined with an order date range.']]);
+            }
+            if (!$hasDates) {
+                // Specific mode with no dates picked yet = no date restriction (same as All Dates), never "match nothing".
+                return;
+            }
+            $dates = [];
+            foreach (explode(',', (string) $rawDates) as $one) {
+                $one = trim($one);
+                if ($one === '') {
+                    continue;
+                }
+                $parsed = \DateTimeImmutable::createFromFormat('!Y-m-d', $one);
+                if ($parsed === false || $parsed->format('Y-m-d') !== $one) {
+                    throw HttpException::validation(['orderDates' => ['Use dates in the form YYYY-MM-DD.']]);
+                }
+                $dates[$one] = true;
+            }
+            $dates = array_keys($dates);
+            sort($dates, SORT_STRING);
+            if (count($dates) > self::MAX_SPECIFIC_DATES) {
+                throw HttpException::validation(['orderDates' => ['At most ' . self::MAX_SPECIFIC_DATES . ' dates can be selected.']]);
+            }
+            $parts = [];
+            foreach ($dates as $i => $date) {
+                [$start, $end] = Clock::businessDayRangeUtc($date);
+                $parts[] = "(o.order_date >= :odf$i AND o.order_date < :odt$i)";
+                $params["odf$i"] = $start;
+                $params["odt$i"] = $end;
+            }
+            $where[] = '(' . implode(' OR ', $parts) . ')';
+
+            return;
+        }
+
+        if ($hasDates) {
+            throw HttpException::validation(['dateMode' => ['Specific dates need dateMode=specific; a range cannot be combined with them.']]);
+        }
+        $from = $this->businessDateParam($request, 'orderDateFrom');
+        $to = $this->businessDateParam($request, 'orderDateTo');
+        if ($from !== null && $to !== null && $from > $to) {
+            throw HttpException::validation(['orderDateTo' => ['Order date to must be on or after order date from.']]);
+        }
+        if ($from !== null) {
+            $where[] = 'o.order_date >= :fromUtc';
+            $params['fromUtc'] = Clock::businessDayRangeUtc($from)[0];
+        }
+        if ($to !== null) {
+            $where[] = 'o.order_date < :toUtc';
+            $params['toUtc'] = Clock::businessDayRangeUtc($to)[1];
+        }
+    }
+
+    /**
+     * P37 — salesperson ids (sales_executives.id) from `salesExecutiveIds` (comma-separated) or the older single
+     * `salesExecutiveId`. Empty = every salesperson (including inactive/deleted ones' historical orders). Unknown ids
+     * simply match nothing; they never widen the result.
+     *
+     * @return list<string>
+     */
+    private function salespersonIds(Request $request): array
+    {
+        $ids = [];
+        foreach (['salesExecutiveIds', 'salesExecutiveId'] as $key) {
+            $raw = $request->query($key);
+            if (!is_string($raw) || $raw === '') {
+                continue;
+            }
+            foreach (explode(',', $raw) as $one) {
+                $one = trim($one);
+                if ($one !== '') {
+                    $ids[$one] = true;
+                }
+            }
+        }
+        $ids = array_keys($ids);
+        if (count($ids) > self::MAX_SALESPERSON_IDS) {
+            throw HttpException::validation(['salesExecutiveIds' => ['At most ' . self::MAX_SALESPERSON_IDS . ' salespersons can be selected.']]);
+        }
+
+        return $ids;
+    }
+
+    /**
+     * P37 — salespersons offered by the picker's multi-select: every active salesperson, plus any inactive/deleted one
+     * who still owns an order that is a candidate in either mode, flagged so the screen can say so. Read-only,
+     * company-scoped. Labels are never used for matching; the id is.
+     */
+    public function eligibleSalespersons(Request $request): never
+    {
+        Auth::requireRole('SUPER_ADMIN');
+        $tenantId = Auth::tenantId();
+        $candidate = '(' . VehiclePlanService::assignmentCandidateSql('o', 'ready') . ' OR ' . VehiclePlanService::assignmentCandidateSql('o', 'replan') . ')';
+        $rows = Database::select(
+            "SELECT se.id, u.name AS label, se.employee_code AS sublabel,
+                    IF(se.is_active = 1 AND se.deleted_at IS NULL, 0, 1) AS inactive
+               FROM sales_executives se
+               JOIN users u ON u.id = se.user_id
+              WHERE se.tenant_id = :t
+                AND ((se.is_active = 1 AND se.deleted_at IS NULL)
+                     OR EXISTS (SELECT 1 FROM orders o WHERE o.sales_executive_id = se.id AND o.tenant_id = se.tenant_id
+                                  AND o.deleted_at IS NULL AND $candidate))
+              ORDER BY u.name ASC, se.employee_code ASC LIMIT 500",
+            ['t' => $tenantId]
+        );
+        Response::json(array_map(static fn (array $r): array => [
+            'id' => $r['id'], 'label' => $r['label'], 'sublabel' => $r['sublabel'], 'inactive' => (int) $r['inactive'] === 1,
+        ], $rows));
+    }
+
+    /** P35 — an optional yyyy-mm-dd India business date from the query string (validated), or null. */
+    private function businessDateParam(Request $request, string $key): ?string
+    {
+        $value = $request->query($key);
+        if (!is_string($value) || $value === '') {
+            return null;
+        }
+        $parsed = \DateTimeImmutable::createFromFormat('!Y-m-d', $value);
+        if ($parsed === false || $parsed->format('Y-m-d') !== $value) {
+            throw HttpException::validation([$key => ['Use a date in the form YYYY-MM-DD.']]);
+        }
+
+        return $value;
+    }
+
+    /**
+     * Area, Route/Beat, Salesperson, Retailer and Search filters — the same conditions as before P35.
+     *
+     * @param list<string> $where
+     * @param array<string,mixed> $params
+     */
+    private function appendEligibleFilters(Request $request, ListQuery $query, array &$where, array &$params): void
+    {
         if (is_string($request->query('routeId')) && $request->query('routeId') !== '') {
             $where[] = 'rt.id = :routeId';
             $params['routeId'] = $request->query('routeId');
@@ -95,17 +246,18 @@ final class VehiclePlanController
             $where[] = 'a.id = :areaId';
             $params['areaId'] = $request->query('areaId');
         }
-        if (is_string($request->query('salesExecutiveId')) && $request->query('salesExecutiveId') !== '') {
-            $where[] = 'o.sales_executive_id = :se';
-            $params['se'] = $request->query('salesExecutiveId');
+        $seIds = $this->salespersonIds($request);
+        if ($seIds !== []) {
+            $marks = [];
+            foreach ($seIds as $i => $id) {
+                $marks[] = ":se$i";
+                $params["se$i"] = $id;
+            }
+            $where[] = 'o.sales_executive_id IN (' . implode(',', $marks) . ')';
         }
         if (is_string($request->query('retailerId')) && $request->query('retailerId') !== '') {
             $where[] = 'o.retailer_id = :retailerId';
             $params['retailerId'] = $request->query('retailerId');
-        }
-        if (is_string($request->query('status')) && $request->query('status') !== '') {
-            $where[] = 'o.status = :status';
-            $params['status'] = $request->query('status');
         }
         if ($query->search !== '') {
             $where[] = '(o.order_number LIKE :s0 OR r.shop_name LIKE :s1 OR r.code LIKE :s2)';
@@ -113,6 +265,15 @@ final class VehiclePlanController
             $params['s1'] = '%' . $query->search . '%';
             $params['s2'] = '%' . $query->search . '%';
         }
+    }
+
+    /**
+     * @param list<string> $where
+     * @param array<string,mixed> $params
+     */
+    private function respondEligible(Request $request, ListQuery $query, array $where, array $params, string $tenantId): never
+    {
+        $selectAll = in_array($request->query('all'), ['1', 'true'], true);
 
         $whereSql = implode(' AND ', $where);
         $joins = 'JOIN retailers r ON r.id = o.retailer_id
@@ -123,6 +284,13 @@ final class VehiclePlanController
 
         $total = (int) Database::scalar("SELECT COUNT(*) FROM orders o $joins WHERE $whereSql", $params);
 
+        if ($selectAll && $total > VehiclePlanService::SELECT_ALL_LIMIT) {
+            throw HttpException::businessRule('all', $total . ' orders match these filters; select all works for up to '
+                . VehiclePlanService::SELECT_ALL_LIMIT . '. Narrow the dates or filters first.');
+        }
+        $limit = $selectAll ? VehiclePlanService::SELECT_ALL_LIMIT : $query->perPage;
+        $offset = $selectAll ? 0 : $query->offset();
+
         $rows = Database::select(
             sprintf(
                 'SELECT o.id AS order_id, o.order_number, o.order_date, o.status,
@@ -132,11 +300,22 @@ final class VehiclePlanController
                         o.total_amount, o.total_quantity, o.total_weight_kg, o.total_volume_ltr
                    FROM orders o %s
                   WHERE %s %s LIMIT %d OFFSET %d',
-                $joins, $whereSql, $query->orderBy('o', 'id'), $query->perPage, $query->offset()
+                $joins, $whereSql, $query->orderBy('o', 'id'), $limit, $offset
             ),
             $params
         );
 
+        $this->presentEligiblePage($rows, $total, $selectAll ? 1 : $query->page, $selectAll ? max(1, $total) : $query->perPage, $tenantId);
+    }
+
+    /**
+     * The pre-P35 tail of the eligible-orders response, unchanged: remaining figures (one batch), the re-plan zero-
+     * remaining filter and the previous-plan number.
+     *
+     * @param list<array<string,mixed>> $rows
+     */
+    private function presentEligiblePage(array $rows, int $total, int $page, int $perPage, string $tenantId): never
+    {
         // Vehicle Planning Phase 7E2B/7E3D — additive-only remaining
         // quantity/weight/volume preview, batched once for the whole page
         // (never one call per row). For a FIRST_TIME row this is still a
@@ -191,7 +370,7 @@ final class VehiclePlanController
                 ),
                 $rows
             ),
-            $total, $query->page, $query->perPage
+            $total, $page, $perPage
         );
     }
 
@@ -398,7 +577,17 @@ final class VehiclePlanController
     {
         Auth::requireRole('SUPER_ADMIN');
 
-        $data = Validator::validate($request->all(), ['orderId' => 'required|uuid']);
+        // P35 — `orderIds` (a list) adds all-or-nothing; the single `orderId` form is unchanged for older screens.
+        $raw = $request->all();
+        if (array_key_exists('orderIds', $raw)) {
+            if (!is_array($raw['orderIds']) || $raw['orderIds'] === []) {
+                throw HttpException::validation(['orderIds' => ['orderIds must be a non-empty list of order ids.']]);
+            }
+
+            Response::created(VehiclePlanService::addOrders($params['id'], array_values(array_map('strval', $raw['orderIds']))));
+        }
+
+        $data = Validator::validate($raw, ['orderId' => 'required|uuid']);
 
         Response::created(VehiclePlanService::addOrder($params['id'], (string) $data['orderId']));
     }
@@ -527,7 +716,20 @@ final class VehiclePlanController
     {
         Auth::requireRole('SUPER_ADMIN');
 
-        Response::json(VehiclePlanService::dispatchPlan($params['id']));
+        // P28d — the loading check the admin reviewed (or an explicit emergency-bypass choice) and a retry key. All
+        // optional: an older browser tab sends none of them and, once the loading gate is live, is refused with a reload hint.
+        $data = Validator::validate($request->all(), [
+            'idempotencyKey' => 'nullable|uuid',
+            'loadingCheckId' => 'nullable|uuid',
+            'emergencyBypass' => 'nullable|bool',
+        ]);
+
+        Response::json(VehiclePlanService::dispatchPlan(
+            $params['id'],
+            $data['idempotencyKey'] ?? null,
+            $data['loadingCheckId'] ?? null,
+            filter_var($data['emergencyBypass'] ?? false, FILTER_VALIDATE_BOOLEAN)
+        ));
     }
 
     // -----------------------------------------------------------------

@@ -1,0 +1,7 @@
+19:19:44 UTC
+database time (UTC): 2026-10-22 19:19:44.373
+loading gate:        live since 2026-10-22 19:19:15.725 UTC
+emergency bypass:    OFF
+windows ever: 0 · dispatches that used a window: 0
+log  2026-10-22 19:19:15.725 | loading_gate_go_live_at |  | 2026-10-22 19:19:15.725000 | P28d install: loading check required before dispatch from now on (database-enforced)
+exit=0

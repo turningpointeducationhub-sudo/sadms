@@ -1,0 +1,11 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28b1_trip_product_status_label/tree/apps/api-php/test_stock_delivery_remediation.php	2026-10-14 18:00:53
++++ test_stock_delivery_remediation.php	2026-10-19 10:38:27
+@@ -175,7 +175,7 @@
+ check('G2 message tells the office what to do instead', str_contains((string) ($r['b']['error']['message'] ?? ''), 'stock adjustment'));
+ check('G2 retry with the same key -> 409, still 100', returnAll($o, 'RESTOCK', $key)['s'] === 409 && stock('A') === 100.0);
+ check('G2 partial-quantity RESTOCK -> 409', returnAll($o, 'RESTOCK', null, 0.5)['s'] === 409 && stock('A') === 100.0);
+-check('G2 WRITTEN_OFF on the cancelled order -> 409, no return rows', returnAll($o, 'WRITTEN_OFF')['s'] === 409
++check('G2 WRITTEN_OFF on the cancelled order -> refused (P28c: 422, direct write-off no longer accepted), no return rows', returnAll($o, 'WRITTEN_OFF')['s'] === 422
+     && (int) DB::scalar('SELECT COUNT(*) FROM delivery_rejection_returns WHERE order_id = :o', ['o' => $o]) === 0);
+ $types = array_column(DB::select('SELECT type FROM stock_movements WHERE order_id = :o', ['o' => $o]), 'type');
+ sort($types);

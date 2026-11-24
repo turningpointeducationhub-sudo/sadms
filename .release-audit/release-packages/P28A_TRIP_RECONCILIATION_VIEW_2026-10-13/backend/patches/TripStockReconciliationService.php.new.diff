@@ -1,0 +1,464 @@
+--- /dev/null	2026-10-14 17:42:13
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/api-php/src/Domain/TripStockReconciliationService.php	2026-10-13 14:44:57
+@@ -0,0 +1,461 @@
++<?php declare(strict_types=1);
++
++namespace App\Domain;
++
++use App\Core\Auth;
++use App\Core\Database;
++use App\Core\HttpException;
++use App\Support\Money;
++
++/**
++ * P28a — read-only, vehicle/trip-wise view of goods taken out, delivered and come back.
++ *
++ * Answers, for ONE vehicle plan (trip), per order line and per product+unit: planned for this trip, delivered on this
++ * trip, not accepted at this trip's attempts, of that how much was restocked / written off / is still pending return,
++ * and how much of the planned load no attempt line accounts for ("not attempted").
++ *
++ * Strictly read-only: no write, no lock, no audit row. Every figure is derived from existing facts —
++ * vehicle_plan_order_items (planned snapshot), delivery_events/delivery_event_items (this trip's attempts) and
++ * delivery_rejection_returns (physical-return facts), using the SAME authoritative pending-return formula as
++ * DeliveryReconciliationService::forOrder() / DeliveryReturnService (fact-based, legacy return_status fallback for an
++ * attempt line with no fact rows). Deliberately its own service so forOrder()'s output stays exactly as it is.
++ *
++ * Honesty rules (P28 design §9, owner decision D4):
++ *  - Loading is NOT recorded in this version: every quantity is labelled "planned", never "loaded/confirmed".
++ *  - "Not attempted" is a calculation (planned − delivered − not accepted on this trip), not a return record. Nothing
++ *    can be received against it in P28a; no expected-return row is created or invented.
++ *  - A cancelled order's quantity was credited back to stock by the cancellation itself (restoreStock), without a
++ *    physical receipt; it is shown as such and never as outstanding or received.
++ *  - Quantities that break the whole-unit rule (e.g. a 0.5 BAG return recorded before P28a) are shown exactly as
++ *    recorded and listed in unitRuleExceptions — never rounded or modified.
++ *
++ * Every query is tenant-scoped; a plan of another tenant is the same 404 as a missing one.
++ */
++final class TripStockReconciliationService
++{
++    public const LINE_DELIVERED = 'DELIVERED';
++    public const LINE_ACCOUNTED = 'ACCOUNTED';
++    public const LINE_AWAITING_RETURN = 'AWAITING_RETURN';
++    public const LINE_NOT_ATTEMPTED = 'NOT_ATTEMPTED';
++    public const LINE_ON_VEHICLE = 'ON_VEHICLE';
++    public const LINE_CANCELLED = 'ORDER_CANCELLED';
++    public const LINE_INCONSISTENT = 'INCONSISTENT';
++
++    /** @return array<string,mixed> */
++    public static function forPlan(string $planId): array
++    {
++        $tenantId = Auth::tenantId();
++
++        $plan = Database::selectOne(
++            'SELECT vp.id, vp.plan_number, vp.plan_date, vp.status, vp.vehicle_registration_number, vp.vehicle_type,
++                    vp.driver_name, vp.driver_phone, vp.dispatched_at, vp.completed_at, vp.completion_notes,
++                    vp.dispatch_location_name, g.name AS godown_name, g.code AS godown_code, cu.name AS completed_by_name
++               FROM vehicle_plans vp
++               LEFT JOIN godowns g ON g.id = vp.godown_id AND g.tenant_id = vp.tenant_id
++               LEFT JOIN users cu ON cu.id = vp.completed_by_user_id
++              WHERE vp.id = :p AND vp.tenant_id = :t AND vp.deleted_at IS NULL',
++            ['p' => $planId, 't' => $tenantId]
++        );
++        if ($plan === null) {
++            throw HttpException::notFound('Vehicle plan');
++        }
++        $planStatus = (string) $plan['status'];
++        $dispatchedOrLater = in_array($planStatus, ['DISPATCHED', 'COMPLETED'], true);
++
++        // Active memberships (removed_at IS NULL) — released-for-replan rows included: they were on this trip.
++        $members = Database::select(
++            'SELECT vpo.id, vpo.order_id, vpo.retailer_name, vpo.retailer_code, vpo.released_for_replan_at,
++                    vpo.sequence_no, s.sequence_no AS stop_sequence, o.order_number, o.status AS order_status
++               FROM vehicle_plan_orders vpo
++               JOIN orders o ON o.id = vpo.order_id AND o.tenant_id = vpo.tenant_id
++               LEFT JOIN vehicle_plan_stops s ON s.id = vpo.vehicle_plan_stop_id
++              WHERE vpo.vehicle_plan_id = :p AND vpo.tenant_id = :t AND vpo.removed_at IS NULL
++              ORDER BY COALESCE(s.sequence_no, vpo.sequence_no) ASC, o.order_number ASC',
++            ['p' => $planId, 't' => $tenantId]
++        );
++
++        $orderIds = array_values(array_unique(array_column($members, 'order_id')));
++        $membershipIds = array_column($members, 'id');
++
++        $orderItemsByOrder = [];
++        $orderItemsById = [];
++        if ($orderIds !== []) {
++            $ph = implode(',', array_fill(0, count($orderIds), '?'));
++            foreach (Database::select(
++                "SELECT oi.id, oi.order_id, oi.product_id, oi.product_name, oi.sku, oi.unit_code, oi.quantity, oi.weight_kg,
++                        oi.bag_size_kg, oi.bag_size_pieces,
++                        (SELECT MIN(u.decimal_places) FROM units u WHERE u.tenant_id = ? AND u.code = oi.unit_code AND u.deleted_at IS NULL) AS decimal_places
++                   FROM order_items oi
++                  WHERE oi.order_id IN ($ph)
++                  ORDER BY oi.product_name ASC, oi.id ASC",
++                array_merge([$tenantId], $orderIds)
++            ) as $oi) {
++                $orderItemsByOrder[$oi['order_id']][] = $oi;
++                $orderItemsById[$oi['id']] = $oi;
++            }
++        }
++
++        // Planned snapshot per membership (membership-level rule: zero rows -> legacy fallback to the order quantity,
++        // exactly DriverPortalService::tripPlannedForMembership()'s convention).
++        $snapshotByMembership = [];
++        if ($membershipIds !== []) {
++            $ph = implode(',', array_fill(0, count($membershipIds), '?'));
++            foreach (Database::select(
++                "SELECT vehicle_plan_order_id, order_item_id, planned_qty, planned_weight_kg
++                   FROM vehicle_plan_order_items
++                  WHERE tenant_id = ? AND vehicle_plan_id = ? AND vehicle_plan_order_id IN ($ph)",
++                array_merge([$tenantId, $planId], $membershipIds)
++            ) as $row) {
++                $snapshotByMembership[$row['vehicle_plan_order_id']][$row['order_item_id']] = $row;
++            }
++        }
++
++        // This trip's attempts (never another trip's) and their lines.
++        $events = Database::select(
++            'SELECT de.id, de.order_id, de.event_type, de.delivery_outcome, de.delivery_outcome_reason, de.failure_reason,
++                    de.notes, de.recipient_name, de.created_at, d.name AS driver_name, d.code AS driver_code
++               FROM delivery_events de
++               LEFT JOIN drivers d ON d.id = de.recorded_by_driver_id
++              WHERE de.tenant_id = :t AND de.vehicle_plan_id = :p AND de.order_id IS NOT NULL
++              ORDER BY de.created_at ASC, de.order_event_seq ASC, de.id ASC',
++            ['t' => $tenantId, 'p' => $planId]
++        );
++        $eventItems = [];
++        if ($events !== []) {
++            $ph = implode(',', array_fill(0, count($events), '?'));
++            $eventItems = Database::select(
++                "SELECT id, delivery_event_id, order_item_id, delivered_qty, rejected_qty, rejection_reason, return_status
++                   FROM delivery_event_items
++                  WHERE tenant_id = ? AND delivery_event_id IN ($ph)",
++                array_merge([$tenantId], array_column($events, 'id'))
++            );
++        }
++        $eventItemsByEvent = [];
++        foreach ($eventItems as $ei) {
++            $eventItemsByEvent[$ei['delivery_event_id']][] = $ei;
++        }
++
++        // Physical-return facts for this trip's attempt lines (active and reversed — history keeps both).
++        $facts = [];
++        if ($eventItems !== []) {
++            $ph = implode(',', array_fill(0, count($eventItems), '?'));
++            $facts = Database::select(
++                "SELECT drr.id, drr.delivery_event_item_id, drr.order_id, drr.order_item_id, drr.returned_qty, drr.disposition,
++                        drr.reason, drr.created_at, drr.reversed_at, drr.stock_movement_id, u.name AS received_by_name
++                   FROM delivery_rejection_returns drr
++                   LEFT JOIN users u ON u.id = drr.actor_user_id
++                  WHERE drr.tenant_id = ? AND drr.delivery_event_item_id IN ($ph)
++                  ORDER BY drr.created_at ASC, drr.id ASC",
++                array_merge([$tenantId], array_column($eventItems, 'id'))
++            );
++        }
++        $factsByEventItem = [];
++        foreach ($facts as $f) {
++            $factsByEventItem[$f['delivery_event_item_id']][] = $f;
++        }
++
++        // Per attempt line: restocked / written off / legacy-resolved / pending (authoritative formula).
++        $perEventItem = [];
++        foreach ($eventItems as $ei) {
++            $rejected = (string) $ei['rejected_qty'];
++            $restocked = '0';
++            $writtenOff = '0';
++            $hasFacts = isset($factsByEventItem[$ei['id']]);
++            foreach ($factsByEventItem[$ei['id']] ?? [] as $f) {
++                if ($f['reversed_at'] !== null) {
++                    continue;
++                }
++                if ($f['disposition'] === 'RESTOCK') {
++                    $restocked = Money::add($restocked, (string) $f['returned_qty']);
++                } else {
++                    $writtenOff = Money::add($writtenOff, (string) $f['returned_qty']);
++                }
++            }
++            $legacyResolved = '0';
++            if ($hasFacts) {
++                $pending = Money::sub(Money::sub($rejected, $restocked), $writtenOff);
++                if (Money::compare($pending, '0') < 0) {
++                    $pending = '0';
++                }
++            } elseif (Money::compare($rejected, '0') > 0 && $ei['return_status'] !== 'PENDING_RETURN') {
++                // Resolved before return facts existed (pre-7F1): resolved, disposition not recorded per quantity.
++                $pending = '0';
++                $legacyResolved = $rejected;
++            } else {
++                $pending = $ei['return_status'] === 'PENDING_RETURN' ? $rejected : '0';
++            }
++            $perEventItem[$ei['id']] = compact('restocked', 'writtenOff', 'legacyResolved', 'pending');
++        }
++
++        $eventsByOrder = [];
++        foreach ($events as $e) {
++            $eventsByOrder[$e['order_id']][] = $e;
++        }
++
++        $unitRuleExceptions = [];
++        $orders = [];
++        $productTotals = [];
++        $counts = ['lines' => 0, 'linesOutstanding' => 0, 'awaitingReturnLines' => 0, 'notAttemptedLines' => 0, 'inconsistentLines' => 0];
++
++        foreach ($members as $m) {
++            $orderId = $m['order_id'];
++            $cancelled = $m['order_status'] === 'CANCELLED';
++            $snapshot = $snapshotByMembership[$m['id']] ?? [];
++            $snapshotBacked = $snapshot !== [];
++
++            // Sum this trip's attempt lines per order item.
++            $tripByItem = [];
++            foreach ($eventsByOrder[$orderId] ?? [] as $e) {
++                foreach ($eventItemsByEvent[$e['id']] ?? [] as $ei) {
++                    $t = $tripByItem[$ei['order_item_id']] ?? ['d' => '0', 'a' => '0', 'r' => '0', 'w' => '0', 'lg' => '0', 'p' => '0'];
++                    $x = $perEventItem[$ei['id']];
++                    $tripByItem[$ei['order_item_id']] = [
++                        'd' => Money::add($t['d'], (string) $ei['delivered_qty']),
++                        'a' => Money::add($t['a'], (string) $ei['rejected_qty']),
++                        'r' => Money::add($t['r'], $x['restocked']),
++                        'w' => Money::add($t['w'], $x['writtenOff']),
++                        'lg' => Money::add($t['lg'], $x['legacyResolved']),
++                        'p' => Money::add($t['p'], $x['pending']),
++                    ];
++                }
++            }
++
++            $lines = [];
++            foreach ($orderItemsByOrder[$orderId] ?? [] as $oi) {
++                $itemId = $oi['id'];
++                if ($snapshotBacked && !isset($snapshot[$itemId]) && !isset($tripByItem[$itemId])) {
++                    continue; // not on this trip at all
++                }
++                $planned = $snapshotBacked ? (string) ($snapshot[$itemId]['planned_qty'] ?? '0') : (string) $oi['quantity'];
++                $plannedWeight = $snapshotBacked
++                    ? (string) ($snapshot[$itemId]['planned_weight_kg'] ?? '0')
++                    : (string) $oi['weight_kg'];
++                $t = $tripByItem[$itemId] ?? ['d' => '0', 'a' => '0', 'r' => '0', 'w' => '0', 'lg' => '0', 'p' => '0'];
++                $consumed = Money::add($t['d'], $t['a']);
++                $rawNotAttempted = Money::sub($planned, $consumed);
++                $inconsistent = Money::compare($rawNotAttempted, '0') < 0;
++                $notAttempted = $inconsistent ? '0' : $rawNotAttempted;
++                $decimals = $oi['decimal_places'] === null ? 3 : max(0, min(3, (int) $oi['decimal_places']));
++
++                if ($cancelled) {
++                    $state = self::LINE_CANCELLED;
++                } elseif ($inconsistent) {
++                    $state = self::LINE_INCONSISTENT;
++                } elseif (!$dispatchedOrLater) {
++                    $state = self::LINE_ON_VEHICLE; // not yet dispatched: shown as planned only
++                } elseif (Money::compare($notAttempted, '0') > 0) {
++                    $state = $planStatus === 'COMPLETED' ? self::LINE_NOT_ATTEMPTED : self::LINE_ON_VEHICLE;
++                } elseif (Money::compare($t['p'], '0') > 0) {
++                    $state = self::LINE_AWAITING_RETURN;
++                } elseif (Money::compare($t['a'], '0') > 0) {
++                    $state = self::LINE_ACCOUNTED;
++                } else {
++                    $state = self::LINE_DELIVERED;
++                }
++
++                $outstanding = !$cancelled && $planStatus === 'COMPLETED'
++                    && (Money::compare($t['p'], '0') > 0 || Money::compare($notAttempted, '0') > 0);
++                $counts['lines']++;
++                $counts['linesOutstanding'] += $outstanding ? 1 : 0;
++                $counts['awaitingReturnLines'] += !$cancelled && Money::compare($t['p'], '0') > 0 ? 1 : 0;
++                $counts['notAttemptedLines'] += !$cancelled && $planStatus === 'COMPLETED' && Money::compare($notAttempted, '0') > 0 ? 1 : 0;
++                $counts['inconsistentLines'] += $inconsistent ? 1 : 0;
++
++                foreach (['planned' => $planned, 'delivered' => $t['d'], 'notAccepted' => $t['a']] as $label => $value) {
++                    if (!self::fitsDecimals($value, $decimals)) {
++                        $unitRuleExceptions[] = ['kind' => 'LINE', 'orderNumber' => $m['order_number'], 'productName' => $oi['product_name'],
++                            'unit' => $oi['unit_code'], 'field' => $label, 'qty' => Money::toFloat($value)];
++                    }
++                }
++
++                $line = [
++                    'orderItemId' => $itemId,
++                    'productId' => $oi['product_id'],
++                    'productName' => $oi['product_name'],
++                    'sku' => $oi['sku'],
++                    'unit' => $oi['unit_code'],
++                    'unitDecimals' => $decimals,
++                    'bagSizeKg' => $oi['bag_size_kg'] === null ? null : Money::toFloat((string) $oi['bag_size_kg']),
++                    'orderedQty' => Money::toFloat((string) $oi['quantity']),
++                    'plannedQty' => Money::toFloat($planned),
++                    'plannedSource' => $snapshotBacked ? 'TRIP_SNAPSHOT' : 'ORDER_QUANTITY_LEGACY',
++                    'plannedWeightKg' => Money::toFloat($plannedWeight),
++                    'deliveredQty' => Money::toFloat($t['d']),
++                    'notAcceptedQty' => Money::toFloat($t['a']),
++                    'restockedQty' => Money::toFloat($t['r']),
++                    'writtenOffQty' => Money::toFloat($t['w']),
++                    'legacyResolvedQty' => Money::toFloat($t['lg']),
++                    'pendingReturnQty' => $cancelled ? 0.0 : Money::toFloat($t['p']),
++                    'notAttemptedQty' => $cancelled ? 0.0 : Money::toFloat($notAttempted),
++                    'state' => $state,
++                    'outstanding' => $outstanding,
++                ];
++                $lines[] = $line;
++
++                $key = $oi['product_id'] . '|' . $oi['unit_code'];
++                $pt = $productTotals[$key] ?? [
++                    'productId' => $oi['product_id'], 'productName' => $oi['product_name'], 'sku' => $oi['sku'], 'unit' => $oi['unit_code'],
++                    'unitDecimals' => $decimals, 'plannedQty' => '0', 'plannedWeightKg' => '0', 'deliveredQty' => '0', 'notAcceptedQty' => '0',
++                    'restockedQty' => '0', 'writtenOffQty' => '0', 'legacyResolvedQty' => '0', 'pendingReturnQty' => '0', 'notAttemptedQty' => '0',
++                    'cancelledOrderQty' => '0', 'orderCount' => 0, 'outstandingLines' => 0,
++                ];
++                $pt['plannedQty'] = Money::add($pt['plannedQty'], $planned);
++                $pt['plannedWeightKg'] = Money::add($pt['plannedWeightKg'], $plannedWeight);
++                $pt['deliveredQty'] = Money::add($pt['deliveredQty'], $t['d']);
++                $pt['notAcceptedQty'] = Money::add($pt['notAcceptedQty'], $t['a']);
++                $pt['restockedQty'] = Money::add($pt['restockedQty'], $t['r']);
++                $pt['writtenOffQty'] = Money::add($pt['writtenOffQty'], $t['w']);
++                $pt['legacyResolvedQty'] = Money::add($pt['legacyResolvedQty'], $t['lg']);
++                if ($cancelled) {
++                    $pt['cancelledOrderQty'] = Money::add($pt['cancelledOrderQty'], Money::sub($planned, $t['d']));
++                } else {
++                    $pt['pendingReturnQty'] = Money::add($pt['pendingReturnQty'], $t['p']);
++                    $pt['notAttemptedQty'] = Money::add($pt['notAttemptedQty'], $notAttempted);
++                }
++                $pt['orderCount']++;
++                $pt['outstandingLines'] += $outstanding ? 1 : 0;
++                $productTotals[$key] = $pt;
++            }
++
++            $attempts = [];
++            foreach ($eventsByOrder[$orderId] ?? [] as $e) {
++                $attempts[] = [
++                    'eventId' => $e['id'],
++                    'eventType' => $e['event_type'],
++                    'outcome' => $e['delivery_outcome'],
++                    'reason' => $e['delivery_outcome_reason'] ?? $e['failure_reason'],
++                    'notes' => $e['notes'],
++                    'recipientName' => $e['recipient_name'],
++                    'occurredAt' => $e['created_at'],
++                    'driverName' => $e['driver_name'],
++                    'driverCode' => $e['driver_code'],
++                    'lines' => array_map(static fn (array $ei): array => [
++                        'deliveryEventItemId' => $ei['id'],
++                        'orderItemId' => $ei['order_item_id'],
++                        'productName' => $orderItemsById[$ei['order_item_id']]['product_name'] ?? null,
++                        'unit' => $orderItemsById[$ei['order_item_id']]['unit_code'] ?? null,
++                        'deliveredQty' => Money::toFloat((string) $ei['delivered_qty']),
++                        'notAcceptedQty' => Money::toFloat((string) $ei['rejected_qty']),
++                        'reason' => $ei['rejection_reason'],
++                        'pendingReturnQty' => $cancelled ? 0.0 : Money::toFloat($perEventItem[$ei['id']]['pending']),
++                    ], $eventItemsByEvent[$e['id']] ?? []),
++                ];
++            }
++
++            $orders[] = [
++                'orderId' => $orderId,
++                'orderNumber' => $m['order_number'],
++                'orderStatus' => $m['order_status'],
++                'retailerName' => $m['retailer_name'],
++                'retailerCode' => $m['retailer_code'],
++                'stopSequence' => $m['stop_sequence'] !== null ? (int) $m['stop_sequence'] : (int) $m['sequence_no'],
++                'releasedForReplanAt' => $m['released_for_replan_at'],
++                'cancelledAfterDispatch' => $cancelled,
++                'lines' => $lines,
++                'attempts' => $attempts,
++            ];
++        }
++
++        $returns = [];
++        foreach ($facts as $f) {
++            $oi = $orderItemsById[$f['order_item_id']] ?? null;
++            $decimals = $oi === null || $oi['decimal_places'] === null ? 3 : max(0, min(3, (int) $oi['decimal_places']));
++            $fits = self::fitsDecimals((string) $f['returned_qty'], $decimals);
++            if (!$fits) {
++                $unitRuleExceptions[] = ['kind' => 'RETURN', 'returnId' => $f['id'], 'orderNumber' => self::orderNumberFor($members, $f['order_id']),
++                    'productName' => $oi['product_name'] ?? null, 'unit' => $oi['unit_code'] ?? null, 'field' => 'returnedQty',
++                    'qty' => Money::toFloat((string) $f['returned_qty'])];
++            }
++            $returns[] = [
++                'id' => $f['id'],
++                'deliveryEventItemId' => $f['delivery_event_item_id'],
++                'orderId' => $f['order_id'],
++                'orderNumber' => self::orderNumberFor($members, $f['order_id']),
++                'orderItemId' => $f['order_item_id'],
++                'productName' => $oi['product_name'] ?? null,
++                'unit' => $oi['unit_code'] ?? null,
++                'returnedQty' => Money::toFloat((string) $f['returned_qty']),
++                'disposition' => $f['disposition'],
++                'reason' => $f['reason'],
++                'receivedByUserName' => $f['received_by_name'],
++                'createdAt' => $f['created_at'],
++                'reversedAt' => $f['reversed_at'],
++                'stockMovementId' => $f['stock_movement_id'],
++                // Recorded before the P28a whole-unit check (e.g. 0.5 BAG): shown exactly as recorded, never modified.
++                'breaksWholeUnitRule' => !$fits,
++            ];
++        }
++
++        $products = array_map(static function (array $pt): array {
++            foreach (['plannedQty', 'plannedWeightKg', 'deliveredQty', 'notAcceptedQty', 'restockedQty', 'writtenOffQty',
++                         'legacyResolvedQty', 'pendingReturnQty', 'notAttemptedQty', 'cancelledOrderQty'] as $k) {
++                $pt[$k] = Money::toFloat($pt[$k]);
++            }
++
++            return $pt;
++        }, array_values($productTotals));
++        usort($products, static fn (array $a, array $b): int => [$a['productName'], $a['unit']] <=> [$b['productName'], $b['unit']]);
++
++        if (!$dispatchedOrLater) {
++            $tripState = 'NOT_DISPATCHED';
++        } elseif ($planStatus === 'DISPATCHED') {
++            $tripState = 'IN_TRANSIT';
++        } elseif ($counts['inconsistentLines'] > 0) {
++            $tripState = 'INCONSISTENT';
++        } else {
++            $tripState = $counts['linesOutstanding'] > 0 ? 'OUTSTANDING' : 'ALL_ACCOUNTED';
++        }
++
++        return [
++            'plan' => [
++                'id' => $plan['id'],
++                'planNumber' => $plan['plan_number'],
++                'planDate' => $plan['plan_date'],
++                'status' => $planStatus,
++                'vehicleRegistrationNumber' => $plan['vehicle_registration_number'],
++                'vehicleType' => $plan['vehicle_type'],
++                'driverName' => $plan['driver_name'],
++                'driverPhone' => $plan['driver_phone'],
++                'godownName' => $plan['godown_name'] ?? $plan['dispatch_location_name'],
++                'godownCode' => $plan['godown_code'],
++                'dispatchedAt' => $plan['dispatched_at'],
++                'completedAt' => $plan['completed_at'],
++                'completedByName' => $plan['completed_by_name'],
++                'completionNotes' => $plan['completion_notes'],
++            ],
++            // P28a: loading is never recorded. A later phase adds confirmations; until then nothing is labelled loaded.
++            'loading' => ['evidence' => 'NOT_RECORDED', 'label' => 'Planned quantities only — physical loading is not recorded'],
++            'tripState' => $tripState,
++            'counts' => $counts,
++            'products' => $products,
++            'orders' => $orders,
++            'returns' => $returns,
++            'unitRuleExceptions' => $unitRuleExceptions,
++            'readOnly' => true,
++        ];
++    }
++
++    /** True when $qty has no more significant decimals than the unit allows (trailing zeros ignored). */
++    public static function fitsDecimals(string $qty, int $decimals): bool
++    {
++        $qty = trim($qty);
++        if (!str_contains($qty, '.')) {
++            return true;
++        }
++        $frac = rtrim(substr($qty, strpos($qty, '.') + 1), '0');
++
++        return strlen($frac) <= $decimals;
++    }
++
++    /** @param list<array<string,mixed>> $members */
++    private static function orderNumberFor(array $members, string $orderId): ?string
++    {
++        foreach ($members as $m) {
++            if ($m['order_id'] === $orderId) {
++                return $m['order_number'];
++            }
++        }
++
++        return null;
++    }
++}

@@ -65,18 +65,21 @@ const RETURN_STATUS_LABEL: Record<string, string> = {
 /** Vehicle Planning Phase 7F3 — dialog select option labels for the two disposition values Receive Rejected Return accepts. */
 const DISPOSITION_LABEL: Record<ReturnDisposition, string> = {
   RESTOCK: 'Restock',
+  DAMAGED_RECEIVED: 'Damaged (held)',
   WRITTEN_OFF: 'Write Off',
 };
 
 /** Vehicle Planning Phase 7F3 — helper copy shown once a disposition is chosen for a row, per the audit's own recommended wording. */
 const DISPOSITION_HELP: Record<ReturnDisposition, string> = {
   RESTOCK: 'Goods received in sellable condition; added back to stock.',
+  DAMAGED_RECEIVED: 'Physically received but damaged; held outside saleable stock awaiting a decision.',
   WRITTEN_OFF: 'Goods not sellable; stock is not increased.',
 };
 
 /** Vehicle Planning Phase 7F3 — Rejected Return History disposition badge label, distinct from DISPOSITION_LABEL's dialog-select wording (history is past-tense, the dialog is an instruction). */
 const DISPOSITION_HISTORY_LABEL: Record<ReturnDisposition, string> = {
   RESTOCK: 'Restocked',
+  DAMAGED_RECEIVED: 'Damaged — held',
   WRITTEN_OFF: 'Written Off',
 };
 
@@ -109,6 +112,20 @@ function newReleaseIdempotencyKey(): string {
  *    before the next submit see the flag already false and change nothing,
  *    so typing does not mint a new UUID per keystroke.
  */
+
+/**
+ * P28a — same whole-unit rule as the driver's Delivered screen: BAG/PCS whole numbers, KG at most 3 decimals. The exact
+ * remaining pending quantity is let through here only when that pending figure is itself fractional; the server
+ * (DeliveryReturnService) additionally requires an existing fractional record on the same line, so this is never a
+ * general bypass for new fractional BAG/PCS returns.
+ */
+function fitsUnitDecimals(raw: string, decimals: number, pendingQty: number): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed.includes('.')) return true;
+  if (Math.abs(Number(trimmed) - pendingQty) < 0.0005) return true;
+
+  return trimmed.slice(trimmed.indexOf('.') + 1).replace(/0+$/, '').length <= decimals;
+}
 
 function isPositiveWithinRemaining(raw: string, remainingQty: number): boolean {
   const trimmed = raw.trim();
@@ -306,10 +323,20 @@ export function DeliveryReconciliationSection({ orderId, orderNumber }: { orderI
   // null), and a membership already re-added to a new plan shows a
   // non-COMPLETED status — both cases are structurally excluded by the
   // activeVehiclePlanStatus==='COMPLETED' condition alone.
+  // P26 (finding L-02) — a first-trip "Cancel Delivery" leaves the order
+  // DISPATCHED with nothing delivered (resolutionState OPEN). The backend now
+  // lets the office close or release such an order once its trip is
+  // completed, moving it to OUT_FOR_DELIVERY as part of that action — the
+  // same mirror of the backend precondition (DISPATCHED + a recorded attempt).
+  const isDispatchedWithAttempt = data !== undefined
+    && data.orderStatus === 'DISPATCHED'
+    // P28b — or an expected return recorded at the completion of a trip that never attempted this order.
+    && (data.attempts.length > 0 || (data.expectedReturns ?? []).length > 0);
+
   const canRelease = data !== undefined
     && data.supportsRelease
-    && data.orderStatus === 'OUT_FOR_DELIVERY'
-    && data.resolutionState === 'PARTIAL'
+    && ((data.orderStatus === 'OUT_FOR_DELIVERY' && data.resolutionState === 'PARTIAL')
+      || (isDispatchedWithAttempt && data.resolutionState === 'OPEN'))
     && data.remainingQtyTotal > 0
     && data.activeVehiclePlanId !== null
     && data.activeVehiclePlanStatus === 'COMPLETED';
@@ -323,7 +350,7 @@ export function DeliveryReconciliationSection({ orderId, orderNumber }: { orderI
 
   const canClose = data !== undefined
     && data.supportsClose
-    && data.orderStatus === 'OUT_FOR_DELIVERY'
+    && (data.orderStatus === 'OUT_FOR_DELIVERY' || isDispatchedWithAttempt)
     && data.remainingQtyTotal > 0
     && (data.activeVehiclePlanId === null || data.activeVehiclePlanStatus === 'COMPLETED')
     && data.dataInconsistencies.length === 0;
@@ -390,19 +417,33 @@ export function DeliveryReconciliationSection({ orderId, orderNumber }: { orderI
   // orderStatus/activeVehiclePlanStatus — physical return is orthogonal to
   // delivery/commercial resolution (may occur after CLOSED_WITH_SHORTFALL
   // or FULLY_DELIVERED alike).
+  //
+  // P26 (finding G2) — the one exception: a CANCELLED order. Cancelling a
+  // dispatched order already credited its full ordered quantity back to
+  // stock, so the backend refuses any return against it; the button is
+  // hidden to match and isCancelledWithPendingReturn explains why.
+  const isCancelledWithPendingReturn = data !== undefined
+    && data.orderStatus === 'CANCELLED'
+    && pendingReturnQtyTotal > 0;
+
   const canReceiveReturn = data !== undefined
     && data.supportsReturn
     && pendingReturnQtyTotal > 0
+    && !isCancelledWithPendingReturn
     && data.returnDataInconsistencies.length === 0;
 
   const hasReturnDataInconsistency = data !== undefined && data.returnDataInconsistencies.length > 0;
 
   interface ReturnEventRow {
+    /** The source id: an attempt line (deliveryEventItemId) or, P28b, an expected return (tripReturnExpectationId). */
     deliveryEventItemId: string;
+    sourceKind: 'ATTEMPT_LINE' | 'EXPECTATION';
     productName: string | null;
     vehiclePlanNumber: string | null;
     occurredAt: string;
     pendingReturnQty: number;
+    unit: string;
+    unitDecimals: number;
   }
 
   // Flattened from attempts[].items[] — never derived by splitting
@@ -415,12 +456,30 @@ export function DeliveryReconciliationSection({ orderId, orderNumber }: { orderI
           .filter((line) => line.pendingReturnQty > 0)
           .map((line) => ({
             deliveryEventItemId: line.deliveryEventItemId,
+            sourceKind: 'ATTEMPT_LINE' as ReturnEventRow['sourceKind'],
             productName: line.productName,
             vehiclePlanNumber: attempt.vehiclePlanNumber,
             occurredAt: attempt.occurredAt,
             pendingReturnQty: line.pendingReturnQty,
+            unit: data.items.find((item) => item.orderItemId === line.orderItemId)?.unit ?? '',
+            unitDecimals: data.items.find((item) => item.orderItemId === line.orderItemId)?.unitDecimals ?? 3,
           })),
-      )
+      ).concat((data.expectedReturns ?? [])
+        .filter((e) => e.pendingReturnQty > 0)
+        .map((e) => {
+          const item = data.items.find((i) => i.orderItemId === e.orderItemId);
+
+          return {
+            deliveryEventItemId: e.tripReturnExpectationId,
+            sourceKind: 'EXPECTATION' as ReturnEventRow['sourceKind'],
+            productName: item?.productName ?? null,
+            vehiclePlanNumber: `${e.vehiclePlanNumber} (never attempted)`,
+            occurredAt: e.recordedAt,
+            pendingReturnQty: e.pendingReturnQty,
+            unit: item?.unit ?? '',
+            unitDecimals: item?.unitDecimals ?? 3,
+          };
+        }))
     : [];
 
   function openReturn() {
@@ -435,7 +494,7 @@ export function DeliveryReconciliationSection({ orderId, orderNumber }: { orderI
   const returnMutation = useMutation({
     mutationFn: (payload: {
       reason: string;
-      items: Array<{ deliveryEventItemId: string; returnQty: string; disposition: ReturnDisposition }>;
+      items: Array<{ deliveryEventItemId?: string; tripReturnExpectationId?: string; returnQty: string; disposition: ReturnDisposition }>;
       idempotencyKey: string;
     }) => apiPost(`/orders/${orderId}/delivery-reconciliation/returns`, payload),
     onSuccess: async () => {
@@ -494,6 +553,7 @@ export function DeliveryReconciliationSection({ orderId, orderNumber }: { orderI
     const raw = returnQtyByEvent[row.deliveryEventItemId] ?? '';
     if (raw.trim() === '') return false;
     if (!isPositiveWithinRemaining(raw, row.pendingReturnQty)) return true;
+    if (!fitsUnitDecimals(raw, row.unitDecimals, row.pendingReturnQty)) return true;
 
     return !returnDispositionByEvent[row.deliveryEventItemId];
   }
@@ -504,10 +564,13 @@ export function DeliveryReconciliationSection({ orderId, orderNumber }: { orderI
     .filter((row) => {
       const raw = returnQtyByEvent[row.deliveryEventItemId] ?? '';
 
-      return isPositiveWithinRemaining(raw, row.pendingReturnQty) && Boolean(returnDispositionByEvent[row.deliveryEventItemId]);
+      return isPositiveWithinRemaining(raw, row.pendingReturnQty) && fitsUnitDecimals(raw, row.unitDecimals, row.pendingReturnQty)
+        && Boolean(returnDispositionByEvent[row.deliveryEventItemId]);
     })
     .map((row) => ({
-      deliveryEventItemId: row.deliveryEventItemId,
+      ...(row.sourceKind === 'EXPECTATION'
+        ? { tripReturnExpectationId: row.deliveryEventItemId }
+        : { deliveryEventItemId: row.deliveryEventItemId }),
       returnQty: (returnQtyByEvent[row.deliveryEventItemId] ?? '').trim(),
       disposition: returnDispositionByEvent[row.deliveryEventItemId] as ReturnDisposition,
     }));
@@ -654,8 +717,16 @@ export function DeliveryReconciliationSection({ orderId, orderNumber }: { orderI
             ---- */}
             {canReceiveReturn && (
               <div className="flex flex-wrap items-center gap-2">
-                <Button variant="outline" onClick={openReturn}>Receive Rejected Return</Button>
+                <Button variant="outline" onClick={openReturn} disabled={Boolean(data.receiptsPausedMessage)}>Receive Rejected Return</Button>
+                {data.receiptsPausedMessage && <p className="text-xs text-muted-foreground" role="status">{data.receiptsPausedMessage}</p>}
               </div>
+            )}
+
+            {isCancelledWithPendingReturn && (
+              <p className="text-xs text-muted-foreground">
+                This order was cancelled, so its full quantity was already returned to stock. Nothing can be
+                received back against it again — record damaged or missing goods as a stock adjustment instead.
+              </p>
             )}
 
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
@@ -825,14 +896,19 @@ export function DeliveryReconciliationSection({ orderId, orderNumber }: { orderI
                             <p className="text-xs text-muted-foreground">
                               {/* Vehicle Planning Phase 7F3 — neutral "Qty" label, never "Returned Qty": a
                                   WRITTEN_OFF row never re-entered sellable stock, so "returned" would mislead. */}
-                              Qty {formatNumber(entry.returnedQty, 3)} — {entry.reason}
+                              Qty {formatNumber(entry.returnedQty, 3)} {item?.unit ?? ''} — {entry.reason}
                             </p>
+                            {entry.breaksWholeUnitRule && (
+                              <p className="text-xs text-amber-700 dark:text-amber-400">
+                                Recorded before whole-unit checking was added — shown exactly as recorded.
+                              </p>
+                            )}
                             <p className="text-xs text-muted-foreground">
                               {entry.receivedByUserName ?? 'Unknown user'} · {formatDateTime(entry.createdAt)}
                             </p>
                           </div>
                           <div className="flex items-center gap-2">
-                            <Badge tone={entry.disposition === 'RESTOCK' ? 'success' : 'neutral'}>
+                            <Badge tone={entry.disposition === 'RESTOCK' ? 'success' : entry.disposition === 'DAMAGED_RECEIVED' ? 'warning' : 'neutral'}>
                               {DISPOSITION_HISTORY_LABEL[entry.disposition]}
                             </Badge>
                             {entry.reversedAt !== null && <Badge tone="neutral">Reversed</Badge>}
@@ -1023,9 +1099,9 @@ export function DeliveryReconciliationSection({ orderId, orderNumber }: { orderI
           <DialogHeader>
             <DialogTitle>Receive Rejected Return</DialogTitle>
             <DialogDescription>
-              Record rejected goods that have physically returned to the warehouse, or that have been resolved
-              without returning (written off). This does not mark the order delivered, and does not change stock,
-              invoices, or payments beyond the sellable-stock increase for any quantity you restock.
+              Record rejected goods that have physically returned to the warehouse — restocked, or held as damaged.
+              Goods that have not come back are not recorded here. This does not mark the order delivered, and does
+              not change stock, invoices, or payments beyond the sellable-stock increase for any quantity you restock.
             </DialogDescription>
           </DialogHeader>
           <DialogBody className="space-y-4">
@@ -1059,12 +1135,12 @@ export function DeliveryReconciliationSection({ orderId, orderNumber }: { orderI
                             <br />
                             {formatDateTime(row.occurredAt)}
                           </td>
-                          <td className="px-3 py-2 text-right tabular">{formatNumber(row.pendingReturnQty, 3)}</td>
+                          <td className="px-3 py-2 text-right tabular">{formatNumber(row.pendingReturnQty, Math.max(row.unitDecimals, Number.isInteger(row.pendingReturnQty) ? 0 : 3))} <span className="text-xs text-muted-foreground">{row.unit}</span></td>
                           <td className="px-3 py-2 text-right">
                             <label htmlFor={qtyInputId} className="sr-only">Receive quantity for {label}</label>
                             <Input
                               id={qtyInputId}
-                              type="number" step="0.001" min="0" max={row.pendingReturnQty}
+                              type="number" step={row.unitDecimals === 0 ? '1' : '0.001'} min="0" max={row.pendingReturnQty}
                               value={returnQtyByEvent[row.deliveryEventItemId] ?? ''}
                               onChange={(e) => setReturnQty(row.deliveryEventItemId, e.target.value)}
                               disabled={returnMutation.isPending}
@@ -1073,9 +1149,11 @@ export function DeliveryReconciliationSection({ orderId, orderNumber }: { orderI
                             />
                             {invalid && (
                               <p className="mt-1 text-xs text-destructive">
-                                {isPositiveWithinRemaining(returnQtyByEvent[row.deliveryEventItemId] ?? '', row.pendingReturnQty)
-                                  ? 'Disposition required'
-                                  : `Max ${formatNumber(row.pendingReturnQty, 3)}`}
+                                {!isPositiveWithinRemaining(returnQtyByEvent[row.deliveryEventItemId] ?? '', row.pendingReturnQty)
+                                  ? `Max ${formatNumber(row.pendingReturnQty, Math.max(row.unitDecimals, Number.isInteger(row.pendingReturnQty) ? 0 : 3))} ${row.unit}`
+                                  : !fitsUnitDecimals(returnQtyByEvent[row.deliveryEventItemId] ?? '', row.unitDecimals, row.pendingReturnQty)
+                                    ? (row.unitDecimals === 0 ? `${row.unit}: whole numbers only` : `${row.unit}: at most ${row.unitDecimals} decimals`)
+                                    : 'Disposition required'}
                               </p>
                             )}
                           </td>
@@ -1090,7 +1168,9 @@ export function DeliveryReconciliationSection({ orderId, orderNumber }: { orderI
                             >
                               <option value="">Select…</option>
                               <option value="RESTOCK">{DISPOSITION_LABEL.RESTOCK}</option>
-                              <option value="WRITTEN_OFF">{DISPOSITION_LABEL.WRITTEN_OFF}</option>
+                              <option value="DAMAGED_RECEIVED">{DISPOSITION_LABEL.DAMAGED_RECEIVED}</option>
+                              {/* P28c (O1): no direct Write Off — goods that did not come back are declared as a shortage and the
+                                  loss approved on Trip Stock Reconciliation (the server refuses WRITTEN_OFF here too). */}
                             </Select>
                             {disposition !== '' && (
                               <p className="mt-1 text-xs text-muted-foreground">{DISPOSITION_HELP[disposition]}</p>
@@ -1101,6 +1181,7 @@ export function DeliveryReconciliationSection({ orderId, orderNumber }: { orderI
                     })}
                   </tbody>
                 </table>
+                <p className="mt-2 text-xs text-muted-foreground">Goods not back? <b>Declare a shortage</b> on the trip’s Trip Stock Reconciliation — a loss can only be approved there. Earlier write-offs stay as recorded.</p>
               </div>
             )}
 

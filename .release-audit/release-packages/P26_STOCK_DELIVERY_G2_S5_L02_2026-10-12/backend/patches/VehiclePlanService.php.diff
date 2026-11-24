@@ -1,0 +1,33 @@
+--- a/src/Domain/VehiclePlanService.php
++++ b/src/Domain/VehiclePlanService.php
+@@ -418,9 +418,14 @@
+                 );
+             }
+ 
+-            if ($order['status'] !== 'OUT_FOR_DELIVERY') {
++            // P26, finding L-02 — see OrderService::isDispatchedWithAttempt(). The plan is COMPLETED (checked above),
++            // so a DISPATCHED order with a recorded attempt is one whose first trip delivered nothing.
++            $advanceFromDispatched = OrderService::isDispatchedWithAttempt($order);
++
++            if ($order['status'] !== 'OUT_FOR_DELIVERY' && !$advanceFromDispatched) {
+                 throw HttpException::conflict(
+-                    'Only an order that is OUT_FOR_DELIVERY can be released for re-planning. This order is '
++                    'Only an order that is OUT_FOR_DELIVERY, or DISPATCHED with a recorded delivery attempt, can be '
++                    . 'released for re-planning. This order is '
+                     . strtolower(str_replace('_', ' ', (string) $order['status'])) . '.'
+                 );
+             }
+@@ -447,6 +452,13 @@
+ 
+             if (Money::compare($remaining['remainingQty'], '0') <= 0) {
+                 throw HttpException::conflict('This order has no remaining quantity left to release for re-planning.');
++            }
++
++            // Re-planning (addOrderToPlan/dispatch) recognises a released order by OUT_FOR_DELIVERY; this is the
++            // same step the office could take by hand, in this transaction.
++            if ($advanceFromDispatched) {
++                OrderService::advanceAttemptedDispatch($orderId,
++                    'Office releasing the order for re-planning after a delivery attempt with nothing accepted');
+             }
+ 
+             $normalizedReason = trim($reason);

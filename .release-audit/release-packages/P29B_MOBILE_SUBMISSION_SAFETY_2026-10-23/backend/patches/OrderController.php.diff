@@ -1,0 +1,60 @@
+--- ../P29a_shop_selector_all_retailers/tree/apps/api-php/src/Http/Controllers/OrderController.php	2026-10-14 17:47:13
++++ tree/apps/api-php/src/Http/Controllers/OrderController.php	2026-10-23 16:01:13
+@@ -202,6 +202,7 @@
+             'retailerId' => 'required|uuid',
+             'notes' => 'nullable|string|max:1000',
+             'expectedDate' => 'nullable|date',
++            'submissionKey' => 'nullable|uuid',
+         ]);
+ 
+         $items = $request->input('items');
+@@ -244,12 +245,36 @@
+             }
+         }
+ 
+-        $orderId = OrderService::create($retailerId, $items, $data['notes'] ?? null, $data['expectedDate'] ?? null);
++        /*
++         * P29b — a retry of a submission that already went through gets that order back (`replayed`), never a second
++         * order. Checked after the access checks above, so a key never reveals an order the caller could not place.
++         * Two copies of one submission arriving together are settled by the unique key: the loser's insert fails as
++         * a duplicate, and it answers with the winner's order.
++         */
++        $submissionKey = $data['submissionKey'] ?? null;
++        header('X-SADMS-Submission-Keys: 1');   // see RetailerController::index
++        $orderId = $submissionKey === null ? null : OrderService::findSubmission($submissionKey, $retailerId, $items);
++        $replayed = $orderId !== null;
+ 
+-        $order = $this->find($orderId);
+-        Audit::record('created', 'order', $orderId, 'Placed order ' . $order['order_number']);
++        if ($orderId === null) {
++            try {
++                $orderId = OrderService::create($retailerId, $items, $data['notes'] ?? null, $data['expectedDate'] ?? null, $submissionKey);
++            } catch (\PDOException $e) {
++                if ($submissionKey === null || !str_contains($e->getMessage(), 'uq_orders_submission')) {
++                    throw $e;
++                }
++                $orderId = OrderService::findSubmission($submissionKey, $retailerId, $items) ?? throw $e;
++                $replayed = true;
++            }
++        }
+ 
+-        Response::created($this->presentRow($order));
++        $order = $this->find($orderId);
++
++        if (!$replayed) {
++            Audit::record('created', 'order', $orderId, 'Placed order ' . $order['order_number']);
++        }
++
++        Response::created($this->presentRow($order) + ['replayed' => $replayed]);
+     }
+ 
+     public function transition(Request $request, array $params): never
+@@ -362,7 +387,7 @@
+      */
+     private function presentRow(array $row, ?string $podStatus = null, ?array $position = null): array
+     {
+-        $out = Presenter::row(array_diff_key($row, ['items' => 1, 'statusHistory' => 1]));
++        $out = Presenter::row(array_diff_key($row, ['items' => 1, 'statusHistory' => 1, 'submission_key' => 1]));
+ 
+         if ($podStatus !== null) {
+             $out['podStatus'] = $podStatus;

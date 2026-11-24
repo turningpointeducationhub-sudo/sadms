@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient, type UseMutationResult } from '@tanstack/react-query';
 import * as React from 'react';
 import { toast } from 'sonner';
-import { apiDelete, apiPatch, apiPost, parseApiError } from '@/lib/api';
+import { translate } from '@/i18n';
+import { apiDelete, apiPatch, apiPost, parseApiError, submitErrorMessage } from '@/lib/api';
 
 /**
  * Create / update / delete for a REST resource.
@@ -28,6 +29,14 @@ interface CrudOptions {
   /** Singular label used in toasts, e.g. 'Product'. */
   label: string;
   onSuccess?: () => void;
+  /** P29b — set only by forms that send a submission key (a repeat cannot save twice): a lost or failed answer then
+      says the save is uncertain and that tapping this button again is safe. */
+  safeRetryLabel?: string;
+  /** P30 — the list's name for messages ("check the Retailers list"); default: label + "s". */
+  listLabel?: string;
+  /** P30 — own wording for "created" / "already saved" where the generic "{label} created." reads badly in हिंदी / मराठी. */
+  createdMessage?: string;
+  alreadySavedMessage?: string;
 }
 
 export interface CrudApi<T> {
@@ -40,7 +49,9 @@ export interface CrudApi<T> {
   isSaving: boolean;
 }
 
-export function useCrud<T>({ endpoint, queryKey, label, onSuccess }: CrudOptions): CrudApi<T> {
+export function useCrud<T>({
+  endpoint, queryKey, label, onSuccess, safeRetryLabel, listLabel, createdMessage, alreadySavedMessage,
+}: CrudOptions): CrudApi<T> {
   const queryClient = useQueryClient();
   const [fieldErrors, setFieldErrors] = React.useState<FieldErrors>({});
 
@@ -59,17 +70,20 @@ export function useCrud<T>({ endpoint, queryKey, label, onSuccess }: CrudOptions
     // When the failure is field-specific the form shows it inline, so the
     // toast would be a duplicate. Only surface the banner otherwise.
     if (!parsed.details || Object.keys(parsed.details).length === 0) {
-      toast.error(parsed.message);
+      toast.error(safeRetryLabel ? submitErrorMessage(error, safeRetryLabel, listLabel ?? `${label}s`) : parsed.message);
     } else {
-      toast.error('Please correct the highlighted fields.');
+      toast.error(translate('crud.correctFields'));
     }
-  }, []);
+  }, [safeRetryLabel, listLabel, label]);
 
   const create = useMutation({
     mutationFn: (data: Record<string, unknown>) => apiPost<T>(endpoint, data),
-    onSuccess: async () => {
+    onSuccess: async (created) => {
       setFieldErrors({});
-      toast.success(`${label} created.`);
+      // P29b — a repeat of a submission the server had already saved comes back marked `replayed`.
+      toast.success((created as { replayed?: boolean } | null)?.replayed
+        ? (alreadySavedMessage ?? translate('crud.alreadySaved', { label }))
+        : (createdMessage ?? translate('crud.created', { label })));
       await invalidate();
       onSuccess?.();
     },
@@ -81,7 +95,7 @@ export function useCrud<T>({ endpoint, queryKey, label, onSuccess }: CrudOptions
       apiPatch<T>(`${endpoint}/${id}`, data),
     onSuccess: async () => {
       setFieldErrors({});
-      toast.success(`${label} updated.`);
+      toast.success(translate('crud.updated', { label }));
       await invalidate();
       onSuccess?.();
     },
@@ -92,7 +106,7 @@ export function useCrud<T>({ endpoint, queryKey, label, onSuccess }: CrudOptions
     mutationFn: ({ id, body }: { id: string; body?: unknown }) =>
       apiDelete(`${endpoint}/${id}`, body),
     onSuccess: async () => {
-      toast.success(`${label} deleted.`);
+      toast.success(translate('crud.deleted', { label }));
       await invalidate();
       onSuccess?.();
     },

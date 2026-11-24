@@ -1,0 +1,197 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P37_vehicle_plan_filters_invoices_vehicle_summary/baseline_tree_P36/apps/web/src/components/vehiclePlans/EligibleOrdersPicker.tsx	2026-10-28 19:19:12
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P37_vehicle_plan_filters_invoices_vehicle_summary/tree/apps/web/src/components/vehiclePlans/EligibleOrdersPicker.tsx	2026-11-07 01:53:54
+@@ -6,8 +6,9 @@
+ } from '@/components/ui';
+ import { useDebounced } from '@/hooks/useListParams';
+ import { useOptions } from '@/hooks/useOptions';
++import { SalespersonMultiSelect, type SalespersonOption } from '@/components/vehiclePlans/SalespersonMultiSelect';
+ import { screenLocale, statusLabel, useT } from '@/i18n';
+-import { apiList, parseApiError } from '@/lib/api';
++import { apiGet, apiList, parseApiError } from '@/lib/api';
+ import { normalizeEligibleOrder, type LegacyEligibleOrder } from '@/lib/legacyContract';
+ import type { EligibleOrder } from '@/types/vehiclePlans';
+ 
+@@ -21,6 +22,10 @@
+  * server as an order-date filter, so choosing one hid every ready order booked on another day. Released re-plan orders
+  * are a separate view, never mixed into the normal list.
+  *
++ * P37 — Salesperson is a searchable multi-select (by id, any selected; none = all). The order date is either a From/To range
++ * or a list of specific dates (explicit dateMode, only the active mode is sent). Today / Yesterday / All dates switch back to
++ * range mode and clear the specific dates.
++ *
+  * `selected` lives in the PARENT so it survives paging. When the filters change, selected orders that no longer match
+  * are removed from the selection (one request for every matching id), and the screen says how many.
+  */
+@@ -37,6 +42,8 @@
+ export const SELECT_ALL_LIMIT = 500;
+ 
+ type Mode = 'ready' | 'replan';
++/** P37 — explicit order-date mode: a From/To range OR a list of specific dates, never both. */
++type DateMode = 'range' | 'specific';
+ 
+ /** A stored UTC timestamp ("2026-10-28 05:10:00.000") as an India calendar date. */
+ function orderDateLabel(value: string | null | undefined): string {
+@@ -70,13 +77,16 @@
+   const [mode, setMode] = React.useState<Mode>('ready');
+   const [dateFrom, setDateFrom] = React.useState(() => istDate());
+   const [dateTo, setDateTo] = React.useState(() => istDate());
++  const [dateMode, setDateMode] = React.useState<DateMode>('range');
++  const [specificDates, setSpecificDates] = React.useState<string[]>([]);
++  const [dateToAdd, setDateToAdd] = React.useState('');
+   const [internalAreaId, setInternalAreaId] = React.useState('');
+   const [internalRouteId, setInternalRouteId] = React.useState('');
+   const areaId = controlledAreaId ?? internalAreaId;
+   const setAreaId = onAreaChange ?? setInternalAreaId;
+   const routeId = controlledRouteId ?? internalRouteId;
+   const setRouteId = onRouteChange ?? setInternalRouteId;
+-  const [salesExecutiveId, setSalesExecutiveId] = React.useState('');
++  const [salesExecutiveIds, setSalesExecutiveIds] = React.useState<string[]>([]);
+   const [retailerId, setRetailerId] = React.useState('');
+   const [searchInput, setSearchInput] = React.useState('');
+   const [page, setPage] = React.useState(1);
+@@ -84,25 +94,36 @@
+   const [selectingAll, setSelectingAll] = React.useState(false);
+ 
+   const debouncedSearch = useDebounced(searchInput);
+-  const rangeInvalid = dateFrom !== '' && dateTo !== '' && dateFrom > dateTo;
++  const rangeInvalid = dateMode === 'range' && dateFrom !== '' && dateTo !== '' && dateFrom > dateTo;
+ 
+   const areas = useOptions('/masters/areas');
+   const routes = useOptions('/masters/routes');
+-  const executives = useOptions('/sales-executives');
++  // P37 — active salespersons plus inactive/deleted ones that still own candidate orders (flagged), by id.
++  const executives = useQuery({
++    queryKey: ['vehicle-plans', 'eligible-salespersons'],
++    queryFn: () => apiGet<SalespersonOption[]>('/vehicle-plans/eligible-salespersons'),
++    staleTime: 60_000,
++  });
+   const retailers = useOptions('/retailers');
+ 
+   // Everything except paging: the set of matching orders.
+   const filters = React.useMemo(() => {
+     const f: Record<string, string> = { mode };
+-    if (dateFrom) f.orderDateFrom = dateFrom;
+-    if (dateTo) f.orderDateTo = dateTo;
++    // Only the active date mode's values are ever sent, so a range and specific dates cannot conflict.
++    if (dateMode === 'specific') {
++      f.dateMode = 'specific';
++      if (specificDates.length > 0) f.orderDates = specificDates.join(',');
++    } else {
++      if (dateFrom) f.orderDateFrom = dateFrom;
++      if (dateTo) f.orderDateTo = dateTo;
++    }
+     if (areaId) f.areaId = areaId;
+     if (routeId) f.routeId = routeId;
+-    if (salesExecutiveId) f.salesExecutiveId = salesExecutiveId;
++    if (salesExecutiveIds.length > 0) f.salesExecutiveIds = salesExecutiveIds.join(',');
+     if (retailerId) f.retailerId = retailerId;
+     if (debouncedSearch) f.search = debouncedSearch;
+     return f;
+-  }, [mode, dateFrom, dateTo, areaId, routeId, salesExecutiveId, retailerId, debouncedSearch]);
++  }, [mode, dateMode, specificDates, dateFrom, dateTo, areaId, routeId, salesExecutiveIds, retailerId, debouncedSearch]);
+   const filtersKey = JSON.stringify(filters);
+ 
+   React.useEffect(() => { setPage(1); }, [filtersKey]);
+@@ -178,14 +199,32 @@
+     }
+   }
+ 
++  /** Today / Yesterday / All dates always switch to range mode and drop any specific dates (no hidden leftovers). */
+   function quick(kind: 'today' | 'yesterday' | 'all') {
++    setDateMode('range');
++    setSpecificDates([]);
++    setDateToAdd('');
+     if (kind === 'all') { setDateFrom(''); setDateTo(''); return; }
+     const d = istDate(kind === 'today' ? 0 : -1);
+     setDateFrom(d); setDateTo(d);
+   }
+-  const quickActive = dateFrom === '' && dateTo === '' ? 'all'
+-    : dateFrom === dateTo && dateFrom === istDate() ? 'today'
+-      : dateFrom === dateTo && dateFrom === istDate(-1) ? 'yesterday' : null;
++  const quickActive = dateMode !== 'range' ? null
++    : dateFrom === '' && dateTo === '' ? 'all'
++      : dateFrom === dateTo && dateFrom === istDate() ? 'today'
++        : dateFrom === dateTo && dateFrom === istDate(-1) ? 'yesterday' : null;
++
++  function addSpecificDate() {
++    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateToAdd)) return;
++    setSpecificDates((prev) => (prev.includes(dateToAdd) ? prev : [...prev, dateToAdd].sort()));
++    setDateToAdd('');
++  }
++  function chooseDateMode(next: DateMode) {
++    if (next === dateMode) return;
++    setDateMode(next);
++    setNotice(null);
++    // Entering a mode starts it clean: the other mode's values are cleared, never silently kept.
++    if (next === 'specific') { setDateFrom(''); setDateTo(''); } else { setSpecificDates([]); setDateToAdd(''); }
++  }
+ 
+   const columns: Column<EligibleOrder>[] = [
+     {
+@@ -237,18 +276,46 @@
+         </div>
+ 
+         <div className="flex flex-wrap items-end gap-3">
+-          <Field label={t('vp.orderDateFrom')} htmlFor="ep-date-from" className="w-auto">
+-            <Input id="ep-date-from" type="date" value={dateFrom} max={dateTo || undefined} onChange={(e) => setDateFrom(e.target.value)} />
+-          </Field>
+-          <Field label={t('vp.orderDateTo')} htmlFor="ep-date-to" className="w-auto" error={rangeInvalid ? t('vp.dateRangeInvalid') : undefined}>
+-            <Input id="ep-date-to" type="date" value={dateTo} min={dateFrom || undefined} onChange={(e) => setDateTo(e.target.value)} />
+-          </Field>
++          <div className="flex flex-wrap gap-1.5 pb-0.5" role="group" aria-label={t('vp.dateMode')}>
++            <Button size="sm" variant={dateMode === 'range' ? 'default' : 'outline'} aria-pressed={dateMode === 'range'} onClick={() => chooseDateMode('range')}>{t('vp.dateModeRange')}</Button>
++            <Button size="sm" variant={dateMode === 'specific' ? 'default' : 'outline'} aria-pressed={dateMode === 'specific'} onClick={() => chooseDateMode('specific')}>{t('vp.dateModeSpecific')}</Button>
++          </div>
++          {dateMode === 'range' ? (
++            <>
++              <Field label={t('vp.orderDateFrom')} htmlFor="ep-date-from" className="w-auto">
++                <Input id="ep-date-from" type="date" value={dateFrom} max={dateTo || undefined} onChange={(e) => setDateFrom(e.target.value)} />
++              </Field>
++              <Field label={t('vp.orderDateTo')} htmlFor="ep-date-to" className="w-auto" error={rangeInvalid ? t('vp.dateRangeInvalid') : undefined}>
++                <Input id="ep-date-to" type="date" value={dateTo} min={dateFrom || undefined} onChange={(e) => setDateTo(e.target.value)} />
++              </Field>
++            </>
++          ) : (
++            <Field label={t('vp.pickDate')} htmlFor="ep-date-add" className="w-auto">
++              <div className="flex gap-2">
++                <Input id="ep-date-add" type="date" value={dateToAdd} onChange={(e) => setDateToAdd(e.target.value)}
++                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addSpecificDate(); } }} />
++                <Button type="button" size="sm" variant="outline" onClick={addSpecificDate} disabled={dateToAdd === ''}>{t('vp.addDate')}</Button>
++              </div>
++            </Field>
++          )}
+           <div className="flex flex-wrap gap-1.5 pb-0.5" role="group" aria-label={t('vp.quickDates')}>
+             <Button size="sm" variant={quickActive === 'today' ? 'default' : 'outline'} onClick={() => quick('today')}>{t('vp.quickToday')}</Button>
+             <Button size="sm" variant={quickActive === 'yesterday' ? 'default' : 'outline'} onClick={() => quick('yesterday')}>{t('vp.quickYesterday')}</Button>
+             <Button size="sm" variant={quickActive === 'all' ? 'default' : 'outline'} onClick={() => quick('all')}>{t('vp.quickAll')}</Button>
+           </div>
+         </div>
++        {dateMode === 'specific' && (
++          <div className="flex flex-wrap items-center gap-1.5" data-testid="ep-date-chips">
++            {specificDates.length === 0 && <span className="text-xs text-muted-foreground">{t('vp.noDatesPicked')}</span>}
++            {specificDates.map((d) => (
++              <span key={d} className="inline-flex items-center gap-1 rounded-full border border-border bg-muted px-2 py-0.5 text-xs">
++                {orderDateLabel(`${d} 12:00:00`)}
++                <button type="button" aria-label={t('vp.removeDate', { date: d })} onClick={() => setSpecificDates((prev) => prev.filter((x) => x !== d))} className="rounded-full p-0.5 hover:bg-background">×</button>
++              </span>
++            ))}
++            {specificDates.length > 0 && <Button type="button" size="sm" variant="ghost" onClick={() => setSpecificDates([])}>{t('vp.clearDates')}</Button>}
++          </div>
++        )}
+ 
+         <div className="flex flex-wrap items-end gap-3">
+           <Field label={t('vp.area')} htmlFor="ep-area" className="min-w-[150px]">
+@@ -263,11 +330,8 @@
+               {routes.asSelect().map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+             </Select>
+           </Field>
+-          <Field label={t('vp.salesperson')} htmlFor="ep-se" className="min-w-[150px]">
+-            <Select id="ep-se" value={salesExecutiveId} onChange={(e) => setSalesExecutiveId(e.target.value)}>
+-              <option value="">{t('vp.allSalespeople')}</option>
+-              {executives.asSelect().map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+-            </Select>
++          <Field label={t('vp.salesperson')} htmlFor="ep-se" className="min-w-[220px] flex-1 sm:max-w-md">
++            <SalespersonMultiSelect options={executives.data ?? []} value={salesExecutiveIds} onChange={setSalesExecutiveIds} />
+           </Field>
+           <Field label={t('vp.retailer')} htmlFor="ep-retailer" className="min-w-[150px]">
+             <Select id="ep-retailer" value={retailerId} onChange={(e) => setRetailerId(e.target.value)}>

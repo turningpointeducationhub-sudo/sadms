@@ -192,7 +192,9 @@ final class AuthController
         }
 
         $user = Database::selectOne(
-            'SELECT u.*, se.id AS sales_executive_id, r.id AS retailer_id, d.id AS driver_id
+            'SELECT u.*, se.id AS sales_executive_id, r.id AS retailer_id, d.id AS driver_id,
+                    (SELECT ro.allow_direct_ordering FROM retailers ro
+                      WHERE ro.user_id = u.id AND ro.deleted_at IS NULL LIMIT 1) AS retailer_portal_enabled
                FROM users u
                LEFT JOIN sales_executives se ON se.user_id = u.id
                LEFT JOIN retailers r ON r.user_id = u.id
@@ -203,6 +205,11 @@ final class AuthController
 
         if ($user === null || $user['status'] !== 'ACTIVE') {
             throw HttpException::unauthorized('This account is no longer active.');
+        }
+
+        // A refresh token must not outlive the portal switch either (P25, finding S3).
+        if (!self::retailerPortalOpen($user)) {
+            throw HttpException::unauthorized('Online ordering is not enabled for your account.');
         }
 
         // Rotation: the presented token is revoked as it is exchanged, so a
@@ -309,6 +316,16 @@ final class AuthController
     public static function isSingleDevice(string $role): bool
     {
         return in_array($role, self::SINGLE_DEVICE_ROLES, true);
+    }
+
+    /**
+     * A retailer login works only while its shop exists and "Enable retailer portal login" is on — the rule login()
+     * applies, reused by every authenticated request and by refresh() so existing sessions obey it too (P25, S3).
+     * Expects `retailer_portal_enabled` (NULL when the shop is deleted or has no row). Other roles: always true.
+     */
+    public static function retailerPortalOpen(array $user): bool
+    {
+        return ($user['role'] ?? null) !== 'RETAILER' || (int) ($user['retailer_portal_enabled'] ?? 0) === 1;
     }
 
     private function issueAccess(array $user, string $sessionId): string

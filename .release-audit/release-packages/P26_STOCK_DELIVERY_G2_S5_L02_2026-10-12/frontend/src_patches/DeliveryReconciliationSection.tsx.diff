@@ -1,0 +1,67 @@
+--- a/src/components/orders/DeliveryReconciliationSection.tsx
++++ b/src/components/orders/DeliveryReconciliationSection.tsx
+@@ -306,10 +306,19 @@
+   // null), and a membership already re-added to a new plan shows a
+   // non-COMPLETED status — both cases are structurally excluded by the
+   // activeVehiclePlanStatus==='COMPLETED' condition alone.
++  // P26 (finding L-02) — a first-trip "Cancel Delivery" leaves the order
++  // DISPATCHED with nothing delivered (resolutionState OPEN). The backend now
++  // lets the office close or release such an order once its trip is
++  // completed, moving it to OUT_FOR_DELIVERY as part of that action — the
++  // same mirror of the backend precondition (DISPATCHED + a recorded attempt).
++  const isDispatchedWithAttempt = data !== undefined
++    && data.orderStatus === 'DISPATCHED'
++    && data.attempts.length > 0;
++
+   const canRelease = data !== undefined
+     && data.supportsRelease
+-    && data.orderStatus === 'OUT_FOR_DELIVERY'
+-    && data.resolutionState === 'PARTIAL'
++    && ((data.orderStatus === 'OUT_FOR_DELIVERY' && data.resolutionState === 'PARTIAL')
++      || (isDispatchedWithAttempt && data.resolutionState === 'OPEN'))
+     && data.remainingQtyTotal > 0
+     && data.activeVehiclePlanId !== null
+     && data.activeVehiclePlanStatus === 'COMPLETED';
+@@ -323,7 +332,7 @@
+ 
+   const canClose = data !== undefined
+     && data.supportsClose
+-    && data.orderStatus === 'OUT_FOR_DELIVERY'
++    && (data.orderStatus === 'OUT_FOR_DELIVERY' || isDispatchedWithAttempt)
+     && data.remainingQtyTotal > 0
+     && (data.activeVehiclePlanId === null || data.activeVehiclePlanStatus === 'COMPLETED')
+     && data.dataInconsistencies.length === 0;
+@@ -390,9 +399,19 @@
+   // orderStatus/activeVehiclePlanStatus — physical return is orthogonal to
+   // delivery/commercial resolution (may occur after CLOSED_WITH_SHORTFALL
+   // or FULLY_DELIVERED alike).
++  //
++  // P26 (finding G2) — the one exception: a CANCELLED order. Cancelling a
++  // dispatched order already credited its full ordered quantity back to
++  // stock, so the backend refuses any return against it; the button is
++  // hidden to match and isCancelledWithPendingReturn explains why.
++  const isCancelledWithPendingReturn = data !== undefined
++    && data.orderStatus === 'CANCELLED'
++    && pendingReturnQtyTotal > 0;
++
+   const canReceiveReturn = data !== undefined
+     && data.supportsReturn
+     && pendingReturnQtyTotal > 0
++    && !isCancelledWithPendingReturn
+     && data.returnDataInconsistencies.length === 0;
+ 
+   const hasReturnDataInconsistency = data !== undefined && data.returnDataInconsistencies.length > 0;
+@@ -656,6 +675,13 @@
+               <div className="flex flex-wrap items-center gap-2">
+                 <Button variant="outline" onClick={openReturn}>Receive Rejected Return</Button>
+               </div>
++            )}
++
++            {isCancelledWithPendingReturn && (
++              <p className="text-xs text-muted-foreground">
++                This order was cancelled, so its full quantity was already returned to stock. Nothing can be
++                received back against it again — record damaged or missing goods as a stock adjustment instead.
++              </p>
+             )}
+ 
+             <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">

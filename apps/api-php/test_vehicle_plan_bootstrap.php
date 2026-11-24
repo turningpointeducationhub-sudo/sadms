@@ -88,6 +88,15 @@ function vpSeedBase(): void
     foreach (($returnTablesExist ? ['delivery_return_reconsumptions', 'delivery_rejection_returns'] : []) as $table) {
         Database::run("DELETE FROM `$table`");
     }
+    // P28b — trip_return_expectations (written by Complete Plan) references vehicle_plan_orders/orders/order_items,
+    // all deleted below; cleared right after the return records that reference it. Guarded like the tables above.
+    if ((int) Database::scalar("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'trip_return_expectations'") > 0) {
+        Database::run('DELETE FROM trip_return_expectations');
+        // P28b control row back to a fresh M12 (go-live not recorded, writes active, legacy exception disabled).
+        if ((int) Database::scalar("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'trip_reconciliation_control'") > 0) {
+            Database::run('REPLACE INTO trip_reconciliation_control (id) VALUES (1)');
+        }
+    }
 
     foreach ([
         // Vehicle Planning Phase 7E2B/7E2C — deleted first, same reasoning
@@ -138,7 +147,7 @@ function vpSeedOrder(string $id, array $overrides = []): void
         'retailer_id' => VP_RETAILER_1,
         'sales_executive_id' => VP_SE_ID,
         'order_number' => 'SO/TEST/' . substr($id, -5),
-        'status' => 'APPROVED',
+        'status' => 'PACKED', // P35: only Packed orders can be planned (was APPROVED)
         'order_date' => '2026-09-01 10:00:00',
         'total_amount' => '1000.00',
         'total_quantity' => '10.000',

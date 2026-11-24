@@ -1,0 +1,190 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/web/src/components/vehiclePlans/TripStockReconciliationSection.tsx	2026-10-13 19:06:03
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28b_trip_returns_receipts/tree/apps/web/src/components/vehiclePlans/TripStockReconciliationSection.tsx	2026-10-14 16:17:33
+@@ -1,12 +1,13 @@
+ import { formatNumber } from '@sfa/shared';
+ import { useQuery } from '@tanstack/react-query';
+-import { ChevronDown, ChevronRight, ClipboardCheck, FileSpreadsheet, Printer } from 'lucide-react';
++import { ChevronDown, ChevronRight, ClipboardCheck, FileSpreadsheet, PackageCheck, Printer } from 'lucide-react';
+ import * as React from 'react';
+ import { createPortal } from 'react-dom';
+ import { toast } from 'sonner';
+ import { Badge, Button, Card, CardContent, CardHeader, CardTitle, EmptyState, ErrorState, LoadingBlock } from '@/components/ui';
+ import { apiGet, getAccessToken, parseApiError } from '@/lib/api';
+ import { reasonLabel } from '@/lib/deliveryReasons';
++import { receivableRows, TripReceiptDialog } from '@/components/vehiclePlans/TripReceiptDialog';
+ import type {
+   TripAttempt, TripLine, TripLineState, TripOrder, TripProductTotal, TripReconciliationState, TripStockReconciliation,
+ } from '@/types/tripStockReconciliation';
+@@ -14,10 +15,12 @@
+ /**
+  * P28a — Vehicle Plans → plan → Trip Stock Reconciliation. READ-ONLY: planned / delivered / not accepted / returned
+  * per trip, per product and unit, with drill-down to orders and delivery attempts, plus a printable report and an
+- * Excel download. Nothing here writes; receiving goods stays on the order's Delivery Reconciliation card.
++ * Excel download.
++ * P28b — one write: Record Receipt (TripReceiptDialog, admin only, while receipts are allowed) posts physically received
++ * goods through the same core as the order's Receive Rejected Return. Goods never attempted on a trip completed under
++ * P28b are shown from their recorded expectation; older trips keep the P28a calculation.
+  *
+- * Never labels a quantity "loaded" (loading is not recorded in this version), never adds different units together,
+- * and shows "not attempted" as a calculation, not as a return record.
++ * Never labels a quantity "loaded" (loading is not recorded in this version) and never adds different units together.
+  */
+ 
+ type Tone = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
+@@ -124,12 +127,12 @@
+       <div>Printed {formatUtcAsIst(new Date().toISOString())} · read-only report, not a loading document (see Vehicle Plan Summary).</div>
+       <h2>Product summary</h2>
+       <table>
+-        <thead><tr><th>Product</th><th>Unit</th><th className="n">Planned</th><th className="n">Delivered</th><th className="n">Not accepted</th><th className="n">Restocked</th><th className="n">Written off</th><th className="n">Pending return</th><th className="n">Not attempted</th><th className="n">Planned wt (KG)</th></tr></thead>
++        <thead><tr><th>Product</th><th>Unit</th><th className="n">Planned</th><th className="n">Delivered</th><th className="n">Not accepted</th><th className="n">Not attempted</th><th className="n">Restocked</th><th className="n">Damaged (held)</th><th className="n">Written off</th><th className="n">Pending return</th><th className="n">Planned wt (KG)</th></tr></thead>
+         <tbody>
+           {data.products.map((r) => (
+             <tr key={`${r.productId}|${r.unit}`}>
+               <td>{r.productName} ({r.sku})</td><td>{r.unit}</td>
+-              {[r.plannedQty, r.deliveredQty, r.notAcceptedQty, r.restockedQty, r.writtenOffQty, r.pendingReturnQty, r.notAttemptedQty].map((v, i) => (
++              {[r.plannedQty, r.deliveredQty, r.notAcceptedQty, (r.expectedNotAttemptedQty ?? 0) + r.notAttemptedQty, r.restockedQty, r.damagedQty ?? 0, r.writtenOffQty, r.pendingReturnQty].map((v, i) => (
+                 <td key={i} className="n">{formatQty(v, r.unitDecimals)}</td>
+               ))}
+               <td className="n">{formatNumber(r.plannedWeightKg, 3)}</td>
+@@ -137,15 +140,15 @@
+           ))}
+         </tbody>
+       </table>
+-      <div>No total across products: KG, BAG and PCS are different units. "Not attempted" is a calculation, not a return record.</div>
++      <div>No total across products: KG, BAG and PCS are different units. Damaged goods are held outside saleable stock. "Not attempted" is recorded at trip completion; on older trips it is a calculation only.</div>
+       <h2>Order lines</h2>
+       <table>
+-        <thead><tr><th>Stop</th><th>Order</th><th>Shop</th><th>Product</th><th>Unit</th><th className="n">Planned</th><th className="n">Delivered</th><th className="n">Not accepted</th><th className="n">Restocked</th><th className="n">Written off</th><th className="n">Pending</th><th className="n">Not attempted</th><th>State</th></tr></thead>
++        <thead><tr><th>Stop</th><th>Order</th><th>Shop</th><th>Product</th><th>Unit</th><th className="n">Planned</th><th className="n">Delivered</th><th className="n">Not accepted</th><th className="n">Not attempted</th><th className="n">Restocked</th><th className="n">Damaged</th><th className="n">Written off</th><th className="n">Pending</th><th>State</th></tr></thead>
+         <tbody>
+           {data.orders.flatMap((o) => o.lines.map((l) => (
+             <tr key={`${o.orderId}-${l.orderItemId}`}>
+               <td>{o.stopSequence}</td><td>{o.orderNumber}</td><td>{o.retailerName}</td><td>{l.productName}</td><td>{l.unit}</td>
+-              {[l.plannedQty, l.deliveredQty, l.notAcceptedQty, l.restockedQty, l.writtenOffQty, l.pendingReturnQty, l.notAttemptedQty].map((v, i) => (
++              {[l.plannedQty, l.deliveredQty, l.notAcceptedQty, (l.expectedNotAttemptedQty ?? 0) + l.notAttemptedQty, l.restockedQty, l.damagedQty ?? 0, l.writtenOffQty, l.pendingReturnQty].map((v, i) => (
+                 <td key={i} className="n">{formatQty(v, l.unitDecimals)}</td>
+               ))}
+               <td>{LINE_STATE[l.state].label}</td>
+@@ -163,7 +166,7 @@
+                 <tr key={r.id}>
+                   <td>{formatUtcAsIst(r.createdAt)}</td><td>{r.orderNumber}</td><td>{r.productName}</td>
+                   <td className="n">{formatNumber(r.returnedQty, 3)} {r.unit}{r.breaksWholeUnitRule ? ' *' : ''}</td>
+-                  <td>{r.disposition === 'RESTOCK' ? 'Restocked' : 'Written off'}{r.reversedAt ? ' (reversed)' : ''}</td><td>{r.reason}</td><td>{r.receivedByUserName ?? '—'}</td>
++                  <td>{r.disposition === 'RESTOCK' ? 'Restocked' : r.disposition === 'DAMAGED_RECEIVED' ? 'Damaged — held' : 'Written off'}{r.reversedAt ? ' (reversed)' : ''}</td><td>{r.reason}</td><td>{r.receivedByUserName ?? '—'}{r.receivingGodownName ? ` · ${r.receivingGodownName}` : ''}</td>
+                 </tr>
+               ))}
+             </tbody>
+@@ -212,6 +215,7 @@
+   const [open, setOpen] = React.useState<Set<string>>(new Set());
+   const [printing, setPrinting] = React.useState(false);
+   const [exporting, setExporting] = React.useState(false);
++  const [receiptOpen, setReceiptOpen] = React.useState(false);
+ 
+   React.useEffect(() => {
+     if (!printing) return undefined;
+@@ -279,10 +283,16 @@
+               <div><span className="text-muted-foreground">Trip: </span>{data.plan.status === 'COMPLETED' ? `Completed ${formatUtcAsIst(data.plan.completedAt)}` : data.plan.status.toLowerCase()}</div>
+             </div>
+             <div className="rounded-md border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
+-              <p><b className="text-foreground">Read-only.</b> {data.loading.label}, so every quantity below is the trip <b>plan</b>, not a confirmed load. Receive goods on each order’s Delivery Reconciliation card.</p>
+-              <p className="mt-1">“Not attempted” = planned − delivered − not accepted on this trip. It is a calculation, not a return record, and cannot be received in this version.</p>
++              <p>{data.loading.label}, so every quantity below is the trip <b>plan</b>, not a confirmed load.</p>
++              <p className="mt-1">“Not attempted” is recorded when the trip is completed and can then be received like not-accepted goods. On a trip still out, or completed before trip stock reconciliation, it is only a calculation (“no return record”). Damaged goods are held outside saleable stock.</p>
+             </div>
++            {data.receiptsPausedMessage && (
++              <p className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm" role="status">{data.receiptsPausedMessage}</p>
++            )}
+             <div className="flex flex-wrap gap-2">
++              {data.receiptsAllowed && receivableRows(data).length > 0 && (
++                <Button size="sm" onClick={() => setReceiptOpen(true)}><PackageCheck /> Record Receipt</Button>
++              )}
+               <Button variant="outline" size="sm" onClick={() => setPrinting(true)} disabled={data.products.length === 0}><Printer /> Print / Save PDF</Button>
+               <Button variant="outline" size="sm" onClick={() => void downloadExcel(data.plan.planNumber)} disabled={exporting || data.products.length === 0}>
+                 <FileSpreadsheet /> {exporting ? 'Preparing…' : 'Reconciliation Excel'}
+@@ -303,10 +313,11 @@
+                         <th className="px-2 py-2 text-right font-medium">Planned</th>
+                         <th className="px-2 py-2 text-right font-medium">Delivered</th>
+                         <th className="px-2 py-2 text-right font-medium">Not accepted</th>
++                        <th className="px-2 py-2 text-right font-medium">Not attempted</th>
+                         <th className="px-2 py-2 text-right font-medium">Restocked</th>
++                        <th className="px-2 py-2 text-right font-medium">Damaged (held)</th>
+                         <th className="px-2 py-2 text-right font-medium">Written off</th>
+                         <th className="px-2 py-2 text-right font-medium">Pending return</th>
+-                        <th className="px-2 py-2 text-right font-medium">Not attempted</th>
+                         <th className="px-2 py-2 text-left font-medium">Status</th>
+                       </tr>
+                     </thead>
+@@ -327,10 +338,12 @@
+                               <td className="px-2 py-2 text-right">{qty(p.plannedQty, p.unit, p.unitDecimals)}</td>
+                               <td className="px-2 py-2 text-right">{qty(p.deliveredQty, p.unit, p.unitDecimals)}</td>
+                               <td className="px-2 py-2 text-right">{qty(p.notAcceptedQty, p.unit, p.unitDecimals)}</td>
++                              <td className="px-2 py-2 text-right">{qty((p.expectedNotAttemptedQty ?? 0) + p.notAttemptedQty, p.unit, p.unitDecimals)}
++                                {p.notAttemptedQty > 0 && <div className="text-xs text-muted-foreground">no return record</div>}</td>
+                               <td className="px-2 py-2 text-right">{qty(p.restockedQty, p.unit, p.unitDecimals)}</td>
++                              <td className="px-2 py-2 text-right">{qty(p.damagedQty ?? 0, p.unit, p.unitDecimals)}</td>
+                               <td className="px-2 py-2 text-right">{qty(p.writtenOffQty, p.unit, p.unitDecimals)}</td>
+                               <td className="px-2 py-2 text-right">{qty(p.pendingReturnQty, p.unit, p.unitDecimals)}</td>
+-                              <td className="px-2 py-2 text-right">{qty(p.notAttemptedQty, p.unit, p.unitDecimals)}</td>
+                               <td className="px-2 py-2"><Badge tone={tone}>{p.outstandingLines > 0 ? `${p.outstandingLines} outstanding` : 'Accounted'}</Badge>
+                                 {p.cancelledOrderQty > 0 && <div className="mt-1 text-xs text-muted-foreground">{formatQty(p.cancelledOrderQty, p.unitDecimals)} {p.unit} on cancelled orders</div>}
+                               </td>
+@@ -347,10 +360,13 @@
+                                 <td className="px-2 py-2 text-right">{qty(line.plannedQty, line.unit, line.unitDecimals)}</td>
+                                 <td className="px-2 py-2 text-right">{qty(line.deliveredQty, line.unit, line.unitDecimals)}</td>
+                                 <td className="px-2 py-2 text-right">{qty(line.notAcceptedQty, line.unit, line.unitDecimals)}</td>
++                                <td className="px-2 py-2 text-right">{qty((line.expectedNotAttemptedQty ?? 0) + line.notAttemptedQty, line.unit, line.unitDecimals)}
++                                  {line.notAttemptedQty > 0 && <div className="text-xs text-muted-foreground">no return record</div>}
++                                  {line.notAttemptedRecorded && <div className="text-xs text-muted-foreground">recorded at completion</div>}</td>
+                                 <td className="px-2 py-2 text-right">{qty(line.restockedQty, line.unit, line.unitDecimals)}</td>
++                                <td className="px-2 py-2 text-right">{qty(line.damagedQty ?? 0, line.unit, line.unitDecimals)}</td>
+                                 <td className="px-2 py-2 text-right">{qty(line.writtenOffQty, line.unit, line.unitDecimals)}</td>
+                                 <td className="px-2 py-2 text-right">{qty(line.pendingReturnQty, line.unit, line.unitDecimals)}</td>
+-                                <td className="px-2 py-2 text-right">{qty(line.notAttemptedQty, line.unit, line.unitDecimals)}</td>
+                                 <td className="px-2 py-2"><Badge tone={LINE_STATE[line.state].tone}>{LINE_STATE[line.state].label}</Badge>
+                                   {line.legacyResolvedQty > 0 && <div className="mt-1 text-xs text-muted-foreground">{formatQty(line.legacyResolvedQty, line.unitDecimals)} {line.unit} resolved before return records existed</div>}
+                                 </td>
+@@ -368,8 +384,9 @@
+                   {data.products.map((p) => {
+                     const key = `${p.productId}|${p.unit}`;
+                     const rows: Array<[string, number]> = [
+-                      ['Planned', p.plannedQty], ['Delivered', p.deliveredQty], ['Not accepted', p.notAcceptedQty], ['Restocked', p.restockedQty],
+-                      ['Written off', p.writtenOffQty], ['Pending return', p.pendingReturnQty], ['Not attempted', p.notAttemptedQty],
++                      ['Planned', p.plannedQty], ['Delivered', p.deliveredQty], ['Not accepted', p.notAcceptedQty],
++                      ['Not attempted', (p.expectedNotAttemptedQty ?? 0) + p.notAttemptedQty], ['Restocked', p.restockedQty],
++                      ['Damaged (held)', p.damagedQty ?? 0], ['Written off', p.writtenOffQty], ['Pending return', p.pendingReturnQty],
+                     ];
+ 
+                     return (
+@@ -389,7 +406,8 @@
+                         {open.has(key) && linesForProduct(data.orders, p).map(({ order, line }) => (
+                           <div key={`${order.orderId}-${line.orderItemId}`} className="mt-2 border-t border-border pt-2 text-xs">
+                             <p><span className="font-mono">{order.orderNumber}</span> · {order.retailerName} (stop {order.stopSequence}) <Badge tone={LINE_STATE[line.state].tone}>{LINE_STATE[line.state].label}</Badge></p>
+-                            <p className="text-muted-foreground">Planned {formatQty(line.plannedQty, line.unitDecimals)} · delivered {formatQty(line.deliveredQty, line.unitDecimals)} · pending {formatQty(line.pendingReturnQty, line.unitDecimals)} · not attempted {formatQty(line.notAttemptedQty, line.unitDecimals)} {line.unit}</p>
++                            <p className="text-muted-foreground">Planned {formatQty(line.plannedQty, line.unitDecimals)} · delivered {formatQty(line.deliveredQty, line.unitDecimals)} · pending {formatQty(line.pendingReturnQty, line.unitDecimals)} · not attempted {formatQty((line.expectedNotAttemptedQty ?? 0) + line.notAttemptedQty, line.unitDecimals)} {line.unit}
++                              {(line.expectedNotAttemptedQty ?? 0) > 0 && ' (recorded at completion)'}{line.notAttemptedQty > 0 && ' (no return record)'}</p>
+                             <div className="mt-1"><AttemptList attempts={order.attempts} orderItemId={line.orderItemId} /></div>
+                           </div>
+                         ))}
+@@ -410,11 +428,12 @@
+                       <div>
+                         <p><span className="font-medium">{r.productName}</span> · <span className="font-mono text-xs">{r.orderNumber}</span></p>
+                         <p className="text-xs text-muted-foreground">{formatNumber(r.returnedQty, 3)} {r.unit} — {r.reason}</p>
+-                        <p className="text-xs text-muted-foreground">{r.receivedByUserName ?? 'Unknown user'} · {formatUtcAsIst(r.createdAt)}</p>
++                        <p className="text-xs text-muted-foreground">{r.receivedByUserName ?? 'Unknown user'} · {formatUtcAsIst(r.createdAt)}{r.receivingGodownName ? ` · ${r.receivingGodownName}` : ''}{r.tripReturnExpectationId ? ' · never attempted' : ''}</p>
+                         {r.breaksWholeUnitRule && <p className="text-xs text-amber-700 dark:text-amber-400">Recorded before whole-unit checking was added — shown exactly as recorded.</p>}
+                       </div>
+                       <div className="flex gap-1">
+-                        <Badge tone={r.disposition === 'RESTOCK' ? 'success' : 'neutral'}>{r.disposition === 'RESTOCK' ? 'Restocked' : 'Written off'}</Badge>
++                        <Badge tone={r.disposition === 'RESTOCK' ? 'success' : r.disposition === 'DAMAGED_RECEIVED' ? 'warning' : 'neutral'}>
++                          {r.disposition === 'RESTOCK' ? 'Restocked' : r.disposition === 'DAMAGED_RECEIVED' ? 'Damaged — held' : 'Written off'}</Badge>
+                         {r.reversedAt && <Badge tone="neutral">Reversed</Badge>}
+                       </div>
+                     </li>
+@@ -423,6 +442,7 @@
+               </div>
+             )}
+             {printing && createPortal(<PrintReport data={data} />, document.body)}
++            <TripReceiptDialog data={data} open={receiptOpen} onOpenChange={setReceiptOpen} />
+           </>
+         )}
+       </CardContent>

@@ -1,0 +1,422 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28c_shortage_loss_signoff/tree/apps/api-php/src/Domain/VehiclePlanService.php	2026-10-14 16:47:53
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28d_loading_confirmation/tree/apps/api-php/src/Domain/VehiclePlanService.php	2026-10-22 20:42:55
+@@ -243,6 +243,7 @@
+ 
+             if ($updates !== []) {
+                 Database::update('vehicle_plans', $updates, 'id = :id', ['id' => $planId]);
++                self::bumpContentVersion($planId, 'PLAN_EDITED');
+             }
+ 
+             Audit::record('updated', 'vehicle_plan', $planId, 'Vehicle plan ' . $plan['plan_number'] . ' updated');
+@@ -263,6 +264,7 @@
+             self::assertDraft($plan);
+ 
+             self::addOrderToPlan($plan, $orderId);
++            self::bumpContentVersion($planId, 'PLAN_EDITED');
+ 
+             Audit::record('order_added', 'vehicle_plan', $planId, 'Order added to vehicle plan ' . $plan['plan_number']);
+ 
+@@ -297,6 +299,7 @@
+             );
+ 
+             self::cleanupStopIfEmpty($planId, $row['vehicle_plan_stop_id']);
++            self::bumpContentVersion($planId, 'PLAN_EDITED');
+ 
+             Audit::record('order_removed', 'vehicle_plan', $planId, 'Order removed from vehicle plan ' . $plan['plan_number']);
+         });
+@@ -873,6 +876,8 @@
+              */
+             Database::update('vehicle_plans', ['status' => 'DRAFT', 'planned_at' => null],
+                 'id = :id', ['id' => $planId]);
++            // P28d — anything may change in DRAFT: the loading check stops applying now, not at the next edit.
++            self::bumpContentVersion($planId, 'PLAN_REOPENED');
+ 
+             Audit::record('reopened', 'vehicle_plan', $planId,
+                 'Vehicle plan ' . $plan['plan_number'] . ' reopened to DRAFT');
+@@ -906,6 +911,7 @@
+                 'cancelled_at' => Clock::utc(),
+                 'cancel_reason' => $reason,
+             ], 'id = :id', ['id' => $planId]);
++            self::bumpContentVersion($planId, 'PLAN_CANCELLED');
+ 
+             Audit::record('cancelled', 'vehicle_plan', $planId,
+                 'Vehicle plan ' . $plan['plan_number'] . ' cancelled: ' . $reason);
+@@ -943,14 +949,18 @@
+      * PDOException and so are never caught by this retry — they propagate
+      * on the first attempt exactly as thrown.
+      */
+-    public static function dispatchPlan(string $planId): array
++    public static function dispatchPlan(string $planId, ?string $idempotencyKey = null, ?string $loadingCheckId = null, bool $emergencyBypass = false): array
+     {
+         $tenantId = Auth::tenantId();
+ 
+         for ($attempt = 1; $attempt <= self::DISPATCH_MAX_ATTEMPTS; $attempt++) {
+             try {
+-                return self::attemptDispatch($planId, $tenantId);
++                return self::attemptDispatch($planId, $tenantId, $idempotencyKey, $loadingCheckId, $emergencyBypass);
+             } catch (\PDOException $e) {
++                // P28d — the database-level loading gate (M14 triggers) refused the dispatch; the whole attempt rolled back.
++                if (($e->errorInfo[1] ?? null) === 1644 && str_contains((string) ($e->errorInfo[2] ?? ''), 'P28d gate')) {
++                    throw HttpException::conflict('Dispatch refused: loading must be confirmed again (the plan, its orders or the loading gate changed while dispatching). Reload the plan.');
++                }
+                 if (!self::isTransientDeadlock($e)) {
+                     throw $e;
+                 }
+@@ -990,12 +1000,23 @@
+      * (not merely relied-upon-downstream) guarantee this gives against a
+      * second stock deduction or invoice.
+      */
+-    private static function attemptDispatch(string $planId, string $tenantId): array
++    private static function attemptDispatch(string $planId, string $tenantId, ?string $idempotencyKey = null, ?string $loadingCheckId = null, bool $emergencyBypass = false): array
+     {
+-        return Database::transaction(function () use ($planId, $tenantId): array {
++        return Database::transaction(function () use ($planId, $tenantId, $idempotencyKey, $loadingCheckId, $emergencyBypass): array {
+             $plan = Database::lockRow('vehicle_plans', $planId, $tenantId);
+             if ($plan === null) {
+                 throw HttpException::notFound('Vehicle plan');
++            }
++
++            // P28d — an exact retry of a dispatch that already succeeded (same key, same loading check / bypass choice)
++            // returns the plan as it is: nothing is executed again (no second SALE, RETURN_REDISPATCH, invoice or audit).
++            $requestFingerprint = hash('sha256', json_encode(['dispatch', $planId, $loadingCheckId, $emergencyBypass]));
++            if ($idempotencyKey !== null && ($plan['dispatch_idempotency_key'] ?? null) === $idempotencyKey) {
++                if (!hash_equals((string) $plan['dispatch_request_fingerprint'], $requestFingerprint)) {
++                    throw HttpException::conflict('This dispatch request key was already used with a different loading check. Reload the plan.');
++                }
++
++                return self::detail($planId) + ['dispatchReplayed' => true];
+             }
+ 
+             // The lock above is also the duplicate/double-click protection:
+@@ -1003,7 +1024,11 @@
+             // DISPATCHED below, or (if this attempt fails) finds the plan
+             // still PLANNED and is free to try again.
+             if ($plan['status'] !== 'PLANNED') {
+-                throw HttpException::conflict('Only a PLANNED vehicle plan can be dispatched.');
++                $already = $plan['dispatched_at'] !== null
++                    ? ' It was already dispatched at ' . $plan['dispatched_at'] . ' UTC'
++                      . (($plan['loading_evidence'] ?? null) === 'CONFIRMED' ? ' with its loading check' : '') . '; nothing was done again.'
++                    : '';
++                throw HttpException::conflict('Only a PLANNED vehicle plan can be dispatched.' . $already);
+             }
+ 
+             $activeMembers = Database::select(
+@@ -1063,101 +1088,122 @@
+             // (structurally read-only) before any mutation below.
+             [$firstTimeMembershipIds, $replanMembers] = self::assertMembersEligibleForDispatch($members, $planId, $tenantId);
+ 
+-            // Vehicle Planning Phase 7F2 — selective REPLAN stock
+-            // reconsumption. Purely a read/compute pass (zero mutation) —
+-            // see computeReplanStockReconsumption()'s own doc comment for
+-            // the exact eligibility/allocation formula. Returns per-product
+-            // demand (for the COMBINED validation immediately below —
+-            // "Correction B": combined demand is validated together, but
+-            // the two portions are ALWAYS mutated through separate paths)
+-            // and per-membership prepared allocation rows (written after
+-            // the FIRST_TIME loop, below).
+-            $reconsumption = self::computeReplanStockReconsumption($replanMembers, $planId, $tenantId);
++            // P28d — the loading check (or an explicit emergency bypass), validated now: plan row and every member order
++            // row are locked, so the fingerprint is recomputed over exactly what this dispatch is about to send out.
++            // Before the loading gate's go-live (and on databases without M14) no check is asked for and nothing new is
++            // touched; the dispatch below is unchanged in every case.
++            $loading = self::loadingDecision($plan, $tenantId, $loadingCheckId, $emergencyBypass);
+ 
+-            self::assertAggregateStockAvailable($firstTimeMembershipIds, $reconsumption['byProduct'], $tenantId);
++            // P28d — marks this transaction as the vehicle-plan dispatch of $planId for the database-level gate
++            // (trg_orders_loading_gate lets only this plan's own dispatch move its member orders to DISPATCHED).
++            // Session-scoped; cleared below whatever happens.
++            Database::run('SET @sadms_p28d_dispatching_plan = :p', ['p' => $planId]);
++            try {
+ 
+-            $firstTimeMembershipIdSet = array_flip($firstTimeMembershipIds);
+-            foreach ($members as $member) {
+-                if (!isset($firstTimeMembershipIdSet[$member['vehicle_plan_order_id']])) {
+-                    continue;
+-                }
++                // Vehicle Planning Phase 7F2 — selective REPLAN stock
++                // reconsumption. Purely a read/compute pass (zero mutation) —
++                // see computeReplanStockReconsumption()'s own doc comment for
++                // the exact eligibility/allocation formula. Returns per-product
++                // demand (for the COMBINED validation immediately below —
++                // "Correction B": combined demand is validated together, but
++                // the two portions are ALWAYS mutated through separate paths)
++                // and per-membership prepared allocation rows (written after
++                // the FIRST_TIME loop, below).
++                $reconsumption = self::computeReplanStockReconsumption($replanMembers, $planId, $tenantId);
+ 
+-                // Correction B (Phase 7F2 hard gate) — FIRST_TIME stock
+-                // mutation remains completely unchanged: the existing
+-                // OrderService::transition()->deductStock() path, for the
+-                // FIRST_TIME portion only. Never Stock::decrease(), never a
+-                // combined amount.
+-                OrderService::transition($member['order_id'], 'DISPATCHED', null);
++                self::assertAggregateStockAvailable($firstTimeMembershipIds, $reconsumption['byProduct'], $tenantId);
++
++                $firstTimeMembershipIdSet = array_flip($firstTimeMembershipIds);
++                foreach ($members as $member) {
++                    if (!isset($firstTimeMembershipIdSet[$member['vehicle_plan_order_id']])) {
++                        continue;
++                    }
+ 
+-                // OrderController::transition() normally writes this same
+-                // audit row after calling OrderService::transition() — since
+-                // this call bypasses that controller entirely, it is
+-                // reproduced here so per-order traceability is unchanged.
+-                Audit::record('status_changed', 'order', $member['order_id'], $member['order_number'] . ' -> DISPATCHED');
+-            }
++                    // Correction B (Phase 7F2 hard gate) — FIRST_TIME stock
++                    // mutation remains completely unchanged: the existing
++                    // OrderService::transition()->deductStock() path, for the
++                    // FIRST_TIME portion only. Never Stock::decrease(), never a
++                    // combined amount.
++                    OrderService::transition($member['order_id'], 'DISPATCHED', null, vehiclePlanDispatch: true);
+ 
+-            // Vehicle Planning Phase 7F2 — REPLAN selective stock mutation,
+-            // entirely separate from the FIRST_TIME loop above (Correction
+-            // B). ONE Stock::decrease() per product per dispatch (never per
+-            // allocation row, never per membership) — every allocation row
+-            // for that product shares the resulting movement id.
+-            $movementIdByProduct = [];
+-            foreach ($reconsumption['byProduct'] as $productId => $qty) {
+-                if (Money::compare($qty, '0') <= 0) {
+-                    continue;
++                    // OrderController::transition() normally writes this same
++                    // audit row after calling OrderService::transition() — since
++                    // this call bypasses that controller entirely, it is
++                    // reproduced here so per-order traceability is unchanged.
++                    Audit::record('status_changed', 'order', $member['order_id'], $member['order_number'] . ' -> DISPATCHED');
+                 }
+-                $movement = Stock::decrease(
+-                    $tenantId, $productId, $qty, 'RETURN_REDISPATCH',
+-                    null, $plan['plan_number'], 'Selective REPLAN stock reconsumption of previously-returned quantity'
+-                );
+-                $movementIdByProduct[$productId] = $movement['movementId'];
+-            }
+ 
+-            $allocationIdsByMembership = [];
+-            $reconsumedQtyByProductByMembership = [];
+-            foreach ($reconsumption['allocations'] as $alloc) {
+-                $allocationId = Uuid::v4();
+-                Database::insert('delivery_return_reconsumptions', [
+-                    'id' => $allocationId,
+-                    'tenant_id' => $tenantId,
+-                    'delivery_rejection_return_id' => $alloc['deliveryRejectionReturnId'],
+-                    'order_id' => $alloc['orderId'],
+-                    'order_item_id' => $alloc['orderItemId'],
+-                    'vehicle_plan_id' => $planId,
+-                    'vehicle_plan_order_id' => $alloc['vehiclePlanOrderId'],
+-                    'qty' => $alloc['qty'],
+-                    'stock_movement_id' => $movementIdByProduct[$alloc['productId']],
+-                ]);
+-
+-                $allocationIdsByMembership[$alloc['vehiclePlanOrderId']][] = $allocationId;
+-                $reconsumedQtyByProductByMembership[$alloc['vehiclePlanOrderId']][$alloc['productId']] = Money::add(
+-                    $reconsumedQtyByProductByMembership[$alloc['vehiclePlanOrderId']][$alloc['productId']] ?? '0',
+-                    $alloc['qty']
+-                );
+-            }
++                // Vehicle Planning Phase 7F2 — REPLAN selective stock mutation,
++                // entirely separate from the FIRST_TIME loop above (Correction
++                // B). ONE Stock::decrease() per product per dispatch (never per
++                // allocation row, never per membership) — every allocation row
++                // for that product shares the resulting movement id.
++                $movementIdByProduct = [];
++                foreach ($reconsumption['byProduct'] as $productId => $qty) {
++                    if (Money::compare($qty, '0') <= 0) {
++                        continue;
++                    }
++                    $movement = Stock::decrease(
++                        $tenantId, $productId, $qty, 'RETURN_REDISPATCH',
++                        null, $plan['plan_number'], 'Selective REPLAN stock reconsumption of previously-returned quantity'
++                    );
++                    $movementIdByProduct[$productId] = $movement['movementId'];
++                }
+ 
+-            foreach ($replanMembers as $replan) {
+-                $membershipId = $replan['vehicle_plan_order_id'];
+-                $stockQtyByProduct = array_map(
+-                    static fn (string $qty): float => Money::toFloat($qty),
+-                    $reconsumedQtyByProductByMembership[$membershipId] ?? []
+-                );
+-                self::auditRedispatchForReplan($replan, [
+-                    'stockQtyByProduct' => $stockQtyByProduct,
+-                    'allocationIds' => $allocationIdsByMembership[$membershipId] ?? [],
+-                ]);
+-            }
++                $allocationIdsByMembership = [];
++                $reconsumedQtyByProductByMembership = [];
++                foreach ($reconsumption['allocations'] as $alloc) {
++                    $allocationId = Uuid::v4();
++                    Database::insert('delivery_return_reconsumptions', [
++                        'id' => $allocationId,
++                        'tenant_id' => $tenantId,
++                        'delivery_rejection_return_id' => $alloc['deliveryRejectionReturnId'],
++                        'order_id' => $alloc['orderId'],
++                        'order_item_id' => $alloc['orderItemId'],
++                        'vehicle_plan_id' => $planId,
++                        'vehicle_plan_order_id' => $alloc['vehiclePlanOrderId'],
++                        'qty' => $alloc['qty'],
++                        'stock_movement_id' => $movementIdByProduct[$alloc['productId']],
++                    ]);
+ 
+-            // Assignments (vehicle_plan_orders) are untouched — dispatch is
+-            // not a release event, only cancel/remove are. This now also
+-            // covers REPLAN members explicitly: active_order_id stays
+-            // exactly as it already is, nothing here ever writes to
+-            // vehicle_plan_orders for either branch.
+-            Database::update('vehicle_plans', ['status' => 'DISPATCHED', 'dispatched_at' => Clock::utc()],
+-                'id = :id', ['id' => $planId]);
++                    $allocationIdsByMembership[$alloc['vehiclePlanOrderId']][] = $allocationId;
++                    $reconsumedQtyByProductByMembership[$alloc['vehiclePlanOrderId']][$alloc['productId']] = Money::add(
++                        $reconsumedQtyByProductByMembership[$alloc['vehiclePlanOrderId']][$alloc['productId']] ?? '0',
++                        $alloc['qty']
++                    );
++                }
++
++                foreach ($replanMembers as $replan) {
++                    $membershipId = $replan['vehicle_plan_order_id'];
++                    $stockQtyByProduct = array_map(
++                        static fn (string $qty): float => Money::toFloat($qty),
++                        $reconsumedQtyByProductByMembership[$membershipId] ?? []
++                    );
++                    self::auditRedispatchForReplan($replan, [
++                        'stockQtyByProduct' => $stockQtyByProduct,
++                        'allocationIds' => $allocationIdsByMembership[$membershipId] ?? [],
++                    ]);
++                }
++
++                // Assignments (vehicle_plan_orders) are untouched — dispatch is
++                // not a release event, only cancel/remove are. This now also
++                // covers REPLAN members explicitly: active_order_id stays
++                // exactly as it already is, nothing here ever writes to
++                // vehicle_plan_orders for either branch.
++                // P28d — status and loading evidence in ONE statement: the database gate (trg_vp_loading_gate) checks them together.
++                Database::update('vehicle_plans', ['status' => 'DISPATCHED', 'dispatched_at' => Clock::utc()] + ($loading === null ? [] : [
++                    'loading_evidence' => $loading['evidence'],
++                    'dispatch_loading_check_id' => $loading['checkId'],
++                    'dispatch_bypass_window_id' => $loading['bypassWindowId'],
++                    'dispatch_idempotency_key' => $idempotencyKey,
++                    'dispatch_request_fingerprint' => $idempotencyKey === null ? null : $requestFingerprint,
++                ]), 'id = :id', ['id' => $planId]);
++            } finally {
++                Database::run('SET @sadms_p28d_dispatching_plan = NULL');
++            }
+ 
+             Audit::record('dispatched', 'vehicle_plan', $planId,
+-                'Vehicle plan ' . $plan['plan_number'] . ' dispatched');
++                'Vehicle plan ' . $plan['plan_number'] . ' dispatched' . ($loading === null ? '' : ' (loading: ' . $loading['label'] . ')'));
+ 
+             return self::detail($planId);
+         });
+@@ -1732,8 +1778,11 @@
+ 
+         // 1213 = ER_LOCK_DEADLOCK, 1205 = ER_LOCK_WAIT_TIMEOUT — both
+         // transient and safe to retry from scratch given the whole attempt
+-        // above already rolled back on failure.
+-        return $e->getCode() === '40001' || $driverCode === 1213 || $driverCode === 1205;
++        // above already rolled back on failure. P28d: 1020 = ER_CHECKREAD
++        // ("record has changed since last read"), raised by MariaDB's
++        // snapshot isolation when a locking read meets a row another
++        // transaction changed after this one's snapshot — equally transient.
++        return $e->getCode() === '40001' || $driverCode === 1213 || $driverCode === 1205 || $driverCode === 1020;
+     }
+ 
+     /**
+@@ -1907,7 +1956,7 @@
+ 
+             // P28b — expected returns for every planned quantity this trip never actioned (same transaction, same
+             // plan + order locks as the completion itself; no driver write can interleave).
+-            $expected = self::writeTripReturnExpectations($planId, $tenantId, $userId, $orders);
++            $expected = self::writeTripReturnExpectations($planId, $tenantId, $userId, $orders, $plan['loading_evidence'] ?? null);
+             $now = Clock::utc();
+ 
+             Database::update('vehicle_plans', [
+@@ -1949,7 +1998,68 @@
+      *
+      * @param list<array<string,mixed>> $orders locked order rows (id, order_number, status)
+      * @return list<array<string,mixed>> the rows written (for the audit entry)
++     */
++    /**
++     * P28d — what this dispatch records about loading, or a refusal. Null = nothing to record: the database has no M14
++     * (older test databases) and no check or bypass was asked for — dispatch then behaves exactly as before P28d. Kept
++     * here (not in TripLoadingService) so suites that load this file without the autoloader never reach the new class
++     * unless P28d is in play.
++     *
++     * @return array{evidence:string,checkId:?string,bypassWindowId:?string,label:string}|null
++     */
++    private static function loadingDecision(array $plan, string $tenantId, ?string $loadingCheckId, bool $emergencyBypass): ?array
++    {
++        if (!array_key_exists('loading_evidence', $plan)) {
++            if ($loadingCheckId !== null || $emergencyBypass) {
++                throw HttpException::conflict('Loading confirmation is not available on this server yet.');
++            }
++
++            return null;
++        }
++        if ($loadingCheckId === null && !$emergencyBypass && self::loadingGateGoLiveAt() === null) {
++            return ['evidence' => 'NOT_RECORDED', 'checkId' => null, 'bypassWindowId' => null, 'label' => 'not recorded'];
++        }
++
++        return TripLoadingService::decideForDispatch($plan, $tenantId, $loadingCheckId, $emergencyBypass);
++    }
++
++    /** P28d — the loading gate's go-live from the P28b control row; null when not live or M14 is absent. */
++    private static function loadingGateGoLiveAt(): ?string
++    {
++        try {
++            $v = Database::scalar('SELECT loading_gate_go_live_at FROM trip_reconciliation_control WHERE id = 1');
++        } catch (\PDOException $e) {
++            if (!in_array($e->getCode(), ['42S02', '42S22'], true)) {
++                throw $e;
++            }
++
++            return null;
++        }
++
++        return $v === null || $v === false ? null : (string) $v;
++    }
++
++    /**
++     * P28d — every write that can change what the trip carries bumps the plan's content version and supersedes its
++     * active loading check, in the same transaction, under the plan row lock the caller already holds. Databases without
++     * M14 (older test databases) have neither column nor table: nothing to do there.
+      */
++    private static function bumpContentVersion(string $planId, string $reason): void
++    {
++        try {
++            Database::run('UPDATE vehicle_plans SET content_version = content_version + 1 WHERE id = :id', ['id' => $planId]);
++            Database::run(
++                'UPDATE vehicle_plan_loading_checks SET superseded_at = UTC_TIMESTAMP(3), superseded_reason = :r, active_marker = NULL
++                  WHERE vehicle_plan_id = :p AND active_marker = 1',
++                ['r' => $reason, 'p' => $planId]
++            );
++        } catch (\PDOException $e) {
++            if (!in_array($e->getCode(), ['42S02', '42S22'], true)) {
++                throw $e;
++            }
++        }
++    }
++
+     /**
+      * P28b recovery mode — M12's control row, read exactly like DeliveryReturnService::control() (kept local: older
+      * suites load this file on its own). A missing row/table reads as writes active.
+@@ -1970,7 +2080,7 @@
+         return ['writes_mode' => (string) ($row['writes_mode'] ?? 'ACTIVE'), 'note' => $row['note'] ?? null];
+     }
+ 
+-    private static function writeTripReturnExpectations(string $planId, string $tenantId, string $userId, array $orders): array
++    private static function writeTripReturnExpectations(string $planId, string $tenantId, string $userId, array $orders, ?string $loadingEvidence = null): array
+     {
+         $statusById = array_column($orders, 'status', 'id');
+         $members = Database::select(
+@@ -2030,6 +2140,10 @@
+                     'expected_qty' => Money::weight($u),
+                     'created_by_user_id' => $userId,
+                 ];
++                // P28d — the trip's loading was confirmed (loaded = planned in v1, so the quantity is the same).
++                if ($loadingEvidence === 'CONFIRMED') {
++                    $row['quantity_basis'] = 'LOADED_CONFIRMED';
++                }
+                 Database::insert('trip_return_expectations', $row);
+                 $written[] = ['orderId' => $m['order_id'], 'orderItemId' => $oi['id'], 'expectedQty' => Money::toFloat($u), 'unit' => $oi['unit_code']];
+             }

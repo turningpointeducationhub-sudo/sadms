@@ -451,7 +451,7 @@ check('M2. same failure via addOrder() onto an already-existing DRAFT plan — p
     $goodFixture = drcSeedOrderWithItems('m2g', [['productName' => 'Good', 'quantity' => '2.000']]);
     $plan = vpoiCreatePlan(['orderIds' => [$goodFixture['orderId']]]);
 
-    $badFixture = drcSeedOrderWithItems('m2b', [['productName' => 'BadWeight2', 'quantity' => '5.000']]);
+    $badFixture = drcSeedOrderWithItems('m2b', [['productName' => 'BadWeight2', 'quantity' => '5.000']], ['status' => 'PACKED']);
     Database::update('order_items', ['weight_kg' => '-1.000'], 'id = :id', ['id' => $badFixture['itemIds']['BadWeight2']]);
 
     assertThrows(\PDOException::class, function () use ($plan, $badFixture) {
@@ -540,7 +540,7 @@ check('O. same-order two-plan collision (activeElsewhere) still rejected before 
 check('P. legacy pre-7E2C membership (no snapshot rows) safely reactivated -> snapshot created once', function () {
     drcSetAdmin();
     drcSeedBase();
-    $fixture = drcSeedOrderWithItems('p', [['productName' => 'Legacy', 'quantity' => '6.000', 'weightPerUnit' => '1.200']]);
+    $fixture = drcSeedOrderWithItems('p', [['productName' => 'Legacy', 'quantity' => '6.000', 'weightPerUnit' => '1.200']], ['status' => 'PACKED']);
     $itemId = $fixture['itemIds']['Legacy'];
 
     $plan = vpoiCreatePlan();
@@ -626,14 +626,14 @@ check('R2. ORDER_ELIGIBLE_STATUSES constant is still exactly APPROVED/PACKED (so
 check('T. addOrder() has zero stock/invoice/order-status side effects', function () {
     drcSetAdmin();
     drcSeedBase();
-    $fixture = drcSeedOrderWithItems('t', [['productName' => 'SideEffect', 'quantity' => '4.000']]);
+    $fixture = drcSeedOrderWithItems('t', [['productName' => 'SideEffect', 'quantity' => '4.000']], ['status' => 'PACKED']);
     $orderBefore = Database::selectOne('SELECT status FROM orders WHERE id = :id', ['id' => $fixture['orderId']]);
-    assertSame('APPROVED', $orderBefore['status'], 'sanity: order starts APPROVED');
+    assertSame('PACKED', $orderBefore['status'], 'sanity: order starts PACKED (P35: the only plannable status)');
 
     vpoiCreatePlan(['orderIds' => [$fixture['orderId']]]);
 
     $orderAfter = Database::selectOne('SELECT status FROM orders WHERE id = :id', ['id' => $fixture['orderId']]);
-    assertSame('APPROVED', $orderAfter['status'], 'order status untouched by addOrderToPlan()');
+    assertSame('PACKED', $orderAfter['status'], 'order status untouched by addOrderToPlan()');
 
     $stockMovements = (int) Database::scalar('SELECT COUNT(*) FROM stock_movements WHERE 1=1');
     assertSame(0, $stockMovements, 'zero stock_movements rows from adding to a plan');

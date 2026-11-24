@@ -11,6 +11,7 @@
  * @var App\Core\Router $router
  */
 
+use App\Http\Controllers\AssistantController;
 use App\Http\Controllers\AttendanceController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BeatChangeRequestController;
@@ -32,6 +33,7 @@ use App\Http\Controllers\OrderController;
 use App\Http\Controllers\OrderExportController;
 use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\PaymentSettingsController;
+use App\Http\Controllers\VehiclePlanningSettingsController;
 use App\Http\Controllers\PaymentReportController;
 use App\Http\Controllers\RefundController;
 use App\Http\Controllers\PodEvidenceController;
@@ -40,8 +42,12 @@ use App\Http\Controllers\RateChangeRequestController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\RetailerController;
 use App\Http\Controllers\SalesExecutiveController;
+use App\Http\Controllers\SalesReportController;
+use App\Http\Controllers\ShopOrderReportController;
 use App\Http\Controllers\TallyAgentController;
 use App\Http\Controllers\TallySyncController;
+use App\Http\Controllers\TripStockReconciliationController;
+use App\Http\Controllers\TripLoadingController;
 use App\Http\Controllers\UploadController;
 use App\Http\Controllers\VehicleController;
 use App\Http\Controllers\VehiclePlanController;
@@ -135,6 +141,7 @@ $router->delete('/godowns/{id}', [$godowns, 'destroy'], ['SUPER_ADMIN']);
 // parameter, the same reason /orders/queue/pending precedes /orders/{id}.
 $vehiclePlans = new VehiclePlanController();
 $router->get('/vehicle-plans/eligible-orders', [$vehiclePlans, 'eligibleOrders'], ['SUPER_ADMIN']);
+$router->get('/vehicle-plans/eligible-salespersons', [$vehiclePlans, 'eligibleSalespersons'], ['SUPER_ADMIN']);
 $router->get('/vehicle-plans', [$vehiclePlans, 'index'], ['SUPER_ADMIN']);
 $router->get('/vehicle-plans/{id}', [$vehiclePlans, 'show'], ['SUPER_ADMIN']);
 // Vehicle Planning Phase 6C history-pagination gate — read-only retrieval
@@ -155,11 +162,34 @@ $router->post('/vehicle-plans/{id}/plan', [$vehiclePlans, 'plan'], ['SUPER_ADMIN
 $router->post('/vehicle-plans/{id}/reopen', [$vehiclePlans, 'reopen'], ['SUPER_ADMIN']);
 $router->post('/vehicle-plans/{id}/cancel', [$vehiclePlans, 'cancel'], ['SUPER_ADMIN']);
 $router->post('/vehicle-plans/{id}/dispatch', [$vehiclePlans, 'dispatch'], ['SUPER_ADMIN']);
+// P28d — loading confirmation before dispatch: read the loading state / record one physical count of a PLANNED plan.
+// SUPER_ADMIN only. Writes vehicle_plan_loading_checks + _lines and audit_logs only — never stock, orders, invoices or
+// payments (dispatch stays their only owner). Three-segment paths, so they never collide with GET /vehicle-plans/{id}.
+$router->get('/vehicle-plans/{id}/loading-checks', [new TripLoadingController(), 'show'], ['SUPER_ADMIN']);
+$router->post('/vehicle-plans/{id}/loading-checks', [new TripLoadingController(), 'record'], ['SUPER_ADMIN']);
 // Vehicle Planning Phase 6D1 — DISPATCHED -> COMPLETED, explicit trip
 // closure. Never touches orders/delivery_events/stock/invoices/payments/
 // outstanding/targets — see VehiclePlanService::complete()'s own doc
 // comment.
 $router->post('/vehicle-plans/{id}/complete', [$vehiclePlans, 'complete'], ['SUPER_ADMIN']);
+// P28a — read-only trip-wise stock reconciliation (planned / delivered / not accepted / returned per trip) and its
+// separate Excel report. SUPER_ADMIN only. No write, no audit row. Three-segment paths, so they never collide with
+// GET /vehicle-plans/{id}.
+$router->get('/vehicle-plans/{id}/stock-reconciliation', [new TripStockReconciliationController(), 'show'], ['SUPER_ADMIN']);
+$router->get('/vehicle-plans/{id}/stock-reconciliation/report.xlsx', [new TripStockReconciliationController(), 'export'], ['SUPER_ADMIN']);
+// P28b — trip-level physical receipt (saleable restocked once, damaged held). SUPER_ADMIN only. Writes
+// delivery_rejection_returns, products.stock_qty + stock_movements (saleable only), the return_status display cache and
+// audit_logs; never invoices, payments, credit notes or order status.
+$router->post('/vehicle-plans/{id}/stock-reconciliation/receipts', [new TripStockReconciliationController(), 'receipt'], ['SUPER_ADMIN']);
+// P28c — shortages, loss approval, damaged decisions, linked loss recovery, corrections, sign-off / reopen (Super Admin).
+$router->post('/vehicle-plans/{id}/stock-reconciliation/shortages', [new TripStockReconciliationController(), 'declareShortage'], ['SUPER_ADMIN']);
+$router->post('/vehicle-plans/{id}/stock-reconciliation/shortages/{shortageId}/withdraw', [new TripStockReconciliationController(), 'withdrawShortage'], ['SUPER_ADMIN']);
+$router->post('/vehicle-plans/{id}/stock-reconciliation/losses', [new TripStockReconciliationController(), 'approveLoss'], ['SUPER_ADMIN']);
+$router->post('/vehicle-plans/{id}/stock-reconciliation/damaged-decisions', [new TripStockReconciliationController(), 'damagedDecision'], ['SUPER_ADMIN']);
+$router->post('/vehicle-plans/{id}/stock-reconciliation/recoveries', [new TripStockReconciliationController(), 'recovery'], ['SUPER_ADMIN']);
+$router->post('/vehicle-plans/{id}/stock-reconciliation/corrections', [new TripStockReconciliationController(), 'correction'], ['SUPER_ADMIN']);
+$router->post('/vehicle-plans/{id}/stock-reconciliation/sign-off', [new TripStockReconciliationController(), 'signOff'], ['SUPER_ADMIN']);
+$router->post('/vehicle-plans/{id}/stock-reconciliation/reopen', [new TripStockReconciliationController(), 'reopen'], ['SUPER_ADMIN']);
 
 // ---- Driver Portal (Vehicle Planning Phase 5D read + Phase 6B delivery
 // actions) ---------------------------------------------------------------
@@ -385,6 +415,17 @@ $router->get('/reports/dimensions', [$reports, 'dimensions'], $orderReaders);
 $router->get('/reports/sales', [$reports, 'sales'], $orderReaders);
 $router->get('/reports/sales/export.csv', [$reports, 'exportCsv'], ['SUPER_ADMIN', 'SALES_EXECUTIVE']);
 
+// ---- Sales Reports page with filters (P34) ----------------------------
+// The /reports page's own endpoints: separate retailer/product/category/brand/area/route/salesperson/shop-type/state
+// filters, IST periods, CSV + Excel of every matching group. Same roles as the page; SalesReportService re-checks the
+// role, takes the company from the session and limits a salesperson to their own orders and option lists. Read-only.
+// /reports/sales above is left exactly as it was (Order Summary still reads it).
+$salesReport = new SalesReportController();
+$router->get('/reports/sales-report', [$salesReport, 'report'], ['SUPER_ADMIN', 'SALES_EXECUTIVE']);
+$router->get('/reports/sales-report/options', [$salesReport, 'options'], ['SUPER_ADMIN', 'SALES_EXECUTIVE']);
+$router->get('/reports/sales-report/export.csv', [$salesReport, 'exportCsv'], ['SUPER_ADMIN', 'SALES_EXECUTIVE']);
+$router->get('/reports/sales-report/export.xlsx', [$salesReport, 'exportXlsx'], ['SUPER_ADMIN', 'SALES_EXECUTIVE']);
+
 // A flat, one-row-per-order report — deliberately not a thirteenth
 // ReportController dimension (see PaymentReportController's own docblock).
 // Retailer is excluded: Payment V1 keeps retailers out of the collection-
@@ -404,6 +445,17 @@ $router->get('/reports/vehicle-plan-summary/export.xlsx', [$vehiclePlanSummary, 
 // Order Details: Client Report (one row per order) + Detailed Items, and the Client Report's own workbook.
 $router->get('/reports/vehicle-plan-summary/order-details', [$vehiclePlanSummary, 'orderDetails'], ['SUPER_ADMIN']);
 $router->get('/reports/vehicle-plan-summary/client-report.xlsx', [$vehiclePlanSummary, 'clientReportExport'], ['SUPER_ADMIN']);
+$router->get('/reports/vehicle-plan-summary/vehicle-export.xlsx', [$vehiclePlanSummary, 'vehicleExport'], ['SUPER_ADMIN']);
+
+// ---- Shop-wise Order Report (P29) --------------------------------------
+// SUPER_ADMIN only (re-checked in ShopOrderReportController and ShopOrderReportService); tenant from the session
+// only, a shop of another company is "not found". Entirely read-only: no table is written, not even an audit row.
+// Screen and both downloads read through ShopOrderReportService, so their figures cannot differ.
+$shopOrders = new ShopOrderReportController();
+$router->get('/reports/shop-orders/shops', [$shopOrders, 'shops'], ['SUPER_ADMIN']);
+$router->get('/reports/shop-orders', [$shopOrders, 'report'], ['SUPER_ADMIN']);
+$router->get('/reports/shop-orders/summary.xlsx', [$shopOrders, 'summaryExport'], ['SUPER_ADMIN']);
+$router->get('/reports/shop-orders/details.xlsx', [$shopOrders, 'detailsExport'], ['SUPER_ADMIN']);
 
 // ---- Order Summary detailed export -------------------------------------
 // SUPER_ADMIN only — a step above even the admin-and-executive-scoped
@@ -472,11 +524,26 @@ $company = new CompanyController();
 // P21 — the business's UPI receiving details (shown to drivers as a payment QR). Tenant from the session only.
 $router->get('/payment-settings', [new PaymentSettingsController(), 'show'], ['SUPER_ADMIN']);
 $router->patch('/payment-settings', [new PaymentSettingsController(), 'update'], ['SUPER_ADMIN']);
+// P35 — this company's "dispatch only through a vehicle plan" switch (off by default). Tenant from the session only.
+$router->get('/vehicle-planning-settings', [new VehiclePlanningSettingsController(), 'show'], ['SUPER_ADMIN']);
+$router->patch('/vehicle-planning-settings', [new VehiclePlanningSettingsController(), 'update'], ['SUPER_ADMIN']);
 $router->get('/company', [$company, 'show'], ['SUPER_ADMIN']);
 $router->patch('/company', [$company, 'update'], ['SUPER_ADMIN']);
 
 $uploads = new UploadController();
 $router->post('/files/images', [$uploads, 'store'], ['SUPER_ADMIN', 'SALES_EXECUTIVE']);
+
+// ---- SADMS Help Assistant (P22) -----------------------------------------
+// Guided, read-only help (no AI, no external calls). Writes only its own assistant_* tables; identity, role and
+// tenant come from the session, conversation ownership is checked on every call (AssistantService).
+$assistant = new AssistantController();
+$assistantRoles = ['SUPER_ADMIN', 'SALES_EXECUTIVE', 'DRIVER'];
+$router->get('/assistant/bootstrap', [$assistant, 'bootstrap'], $assistantRoles);
+$router->patch('/assistant/preferences', [$assistant, 'preferences'], $assistantRoles);
+$router->get('/assistant/conversations', [$assistant, 'conversations'], $assistantRoles);
+$router->get('/assistant/conversations/{id}', [$assistant, 'show'], $assistantRoles);
+$router->delete('/assistant/conversations/{id}', [$assistant, 'destroy'], $assistantRoles);
+$router->post('/assistant/ask', [$assistant, 'ask'], $assistantRoles);
 
 // ---- Live updates -----------------------------------------------------
 $router->get('/events', [new EventController(), 'stream'], ['*']);

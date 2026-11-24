@@ -1,0 +1,28 @@
+--- baseline/apps/api-php/src/routes.php	2026-10-04 12:02:51
++++ tree/apps/api-php/src/routes.php	2026-10-07 22:28:13
+@@ -11,6 +11,7 @@
+  * @var App\Core\Router $router
+  */
+ 
++use App\Http\Controllers\AssistantController;
+ use App\Http\Controllers\AttendanceController;
+ use App\Http\Controllers\AuthController;
+ use App\Http\Controllers\BeatChangeRequestController;
+@@ -453,5 +454,17 @@
+ $uploads = new UploadController();
+ $router->post('/files/images', [$uploads, 'store'], ['SUPER_ADMIN', 'SALES_EXECUTIVE']);
+ 
++// ---- SADMS Help Assistant (P22) -----------------------------------------
++// Guided, read-only help (no AI, no external calls). Writes only its own assistant_* tables; identity, role and
++// tenant come from the session, conversation ownership is checked on every call (AssistantService).
++$assistant = new AssistantController();
++$assistantRoles = ['SUPER_ADMIN', 'SALES_EXECUTIVE', 'DRIVER'];
++$router->get('/assistant/bootstrap', [$assistant, 'bootstrap'], $assistantRoles);
++$router->patch('/assistant/preferences', [$assistant, 'preferences'], $assistantRoles);
++$router->get('/assistant/conversations', [$assistant, 'conversations'], $assistantRoles);
++$router->get('/assistant/conversations/{id}', [$assistant, 'show'], $assistantRoles);
++$router->delete('/assistant/conversations/{id}', [$assistant, 'destroy'], $assistantRoles);
++$router->post('/assistant/ask', [$assistant, 'ask'], $assistantRoles);
++
+ // ---- Live updates -----------------------------------------------------
+ $router->get('/events', [new EventController(), 'stream'], ['*']);

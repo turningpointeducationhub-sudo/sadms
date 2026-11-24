@@ -12,7 +12,10 @@
 
 putenv('DB_HOST=127.0.0.1');
 putenv('DB_PORT=3306');
-putenv('DB_NAME=sadms_ca_export_test');
+// CAX_DB_NAME lets a parallel work tree use its own throwaway database; default unchanged.
+const CAX_DB_NAME = 'sadms_ca_export_test';
+$caxDbName = preg_match('/^sadms_[a-z0-9_]+_test$/', (string) getenv('CAX_DB_NAME')) === 1 ? (string) getenv('CAX_DB_NAME') : CAX_DB_NAME;
+putenv('DB_NAME=' . $caxDbName);
 putenv('DB_USER=root');
 putenv('DB_PASS=');
 putenv('APP_ENV=testing');
@@ -78,7 +81,7 @@ function caxInvoice(string $tenant, string $number, string $retailerId, ?string 
     $sum = ['subtotal' => '0', 'discount_amount' => '0', 'taxable_amount' => '0', 'cgst_amount' => '0', 'sgst_amount' => '0', 'igst_amount' => '0', 'cess_amount' => '0'];
 
     foreach ($lines as $i => $line) {
-        $line += ['discount_amount' => '0.00', 'cgst_amount' => '0.00', 'sgst_amount' => '0.00', 'igst_amount' => '0.00',
+        $line += ['discount_percent' => '0.00', 'discount_amount' => '0.00', 'cgst_amount' => '0.00', 'sgst_amount' => '0.00', 'igst_amount' => '0.00',
             'cess_amount' => '0.00', 'hsn_code' => '87169090', 'unit_code' => 'NOS', 'is_free_item' => 0];
         $lineTotal = bcadd(bcadd(bcadd((string) $line['taxable_amount'], (string) $line['cgst_amount'], 2), bcadd((string) $line['sgst_amount'], (string) $line['igst_amount'], 2), 2), (string) $line['cess_amount'], 2);
         Database::insert('order_items', [
@@ -91,6 +94,7 @@ function caxInvoice(string $tenant, string $number, string $retailerId, ?string 
             'unit_code' => $line['unit_code'],
             'quantity' => $line['quantity'],
             'unit_price' => $line['unit_price'],
+            'discount_percent' => $line['discount_percent'],
             'discount_amount' => $line['discount_amount'],
             'tax_rate' => $line['tax_rate'],
             'taxable_amount' => $line['taxable_amount'],
@@ -131,9 +135,10 @@ function caxInvoice(string $tenant, string $number, string $retailerId, ?string 
 function caxSeed(): array
 {
     $root = new PDO('mysql:host=127.0.0.1;port=3306;charset=utf8mb4', 'root', '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-    $root->exec('DROP DATABASE IF EXISTS sadms_ca_export_test');
-    $root->exec('CREATE DATABASE sadms_ca_export_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
-    $root->exec('USE sadms_ca_export_test');
+    $db = (string) getenv('DB_NAME');
+    $root->exec("DROP DATABASE IF EXISTS `$db`");
+    $root->exec("CREATE DATABASE `$db` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+    $root->exec("USE `$db`");
     $root->exec((string) file_get_contents(__DIR__ . '/test_ca_sales_export_schema.sql'));
     $root->exec((string) file_get_contents(__DIR__ . '/database/migrations/2026_10_04_ca_sales_export_batches.sql'));
     $root->exec((string) file_get_contents(__DIR__ . '/database/migrations/2026_10_05_invoice_issue_snapshots.sql'));
@@ -167,15 +172,15 @@ function caxSeed(): array
     $inv['INV-1'] = caxInvoice(CAX_TENANT_A, 'INV-1', CAX_R1, CAX_A1, '2026-08-31 19:00:00', false, [
         ['product_name' => 'SAMPLE ITEM A', 'quantity' => '10.000', 'unit_price' => '100.00', 'tax_rate' => '18.00', 'taxable_amount' => '1000.00', 'cgst_amount' => '90.00', 'sgst_amount' => '90.00'],
     ]);
-    // Multi-item intra-state: a 10% line discount, a GST-inclusive price, and a 5% line. Paid in full.
+    // Multi-item intra-state: a 10% line discount, a GST-inclusive price, and a 5% line (HSN with a leading zero). Paid in full.
     $inv['INV-2'] = caxInvoice(CAX_TENANT_A, 'INV-2', CAX_R1, CAX_A1, '2026-09-05 06:00:00', false, [
-        ['product_name' => 'साखर ५० किलो (SAMPLE)', 'quantity' => '5.000', 'unit_price' => '200.00', 'discount_amount' => '100.00', 'tax_rate' => '18.00', 'taxable_amount' => '900.00', 'cgst_amount' => '81.00', 'sgst_amount' => '81.00'],
+        ['product_name' => 'साखर ५० किलो (SAMPLE)', 'quantity' => '5.000', 'unit_price' => '200.00', 'discount_percent' => '10.00', 'discount_amount' => '100.00', 'tax_rate' => '18.00', 'taxable_amount' => '900.00', 'cgst_amount' => '81.00', 'sgst_amount' => '81.00'],
         ['product_name' => 'शेंगदाणा तेल १ लिटर (SAMPLE, GST-inclusive)', 'quantity' => '2.000', 'unit_price' => '118.00', 'tax_rate' => '18.00', 'taxable_amount' => '200.00', 'cgst_amount' => '18.00', 'sgst_amount' => '18.00'],
-        ['product_name' => 'SAMPLE ITEM D', 'quantity' => '4.000', 'unit_price' => '25.00', 'tax_rate' => '5.00', 'taxable_amount' => '100.00', 'cgst_amount' => '2.50', 'sgst_amount' => '2.50'],
+        ['product_name' => 'SAMPLE ITEM D', 'quantity' => '4.000', 'unit_price' => '25.00', 'tax_rate' => '5.00', 'taxable_amount' => '100.00', 'cgst_amount' => '2.50', 'sgst_amount' => '2.50', 'hsn_code' => '07139010'],
     ], [], 'DELIVERED', 'PAID', '1403.00');
     // Inter-state, two lines, partly paid with a pending driver cheque, a round-off, and a later retailer edit.
     $inv['INV-3'] = caxInvoice(CAX_TENANT_A, 'INV-3', CAX_R2, CAX_A2, '2026-09-06 07:00:00', true, [
-        ['product_name' => 'SAMPLE CASTOR 250X50', 'quantity' => '10.000', 'unit_price' => '325.00', 'discount_amount' => '926.25', 'tax_rate' => '18.00', 'taxable_amount' => '2323.75', 'igst_amount' => '418.28'],
+        ['product_name' => 'SAMPLE CASTOR 250X50', 'quantity' => '10.000', 'unit_price' => '325.00', 'discount_percent' => '28.50', 'discount_amount' => '926.25', 'tax_rate' => '18.00', 'taxable_amount' => '2323.75', 'igst_amount' => '418.28'],
         ['product_name' => 'SAMPLE 6" PP FIX CASTOR', 'quantity' => '4.000', 'unit_price' => '265.00', 'tax_rate' => '18.00', 'taxable_amount' => '1060.00', 'igst_amount' => '190.80'],
     ], ['round_off' => '0.17', 'total_amount' => '3993.00'], 'OUT_FOR_DELIVERY', 'PARTIAL', '1000.00');
     // Cancelled after dispatch — must be excluded.

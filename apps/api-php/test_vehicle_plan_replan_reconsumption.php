@@ -16,6 +16,7 @@
  */
 
 require __DIR__ . '/test_vehicle_plan_release_bootstrap.php';
+require_once __DIR__ . '/test_p28b_receive_helper.php';
 require __DIR__ . '/src/Domain/Stock.php';
 require __DIR__ . '/src/Domain/DeliveryReturnService.php';
 
@@ -103,6 +104,7 @@ check('L. MANDATORY — mixed source: 2 untouched + RESTOCK 2 -> Plan B deducts 
     // 2 units simply untouched (10 ordered - 6 delivered - 2 rejected = 2 untouched).
     drcSetAdmin();
     rfrCompletePlan($dispatch['planId']);
+    p28bMarkCompletedBeforeGoLive($dispatch['planId']); // P28b: this suite tests the legacy (pre-go-live) untouched-remainder path
 
     $eventItemId = drcLatestEventItemId($itemId);
     DeliveryReturnService::receiveReturn($f['orderId'], 'Rejected 2 returned', [
@@ -147,6 +149,7 @@ check('M. MANDATORY — partial closure: reject 4, RESTOCK 4, close 2, Plan B de
     drcDeliverAttempt($dispatch['planId'], $f['orderId'], [$itemId => ['delivered' => '6.000', 'rejected' => '4.000']]);
     drcSetAdmin();
     rfrCompletePlan($dispatch['planId']);
+    p28bMarkCompletedBeforeGoLive($dispatch['planId']); // P28b: this suite tests the legacy (pre-go-live) untouched-remainder path
 
     $eventItemId = drcLatestEventItemId($itemId);
     DeliveryReturnService::receiveReturn($f['orderId'], 'All 4 returned', [
@@ -173,7 +176,7 @@ check('M. MANDATORY — partial closure: reject 4, RESTOCK 4, close 2, Plan B de
     vprAssertStock($productId, Money::sub($stockStart, '8.000'), 'MIN(2, 4 unconsumed)=2 deducted -> -8 total, matching audit Trace M (100->92, i.e. -8)');
 });
 
-check('N. MANDATORY — write-off: reject 2, WRITTEN_OFF 2 (no stock change), Plan B deducts 2 fresh, final -8', function () {
+check('N. MANDATORY — damaged held (P28c: no direct write-off): reject 2, DAMAGED_RECEIVED 2 (no stock change), Plan B deducts 2 fresh, final -8', function () {
     drcSeedBase();
     drcSetAdmin();
     $f = drcSeedOrderWithItems('vprN', [['productName' => 'VprN', 'quantity' => '10.000', 'weightPerUnit' => '1.000']]);
@@ -186,12 +189,13 @@ check('N. MANDATORY — write-off: reject 2, WRITTEN_OFF 2 (no stock change), Pl
     drcDeliverAttempt($dispatch['planId'], $f['orderId'], [$itemId => ['delivered' => '8.000', 'rejected' => '2.000']]);
     drcSetAdmin();
     rfrCompletePlan($dispatch['planId']);
+    p28bMarkCompletedBeforeGoLive($dispatch['planId']); // P28b: this suite tests the legacy (pre-go-live) untouched-remainder path
 
     $eventItemId = drcLatestEventItemId($itemId);
     DeliveryReturnService::receiveReturn($f['orderId'], 'Damaged, written off', [
-        ['deliveryEventItemId' => $eventItemId, 'returnQty' => '2', 'disposition' => 'WRITTEN_OFF'],
+        ['deliveryEventItemId' => $eventItemId, 'returnQty' => '2', 'disposition' => 'DAMAGED_RECEIVED'],
     ], Uuid::v4());
-    vprAssertStock($productId, Money::sub($stockStart, '10.000'), 'WRITTEN_OFF: stock unchanged, still -10');
+    vprAssertStock($productId, Money::sub($stockStart, '10.000'), 'DAMAGED_RECEIVED: stock unchanged, still -10');
 
     VehiclePlanService::releaseForReplan($dispatch['planId'], $f['orderId'], 'Replan remaining 2', Uuid::v4());
     $planB = vpoiCreatePlan(['driverId' => $dispatch['driverId']]);
@@ -224,6 +228,7 @@ check('Snapshot exclusion — item with unresolved pending return is excluded; c
     ]);
     drcSetAdmin();
     rfrCompletePlan($dispatch['planId']);
+    p28bMarkCompletedBeforeGoLive($dispatch['planId']); // P28b: this suite tests the legacy (pre-go-live) untouched-remainder path
 
     VehiclePlanService::releaseForReplan($dispatch['planId'], $f['orderId'], 'Replan', Uuid::v4());
     $planB = vpoiCreatePlan(['driverId' => $dispatch['driverId']]);
@@ -268,6 +273,7 @@ check('Immutable snapshot — Item A resolves AFTER Plan B (Item B only) already
     ]);
     drcSetAdmin();
     rfrCompletePlan($dispatch['planId']);
+    p28bMarkCompletedBeforeGoLive($dispatch['planId']); // P28b: this suite tests the legacy (pre-go-live) untouched-remainder path
 
     VehiclePlanService::releaseForReplan($dispatch['planId'], $f['orderId'], 'Replan', Uuid::v4());
     $planB = vpoiCreatePlan(['driverId' => $dispatch['driverId']]);
@@ -310,6 +316,7 @@ check('O. MANDATORY — mixed FIRST_TIME + REPLAN plan, two products: combined v
     drcDeliverAttempt($dispatchB['planId'], $fB['orderId'], [$itemB => ['delivered' => '8.000', 'rejected' => '2.000']]);
     drcSetAdmin();
     rfrCompletePlan($dispatchB['planId']);
+    p28bMarkCompletedBeforeGoLive($dispatchB['planId']); // P28b: this suite tests the legacy (pre-go-live) untouched-remainder path
     $eventItemB = drcLatestEventItemId($itemB);
     DeliveryReturnService::receiveReturn($fB['orderId'], 'Restocked', [
         ['deliveryEventItemId' => $eventItemB, 'returnQty' => '2', 'disposition' => 'RESTOCK'],
@@ -343,6 +350,7 @@ check('O. MANDATORY — mixed FIRST_TIME + REPLAN plan, two products: combined v
     drcDeliverAttempt($dispatchC['planId'], $orderCId, [$itemC => ['delivered' => '5.000', 'rejected' => '3.000']]);
     drcSetAdmin();
     rfrCompletePlan($dispatchC['planId']);
+    p28bMarkCompletedBeforeGoLive($dispatchC['planId']); // P28b: this suite tests the legacy (pre-go-live) untouched-remainder path
     $eventItemC = drcLatestEventItemId($itemC);
     DeliveryReturnService::receiveReturn($orderCId, 'Restocked', [
         ['deliveryEventItemId' => $eventItemC, 'returnQty' => '3', 'disposition' => 'RESTOCK'],
@@ -421,6 +429,7 @@ check('P. MANDATORY — insufficient REPLAN stock: whole dispatch rolls back ato
     drcDeliverAttempt($dispatch['planId'], $orderId, [$itemId => ['delivered' => '8.000', 'rejected' => '2.000']]);
     drcSetAdmin();
     rfrCompletePlan($dispatch['planId']);
+    p28bMarkCompletedBeforeGoLive($dispatch['planId']); // P28b: this suite tests the legacy (pre-go-live) untouched-remainder path
     $eventItemId = drcLatestEventItemId($itemId);
     DeliveryReturnService::receiveReturn($orderId, 'Restocked', [
         ['deliveryEventItemId' => $eventItemId, 'returnQty' => '2', 'disposition' => 'RESTOCK'],
@@ -494,6 +503,7 @@ check('21. MANDATORY — fixture-only partially-resolved-event state at dispatch
     drcDeliverAttempt($dispatch['planId'], $f['orderId'], [$itemId => ['delivered' => '6.000', 'rejected' => '4.000']]);
     drcSetAdmin();
     rfrCompletePlan($dispatch['planId']);
+    p28bMarkCompletedBeforeGoLive($dispatch['planId']); // P28b: this suite tests the legacy (pre-go-live) untouched-remainder path
 
     $eventItemId = drcLatestEventItemId($itemId);
 

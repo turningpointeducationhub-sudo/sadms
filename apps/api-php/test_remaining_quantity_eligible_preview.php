@@ -138,9 +138,9 @@ const RQ_ORDER_OFD = 'e0000000-0000-0000-0000-00000000f003';
 // remaining fields equal them exactly.
 // ---------------------------------------------------------------------
 
-check('N. eligible APPROVED order: existing totals unchanged, remaining fields == existing totals', function () {
+check('N. eligible order (PACKED since P35): existing totals unchanged, remaining fields == existing totals', function () {
     vpSeedBase();
-    vpSeedOrder(RQ_ORDER_1, ['status' => 'APPROVED', 'total_quantity' => '10.000', 'total_weight_kg' => '50.000']);
+    vpSeedOrder(RQ_ORDER_1, ['status' => 'PACKED', 'total_quantity' => '10.000', 'total_weight_kg' => '50.000']);
 
     $res = rqHttp('GET', '/vehicle-plans/eligible-orders');
     assertSame(200, $res['status'], 'status');
@@ -192,11 +192,16 @@ check('P. OUT_FOR_DELIVERY order still excluded from eligible-orders', function 
 // 7E3D rename, confirmed by reading the controller's own current source
 // (still exactly ['APPROVED', 'PACKED'], now under its new name, with the
 // REPLAN branch handling OUT_FOR_DELIVERY separately), not a product bug.
-check('P2. eligibility statuses still exactly APPROVED/PACKED (source-verified, not just this fixture)', function () {
-    $source = file_get_contents(__DIR__ . '/src/Http/Controllers/VehiclePlanController.php');
-    if (!preg_match("/private const FIRST_TIME_STATUSES = \['APPROVED', 'PACKED'\];/", $source)) {
-        throw new \RuntimeException('FIRST_TIME_STATUSES constant changed from its Phase 7E2-audited value');
+// P35 — first-time eligibility narrowed from APPROVED/PACKED to PACKED only, and moved to the one shared rule
+// (VehiclePlanService::assignmentCandidateSql) used by both the list and the save; the controller no longer has its own list.
+check('P2. eligibility status is exactly PACKED, from the shared rule (source-verified, not just this fixture)', function () {
+    $service = file_get_contents(__DIR__ . '/src/Domain/VehiclePlanService.php');
+    if (!preg_match("/public const READY_FOR_ASSIGNMENT_STATUS = 'PACKED';/", $service)) {
+        throw new \RuntimeException('READY_FOR_ASSIGNMENT_STATUS changed from its P35-audited value');
     }
+    $controller = file_get_contents(__DIR__ . '/src/Http/Controllers/VehiclePlanController.php');
+    assertTrue(str_contains($controller, 'VehiclePlanService::assignmentCandidateSql('), 'eligible list uses the shared rule');
+    assertTrue(!str_contains($controller, 'FIRST_TIME_STATUSES'), 'no separate controller status list');
 });
 
 // ---------------------------------------------------------------------
@@ -231,7 +236,7 @@ check('Q. eligibility is driven by orders.status only — RemainingQuantityServi
 
 check('R. response remains backward-compatible — every pre-existing field still present with its old meaning', function () {
     vpSeedBase();
-    vpSeedOrder(RQ_ORDER_1, ['status' => 'APPROVED']);
+    vpSeedOrder(RQ_ORDER_1, ['status' => 'PACKED']);
 
     $res = rqHttp('GET', '/vehicle-plans/eligible-orders');
     $row = rqRow($res, RQ_ORDER_1);

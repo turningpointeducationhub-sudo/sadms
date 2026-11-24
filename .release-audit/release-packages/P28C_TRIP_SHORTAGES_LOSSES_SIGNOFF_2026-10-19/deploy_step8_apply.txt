@@ -1,0 +1,23 @@
+RETIRED  P28B_TRIP_RETURNS_RECEIPTS_2026-10-14/tools/9_rollback.sh  4be79a8161991994…
+superseded rollback tools to retire: 1 · problems: 0
+exit=0
+09:44:28
+
+-rw------- 1 u339720665 o1006269566 5616 Oct 14 12:22 8_retire_superseded_rollback_tools.sh
+-rw------- 1 u339720665 o1006269566 2126 Oct 14 11:31 9b_rollback_m12.sh
+-rw------- 1 u339720665 o1006269566 5977 Oct 14 11:31 9_rollback.sh.retired_by_P28C
+/home/u339720665/release_staging/_P28C_retired_rollback_tools:
+P28B_TRIP_RETURNS_RECEIPTS_2026-10-14
+RETIRED.sha256
+
+/home/u339720665/release_staging/_P28C_retired_rollback_tools/P28B_TRIP_RETURNS_RECEIPTS_2026-10-14:
+9_rollback.sh
+4be79a8161991994
+P22_P23_COMBINED_RELEASE_2026-10-08: 9_rollback.sh.retired_by_P28B 
+P26_STOCK_DELIVERY_G2_S5_L02_2026-10-12: 9_rollback.sh.retired_by_P28B 
+P26_STOCK_DELIVERY_G2_S5_L02_2026-10-12.backupdir: 
+P28A_TRIP_RECONCILIATION_VIEW_2026-10-13: 9_rollback.sh.retired_by_P28B 
+P24_TODAY_APPROVED_SALES_2026-10-11: 9_rollback.sh 
+P25_ACCESS_CONTROL_S1_S3_2026-10-12: 9_rollback.sh 
+P25_ACCESS_CONTROL_S1_S3_2026-10-12.backupdir: 
+P27_CA_EXPORT_TEMPLATE_LAYOUT_2026-10-13: 9_rollback.sh 

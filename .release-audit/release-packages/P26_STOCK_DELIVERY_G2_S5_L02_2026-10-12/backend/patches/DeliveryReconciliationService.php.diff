@@ -1,0 +1,32 @@
+--- a/src/Domain/DeliveryReconciliationService.php
++++ b/src/Domain/DeliveryReconciliationService.php
+@@ -753,9 +753,14 @@
+                 return self::presentCloseOutcome($orderId, $tenantId, $idempotencyKey);
+             }
+ 
+-            if ($order['status'] !== 'OUT_FOR_DELIVERY') {
++            // P26, finding L-02: a DISPATCHED order whose delivery was attempted (first-trip Cancel Delivery) may be
++            // closed too; it is moved to OUT_FOR_DELIVERY below, once the trip precondition has passed.
++            $advanceFromDispatched = OrderService::isDispatchedWithAttempt($order);
++
++            if ($order['status'] !== 'OUT_FOR_DELIVERY' && !$advanceFromDispatched) {
+                 throw HttpException::conflict(
+-                    'Only an order that is OUT_FOR_DELIVERY can have remaining quantity closed. This order is '
++                    'Only an order that is OUT_FOR_DELIVERY, or DISPATCHED with a recorded delivery attempt, can have '
++                    . 'remaining quantity closed. This order is '
+                     . strtolower(str_replace('_', ' ', (string) $order['status'])) . '.'
+                 );
+             }
+@@ -784,6 +789,12 @@
+                     'Remaining quantity cannot be closed while the order is active on vehicle plan '
+                     . $activeMembership['plan_number'] . ' (' . $activeMembership['status'] . ').'
+                 );
++            }
++
++            // Rolled back with everything else if the item validation below refuses the closure.
++            if ($advanceFromDispatched) {
++                OrderService::advanceAttemptedDispatch($orderId,
++                    'Office closing remaining quantity after a delivery attempt with nothing accepted');
+             }
+ 
+             // Item ownership — every requested orderItemId must belong to

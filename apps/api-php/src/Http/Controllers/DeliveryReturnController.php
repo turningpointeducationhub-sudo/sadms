@@ -54,8 +54,11 @@ final class DeliveryReturnController
             'idempotencyKey' => 'required|string',
         ]);
 
+        // P28b — optional receiving godown (defaults server-side to the trip's own godown).
+        $godown = isset($raw['receivingGodownId']) && is_string($raw['receivingGodownId']) ? $raw['receivingGodownId'] : null;
+
         Response::json(DeliveryReturnService::receiveReturn(
-            $params['id'], (string) $data['reason'], $raw['items'] ?? null, (string) $data['idempotencyKey']
+            $params['id'], (string) $data['reason'], $raw['items'] ?? null, (string) $data['idempotencyKey'], $godown
         ));
     }
 }

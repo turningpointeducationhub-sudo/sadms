@@ -1,0 +1,50 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/api-php/test_vehicle_plan_replan_add.php	2026-09-15 18:22:13
++++ test_vehicle_plan_replan_add.php	2026-10-14 00:02:06
+@@ -25,6 +25,7 @@
+  */
+ 
+ require __DIR__ . '/test_vehicle_plan_release_bootstrap.php';
++require_once __DIR__ . '/test_p28b_receive_helper.php';
+ require __DIR__ . '/src/Support/ImageType.php';
+ require __DIR__ . '/src/Support/PodImageProcessor.php';
+ 
+@@ -207,6 +208,7 @@
+ 
+     drcSetAdmin();
+     rfrCompletePlan($dispatch['planId']);
++    p28bReceiveExpectedReturns($dispatch['planId']); // P28b, D2: receive never-attempted goods before re-planning
+     VehiclePlanService::releaseForReplan($dispatch['planId'], $fixture['orderId'], 'Test release for 7E3D fixture', Uuid::v4());
+ 
+     return [
+@@ -450,6 +452,7 @@
+     drcDeliverAttempt($dispatchA['planId'], $fixture['orderId'], [$itemId => ['delivered' => '3.000', 'rejected' => '0.000']]);
+     drcSetAdmin();
+     rfrCompletePlan($dispatchA['planId']);
++    p28bReceiveExpectedReturns($dispatchA['planId']); // P28b, D2: receive never-attempted goods before re-planning
+     VehiclePlanService::releaseForReplan($dispatchA['planId'], $fixture['orderId'], 'first release', Uuid::v4());
+     $planANumber = Database::selectOne('SELECT plan_number FROM vehicle_plans WHERE id = :id', ['id' => $dispatchA['planId']])['plan_number'];
+ 
+@@ -481,6 +484,7 @@
+     ]);
+     drcSetAdmin();
+     VehiclePlanService::complete($planB, true, 'closing with remainder');
++    p28bReceiveExpectedReturns($planB); // P28b, D2: receive never-attempted goods before re-planning
+     VehiclePlanService::releaseForReplan($planB, $fixture['orderId'], 'second, most recent release', Uuid::v4());
+     $planBNumber = Database::selectOne('SELECT plan_number FROM vehicle_plans WHERE id = :id', ['id' => $planB])['plan_number'];
+ 
+@@ -635,6 +639,7 @@
+     ]);
+     drcSetAdmin();
+     rfrCompletePlan($dispatch['planId']);
++    p28bReceiveExpectedReturns($dispatch['planId']); // P28b, D2: receive never-attempted goods before re-planning
+     VehiclePlanService::releaseForReplan($dispatch['planId'], $fixture['orderId'], 'test', Uuid::v4());
+ 
+     $planB = vpoiCreatePlan();
+@@ -718,6 +723,7 @@
+     drcDeliverAttempt($legacy['planId'], $fixture['orderId'], [$fixture['itemIds']['X1'] => ['delivered' => '3.000', 'rejected' => '0.000']]);
+     drcSetAdmin();
+     rfrCompletePlan($legacy['planId']);
++    p28bReceiveExpectedReturns($legacy['planId']); // P28b, D2: receive never-attempted goods before re-planning
+     VehiclePlanService::releaseForReplan($legacy['planId'], $fixture['orderId'], 'legacy release', Uuid::v4());
+ 
+     $snapshotCount = (int) Database::scalar('SELECT COUNT(*) FROM vehicle_plan_order_items WHERE vehicle_plan_order_id = :m', ['m' => $legacy['membershipId']]);

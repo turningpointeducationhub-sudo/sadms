@@ -1,0 +1,50 @@
+--- backend/baseline/src/Http/Controllers/DashboardController.php	2026-11-14 18:01:57
++++ backend/files/src/Http/Controllers/DashboardController.php	2026-11-14 18:01:57
+@@ -146,7 +146,7 @@
+         }
+ 
+         /*
+-         * Today's Bookings (P32) — SUPER_ADMIN only. Every order a salesperson booked today (IST business day) — any
++         * Today's Bookings (P32) — SUPER_ADMIN (all salespeople; P43 adds the executive's own, below). Every order a salesperson booked today (IST business day) — any
+          * salesperson, active or not (OrderController::SALESPERSON_BOOKING_SQL; admin- and retailer-placed orders are
+          * excluded) — in every status (cancelled and rejected included: bookings taken, not completed sales), counted
+          * once at its saved total_amount (the order's grand total after discount, tax and round-off — not current
+@@ -167,6 +167,29 @@
+                 ['t' => $tenant, 'bs' => $bs, 'be' => $be]
+             );
+             $todayBookings = ['date' => $bookedOn, 'orders' => (int) $row['n'], 'value' => (float) $row['value']];
++        } elseif (Auth::role() === 'SALES_EXECUTIVE') {
++            /*
++             * P43 — the same two figures for a SALES_EXECUTIVE, limited to the orders THEY booked: the P32 rule
++             * (SALESPERSON_BOOKING_SQL), the same IST day on order_date, every status, SUM(total_amount) — plus
++             * placed_by_user_id = the signed-in user. The user id and company come from the session (Auth), never
++             * from the request, so no parameter can select another executive or company. Attribution is the recorded
++             * creator, as in P24 — not retailer assignment or sales_executive_id — so another person's order for the
++             * executive's shop is not counted, and a shop moved to someone else keeps its past bookings with whoever
++             * booked them. No join: one row per order, so nothing can be counted twice. Only the order's own
++             * submission creates a row (submission keys make a retried request return the saved order), so a saved
++             * order whose response was lost counts once and an unsent draft does not exist on the server.
++             */
++            $bookedOn = self::businessNow()->format('Y-m-d');
++            [$bs, $be] = Clock::businessDayRangeUtc($bookedOn);
++            $row = Database::selectOne(
++                'SELECT COUNT(*) AS n, COALESCE(SUM(o.total_amount),0) AS value
++                   FROM orders o
++                  WHERE o.tenant_id = :t AND o.deleted_at IS NULL AND o.placed_by_user_id = :placer
++                    AND o.order_date >= :bs AND o.order_date < :be
++                    AND ' . OrderController::SALESPERSON_BOOKING_SQL,
++                ['t' => $tenant, 'placer' => Auth::id(), 'bs' => $bs, 'be' => $be]
++            );
++            $todayBookings = ['date' => $bookedOn, 'orders' => (int) $row['n'], 'value' => (float) $row['value']];
+         }
+ 
+         $monthOrders = $count("AND o.order_date >= :a AND o.order_date < :b $scope",
+@@ -204,7 +227,7 @@
+             ],
+             // P24: null for every role except SALES_EXECUTIVE.
+             'todayApproved' => $todayApproved,
+-            // P32: null for every role except SUPER_ADMIN.
++            // P32/P43: SUPER_ADMIN = all salespeople; SALES_EXECUTIVE = own bookings only; null otherwise.
+             'todayBookings' => $todayBookings,
+             'month' => [
+                 'ordersReceived' => $monthOrders,

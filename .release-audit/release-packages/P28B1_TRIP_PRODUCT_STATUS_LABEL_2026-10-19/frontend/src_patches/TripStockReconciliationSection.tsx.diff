@@ -1,0 +1,112 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28b_trip_returns_receipts/tree/apps/web/src/components/vehiclePlans/TripStockReconciliationSection.tsx	2026-10-14 16:17:33
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28b1_trip_product_status_label/tree/apps/web/src/components/vehiclePlans/TripStockReconciliationSection.tsx	2026-10-19 08:45:14
+@@ -29,13 +29,13 @@
+   NOT_DISPATCHED: { tone: 'neutral', label: 'Not dispatched' },
+   IN_TRANSIT: { tone: 'info', label: 'Trip in progress' },
+   OUTSTANDING: { tone: 'warning', label: 'Outstanding quantities' },
+-  ALL_ACCOUNTED: { tone: 'success', label: 'All quantities accounted' },
++  ALL_ACCOUNTED: { tone: 'success', label: 'All return quantities resolved' },
+   INCONSISTENT: { tone: 'danger', label: 'Inconsistent quantities' },
+ };
+ 
+ const LINE_STATE: Record<TripLineState, { tone: Tone; label: string }> = {
+   DELIVERED: { tone: 'success', label: 'Delivered' },
+-  ACCOUNTED: { tone: 'success', label: 'Accounted' },
++  ACCOUNTED: { tone: 'success', label: 'Resolved' },
+   AWAITING_RETURN: { tone: 'warning', label: 'Awaiting return' },
+   NOT_ATTEMPTED: { tone: 'danger', label: 'Not attempted' },
+   ON_VEHICLE: { tone: 'info', label: 'Trip in progress' },
+@@ -95,6 +95,28 @@
+   return orders.flatMap((order) => order.lines
+     .filter((line) => line.productId === p.productId && line.unit === p.unit)
+     .map((line) => ({ order, line })));
++}
++
++/** Most pressing first: the product row shows the state of its least settled line, with the same words as the line rows. */
++const PRODUCT_STATE_ORDER: TripLineState[] = ['INCONSISTENT', 'NOT_ATTEMPTED', 'AWAITING_RETURN', 'ON_VEHICLE', 'ACCOUNTED', 'DELIVERED', 'ORDER_CANCELLED'];
++/** What "Resolved" means — and what it does not (shown as a tooltip on screen and as a note in print). */
++export const RESOLVED_MEANING = 'Resolved: return quantities are accounted for — every not-accepted or never-attempted quantity has a record '
++  + '(restocked, damaged (held) or written off). Damaged (held) goods may still await a separate decision. This is not a reconciliation sign-off.';
++const RESOLVED_TITLE = RESOLVED_MEANING;
++const DAMAGED_HELD_NOTE = 'Includes damaged (held) — awaiting a separate decision';
++
++/**
++ * The product row's badge. Derived from its lines' states — not from "outstanding lines", which only counts once the plan
++ * is completed — so goods not accepted on a trip that is still out read "Awaiting return", never "Resolved".
++ */
++export function productStatus(orders: TripOrder[], p: TripProductTotal): { tone: Tone; label: string; title?: string } {
++  const states = linesForProduct(orders, p).map(({ line }) => line.state);
++  const state = PRODUCT_STATE_ORDER.find((s) => states.includes(s)) ?? 'DELIVERED';
++  const n = states.filter((s) => s === state).length;
++  const { tone, label } = LINE_STATE[state];
++  const counted = n > 1 && ['INCONSISTENT', 'NOT_ATTEMPTED', 'AWAITING_RETURN', 'ON_VEHICLE'].includes(state);
++
++  return { tone, label: counted ? `${label} · ${n} lines` : label, title: state === 'ACCOUNTED' ? RESOLVED_TITLE : undefined };
+ }
+ 
+ const PRINT_CSS = `
+@@ -125,6 +147,7 @@
+       <div>Vehicle {p.vehicleRegistrationNumber} · Driver {p.driverName} · Godown {p.godownName ?? '—'}{p.godownCode ? ` (${p.godownCode})` : ''}</div>
+       <div>Trip {p.status}{p.completedAt ? ` · completed ${formatUtcAsIst(p.completedAt)}` : ''} · {TRIP_STATE[data.tripState].label} · {data.loading.label}</div>
+       <div>Printed {formatUtcAsIst(new Date().toISOString())} · read-only report, not a loading document (see Vehicle Plan Summary).</div>
++      <div>{RESOLVED_MEANING}</div>
+       <h2>Product summary</h2>
+       <table>
+         <thead><tr><th>Product</th><th>Unit</th><th className="n">Planned</th><th className="n">Delivered</th><th className="n">Not accepted</th><th className="n">Not attempted</th><th className="n">Restocked</th><th className="n">Damaged (held)</th><th className="n">Written off</th><th className="n">Pending return</th><th className="n">Planned wt (KG)</th></tr></thead>
+@@ -268,7 +291,7 @@
+       <CardHeader>
+         <CardTitle className="flex flex-wrap items-center justify-between gap-2">
+           <span className="flex items-center gap-2"><ClipboardCheck className="size-4 text-muted-foreground" /> Trip Stock Reconciliation</span>
+-          {data && <Badge tone={TRIP_STATE[data.tripState].tone}>{TRIP_STATE[data.tripState].label}</Badge>}
++          {data && <span title={data.tripState === 'ALL_ACCOUNTED' ? RESOLVED_TITLE : undefined}><Badge tone={TRIP_STATE[data.tripState].tone}>{TRIP_STATE[data.tripState].label}</Badge></span>}
+         </CardTitle>
+       </CardHeader>
+       <CardContent className="space-y-4">
+@@ -325,7 +348,7 @@
+                       {data.products.map((p) => {
+                         const key = `${p.productId}|${p.unit}`;
+                         const expanded = open.has(key);
+-                        const tone: Tone = p.outstandingLines > 0 ? 'warning' : 'success';
++                        const status = productStatus(data.orders, p);
+ 
+                         return (
+                           <React.Fragment key={key}>
+@@ -344,7 +367,8 @@
+                               <td className="px-2 py-2 text-right">{qty(p.damagedQty ?? 0, p.unit, p.unitDecimals)}</td>
+                               <td className="px-2 py-2 text-right">{qty(p.writtenOffQty, p.unit, p.unitDecimals)}</td>
+                               <td className="px-2 py-2 text-right">{qty(p.pendingReturnQty, p.unit, p.unitDecimals)}</td>
+-                              <td className="px-2 py-2"><Badge tone={tone}>{p.outstandingLines > 0 ? `${p.outstandingLines} outstanding` : 'Accounted'}</Badge>
++                              <td className="px-2 py-2"><span title={status.title}><Badge tone={status.tone}>{status.label}</Badge></span>
++                                {status.title && (p.damagedQty ?? 0) > 0 && <div className="mt-1 text-xs text-muted-foreground">{DAMAGED_HELD_NOTE}</div>}
+                                 {p.cancelledOrderQty > 0 && <div className="mt-1 text-xs text-muted-foreground">{formatQty(p.cancelledOrderQty, p.unitDecimals)} {p.unit} on cancelled orders</div>}
+                               </td>
+                             </tr>
+@@ -367,7 +391,7 @@
+                                 <td className="px-2 py-2 text-right">{qty(line.damagedQty ?? 0, line.unit, line.unitDecimals)}</td>
+                                 <td className="px-2 py-2 text-right">{qty(line.writtenOffQty, line.unit, line.unitDecimals)}</td>
+                                 <td className="px-2 py-2 text-right">{qty(line.pendingReturnQty, line.unit, line.unitDecimals)}</td>
+-                                <td className="px-2 py-2"><Badge tone={LINE_STATE[line.state].tone}>{LINE_STATE[line.state].label}</Badge>
++                                <td className="px-2 py-2"><span title={line.state === 'ACCOUNTED' ? RESOLVED_TITLE : undefined}><Badge tone={LINE_STATE[line.state].tone}>{LINE_STATE[line.state].label}</Badge></span>
+                                   {line.legacyResolvedQty > 0 && <div className="mt-1 text-xs text-muted-foreground">{formatQty(line.legacyResolvedQty, line.unitDecimals)} {line.unit} resolved before return records existed</div>}
+                                 </td>
+                               </tr>
+@@ -393,7 +417,9 @@
+                       <div key={key} className="rounded-md border border-border p-3">
+                         <div className="flex items-start justify-between gap-2">
+                           <div><p className="font-medium">{p.productName}</p><p className="text-xs text-muted-foreground">{p.sku} · {p.unit} · planned {formatNumber(p.plannedWeightKg, 3)} KG</p></div>
+-                          <Badge tone={p.outstandingLines > 0 ? 'warning' : 'success'}>{p.outstandingLines > 0 ? `${p.outstandingLines} outstanding` : 'Accounted'}</Badge>
++                          {(() => { const status = productStatus(data.orders, p); return (
++                            <div className="max-w-[9.5rem] shrink-0 text-right"><span title={status.title}><Badge tone={status.tone}>{status.label}</Badge></span>
++                              {status.title && (p.damagedQty ?? 0) > 0 && <p className="mt-1 text-xs text-muted-foreground">{DAMAGED_HELD_NOTE}</p>}</div>); })()}
+                         </div>
+                         <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+                           {rows.map(([label, value]) => (
+@@ -405,7 +431,7 @@
+                         </button>
+                         {open.has(key) && linesForProduct(data.orders, p).map(({ order, line }) => (
+                           <div key={`${order.orderId}-${line.orderItemId}`} className="mt-2 border-t border-border pt-2 text-xs">
+-                            <p><span className="font-mono">{order.orderNumber}</span> · {order.retailerName} (stop {order.stopSequence}) <Badge tone={LINE_STATE[line.state].tone}>{LINE_STATE[line.state].label}</Badge></p>
++                            <p><span className="font-mono">{order.orderNumber}</span> · {order.retailerName} (stop {order.stopSequence}) <span title={line.state === 'ACCOUNTED' ? RESOLVED_TITLE : undefined}><Badge tone={LINE_STATE[line.state].tone}>{LINE_STATE[line.state].label}</Badge></span></p>
+                             <p className="text-muted-foreground">Planned {formatQty(line.plannedQty, line.unitDecimals)} · delivered {formatQty(line.deliveredQty, line.unitDecimals)} · pending {formatQty(line.pendingReturnQty, line.unitDecimals)} · not attempted {formatQty((line.expectedNotAttemptedQty ?? 0) + line.notAttemptedQty, line.unitDecimals)} {line.unit}
+                               {(line.expectedNotAttemptedQty ?? 0) > 0 && ' (recorded at completion)'}{line.notAttemptedQty > 0 && ' (no return record)'}</p>
+                             <div className="mt-1"><AttemptList attempts={order.attempts} orderItemId={line.orderItemId} /></div>

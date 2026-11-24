@@ -18,6 +18,7 @@
  */
 
 require __DIR__ . '/test_vehicle_plan_release_bootstrap.php';
+require_once __DIR__ . '/test_p28b_receive_helper.php';
 
 use App\Core\Auth;
 use App\Core\Database;
@@ -103,6 +104,7 @@ function rvdReleasedFixture(string $suffix, string $qty = '10.000', string $deli
 
     drcSetAdmin();
     rfrCompletePlan($dispatch['planId']);
+    p28bMarkCompletedBeforeGoLive($dispatch['planId']); // P28b: this suite tests the legacy (pre-go-live) untouched-remainder path
     VehiclePlanService::releaseForReplan($dispatch['planId'], $fixture['orderId'], 'Test release for 7E3E2 fixture', Uuid::v4());
 
     return [
@@ -445,6 +447,7 @@ check('L. repeated redispatch chain (A -> B -> C) -- only Plan A ever deducts st
     drcDeliverAttempt($dispatchA['planId'], $fixture['orderId'], [$fixture['itemIds']['L1'] => ['delivered' => '6.000', 'rejected' => '0.000']]);
     drcSetAdmin();
     rfrCompletePlan($dispatchA['planId']);
+    p28bMarkCompletedBeforeGoLive($dispatchA['planId']); // P28b: this suite tests the legacy (pre-go-live) untouched-remainder path
     VehiclePlanService::releaseForReplan($dispatchA['planId'], $fixture['orderId'], 'chain step 1', Uuid::v4());
 
     $stockAfterA = rvdProductStock($productId);
@@ -466,6 +469,7 @@ check('L. repeated redispatch chain (A -> B -> C) -- only Plan A ever deducts st
     ]);
     drcSetAdmin();
     VehiclePlanService::complete($planB['id'], true, 'chain step 2 closing with remainder');
+    p28bMarkCompletedBeforeGoLive($planB['id']); // P28b: this suite tests the legacy (pre-go-live) untouched-remainder path
     VehiclePlanService::releaseForReplan($planB['id'], $fixture['orderId'], 'chain step 2', Uuid::v4());
 
     // Plan C: redispatch(2).

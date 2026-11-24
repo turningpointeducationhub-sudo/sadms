@@ -1,0 +1,55 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P32_today_bookings_cards/tree/apps/web/src/components/assistant/AskSadms.tsx	2026-10-07 22:45:52
++++ src/components/assistant/AskSadms.tsx	2026-10-25 18:51:44
+@@ -5,6 +5,7 @@
+ import { Badge, Button, Spinner } from '@/components/ui';
+ import { apiGet, apiPatch, apiPost, parseApiError } from '@/lib/api';
+ import { type AssistantLang, LANG_LABELS, T, istTime, routeLabel } from '@/lib/assistantI18n';
++import { useT } from '@/i18n';
+ import { cn } from '@/lib/utils';
+ 
+ /**
+@@ -66,36 +67,40 @@
+ 
+ /** Header entry. `desktopOnly` (Admin/SE): below lg their entry is the bottom-bar half instead (header full at 360 px). */
+ export function AskSadmsButton({ onClick, open, desktopOnly }: { onClick: () => void; open: boolean; desktopOnly?: boolean }) {
++  const t = useT();
++
+   return (
+     <Button
+       variant={open ? 'secondary' : 'ghost'}
+       size="sm"
+       className={cn('h-9 gap-1.5 px-2 sm:px-3', desktopOnly && 'hidden lg:inline-flex')}
+       onClick={onClick}
+-      aria-label="SADMS Help Assistant"
++      aria-label={t('help.assistant')}
+       aria-expanded={open}
+       data-testid="ask-sadms-open"
+     >
+       <LifeBuoy className="size-5" />
+-      <span className="hidden sm:inline">Help</span>
++      <span className="hidden sm:inline">{t('help.label')}</span>
+     </Button>
+   );
+ }
+ 
+ /** Admin/SE phones and tablets: the right half of the persistent bottom bar. */
+ export function AskSadmsBarButton({ onClick, open }: { onClick: () => void; open: boolean }) {
++  const t = useT();
++
+   return (
+     <button
+       type="button"
+       onClick={onClick}
+       aria-expanded={open}
+-      aria-label="SADMS Help Assistant"
++      aria-label={t('help.assistant')}
+       className={cn('flex h-14 flex-1 items-center justify-center gap-2 text-sm font-medium transition-colors active:bg-accent',
+         open ? 'text-primary' : 'text-muted-foreground hover:text-foreground')}
+       data-testid="ask-sadms-open-bar"
+     >
+       <LifeBuoy className="size-5 shrink-0" />
+-      Help
++      {t('help.label')}
+     </button>
+   );
+ }

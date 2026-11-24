@@ -3,6 +3,7 @@ import {
 } from 'lucide-react';
 import * as React from 'react';
 import { Button } from '@/components/ui';
+import { useT } from '@/i18n';
 import { api, resolveImageUrl } from '@/lib/api';
 
 /**
@@ -130,6 +131,7 @@ export function ImageUpload({
   /** Which camera `capture` should hint at. Ignored unless enableCamera. */
   cameraFacing?: 'environment' | 'user';
 }) {
+  const t = useT();
   const inputRef = React.useRef<HTMLInputElement>(null);
   const cameraInputRef = React.useRef<HTMLInputElement>(null);
   const [busy, setBusy] = React.useState(false);
@@ -156,7 +158,7 @@ export function ImageUpload({
          * to reject.
          */
         if (upload.size > MAX_IMAGE_BYTES) {
-          setError(`That image is ${formatBytes(upload.size)}. The limit is 5 MB.`);
+          setError(t('img.tooLarge', { size: formatBytes(upload.size) }));
 
           return;
         }
@@ -176,12 +178,12 @@ export function ImageUpload({
           response?: { data?: { error?: { message?: string; details?: Record<string, string[]> } } };
         }).response?.data?.error;
 
-        setError(detail?.details?.file?.[0] ?? detail?.message ?? 'That image could not be uploaded.');
+        setError(detail?.details?.file?.[0] ?? detail?.message ?? t('img.failed'));
       } finally {
         setBusy(false);
       }
     },
-    [onChange],
+    [onChange, t],
   );
 
   const pick = (files: FileList | null) => {
@@ -270,7 +272,7 @@ export function ImageUpload({
                 onClick={() => cameraInputRef.current?.click()}
               >
                 {busy ? <Loader2 className="animate-spin" /> : <Camera />}
-                Take Photo
+                {t('img.takePhoto')}
               </Button>
             )}
 
@@ -283,18 +285,18 @@ export function ImageUpload({
             >
               {!enableCamera && (busy ? <Loader2 className="animate-spin" /> : <Upload />)}
               {enableCamera
-                ? 'Choose from Gallery'
+                ? t('img.gallery')
                 : busy
-                  ? 'Uploading…'
+                  ? t('img.uploading')
                   : value
-                    ? 'Replace image'
-                    : 'Choose image'}
+                    ? t('img.replace')
+                    : t('img.choose')}
             </Button>
 
             {value && !busy && (
               <Button type="button" variant="ghost" size="sm" onClick={clear} disabled={disabled}>
                 <X />
-                Remove
+                {t('img.remove')}
               </Button>
             )}
           </div>
@@ -302,8 +304,8 @@ export function ImageUpload({
           <p className="mt-1.5 text-xs text-muted-foreground">
             {caption
               ?? (busy
-                ? 'Uploading…'
-                : 'JPEG, PNG, WebP, GIF, AVIF, HEIC, BMP or TIFF · up to 5 MB · or drop a file here')}
+                ? t('img.uploading')
+                : t('img.formats'))}
           </p>
         </div>
       </div>

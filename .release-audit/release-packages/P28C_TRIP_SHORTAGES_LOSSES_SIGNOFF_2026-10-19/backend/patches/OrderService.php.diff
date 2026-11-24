@@ -1,0 +1,21 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28b1_trip_product_status_label/tree/apps/api-php/src/Domain/OrderService.php	2026-10-14 18:05:10
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28c_shortage_loss_signoff/tree/apps/api-php/src/Domain/OrderService.php	2026-10-20 11:18:52
+@@ -75,6 +75,18 @@
+             $interState = Gst::isInterState($tenant['state_code'], $deliveryState);
+ 
+             $lines = [];
++
++            // P28c (D-2) — lock the ordered products' rows, in id order, before measuring availability. A trip
++            // reconciliation correction that reduces stock holds the same row lock from its availability check to its
++            // commit, so the two serialise: whichever commits first is seen by the other's check, and an order is never
++            // accepted against stock a correction is removing (nor a correction allowed to remove stock an order in
++            // flight has just been promised). Id order keeps two orders for the same products from deadlocking.
++            $lockIds = array_values(array_unique(array_map(static fn ($i): string => (string) ($i['productId'] ?? ''), $items)));
++            sort($lockIds, SORT_STRING);
++            Database::select(
++                'SELECT id FROM products WHERE tenant_id = ? AND id IN (' . implode(',', array_fill(0, count($lockIds), '?')) . ') ORDER BY id FOR UPDATE',
++                array_merge([$tenantId], $lockIds)
++            );
+ 
+             foreach ($items as $item) {
+                 $product = Database::selectOne(

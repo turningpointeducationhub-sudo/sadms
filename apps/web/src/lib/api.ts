@@ -1,5 +1,7 @@
 import type { ApiResponse, AuthUser, PaginationMeta } from '@sfa/shared';
 import axios, { AxiosError, type AxiosInstance, type InternalAxiosRequestConfig } from 'axios';
+import { translate } from '@/i18n';
+import { localizeServerDetails, localizeServerMessage } from '@/i18n/serverMessages';
 
 /**
  * HTTP client.
@@ -150,9 +152,39 @@ api.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
   return config;
 });
 
+/**
+ * P29b — whether this server has said it recognises submission keys (header `X-SADMS-Submission-Keys: 1`, sent by the
+ * retailer list/options and the order/retailer create endpoints). Only then may a failed save say "tapping again is safe".
+ * Held for this page load only: after a reload the first list request establishes it again, so a server rolled back to a
+ * version without the protection is never described as having it.
+ */
+let submissionKeysConfirmed = false;
+
+export function serverConfirmsSubmissionKeys(): boolean {
+  return submissionKeysConfirmed;
+}
+
+/** Test hook: forget the confirmation (as after a page reload). */
+export function resetSubmissionKeySupport(): void {
+  submissionKeysConfirmed = false;
+}
+
+/** Reads the capability header from a response's headers (AxiosHeaders or a plain object). */
+export function noteCapabilities(headers: unknown): void {
+  const h = headers as { get?: (k: string) => unknown; [k: string]: unknown } | undefined;
+  const value = typeof h?.get === 'function' ? h.get('x-sadms-submission-keys') : h?.['x-sadms-submission-keys'];
+  if (value === '1' || value === 1) submissionKeysConfirmed = true;
+}
+
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    noteCapabilities(response.headers);
+
+    return response;
+  },
   async (error: AxiosError<{ error?: { code: string; message: string } }>) => {
+    noteCapabilities(error.response?.headers);
+
     const original = error.config as InternalAxiosRequestConfig & { _retried?: boolean };
 
     if (error.response?.status === 401 && original && !original._retried && !isAuthUrl(original.url)) {
@@ -237,7 +269,7 @@ export class ApiError extends Error {
 /** Normalises anything thrown by axios into a message plus field errors. */
 export function parseApiError(error: unknown): { message: string; details?: Record<string, string[]> } {
   if (error instanceof ApiError) {
-    return { message: error.message, details: error.details };
+    return { message: localizeServerMessage(error.message), details: localizeServerDetails(error.details) };
   }
 
   if (axios.isAxiosError(error)) {
@@ -246,19 +278,61 @@ export function parseApiError(error: unknown): { message: string; details?: Reco
       | undefined;
 
     if (payload?.error) {
-      return { message: payload.error.message ?? 'Request failed.', details: payload.error.details };
+      return {
+        message: payload.error.message ? localizeServerMessage(payload.error.message) : translate('api.requestFailed'),
+        details: localizeServerDetails(payload.error.details),
+      };
     }
 
     if (error.code === 'ECONNABORTED') {
-      return { message: 'The request timed out. Please try again.' };
+      return { message: translate('api.timeout') };
     }
 
     if (!error.response) {
-      return { message: 'Cannot reach the server. Check your connection.' };
+      return { message: translate('api.noConnection') };
     }
   }
 
-  return { message: error instanceof Error ? error.message : 'Something went wrong.' };
+  return { message: error instanceof Error ? error.message : translate('common.somethingWrong') };
+}
+
+/** The API's error code (e.g. `SUBMISSION_KEY_REUSED`), when the server answered with one. */
+export function apiErrorCode(error: unknown): string | undefined {
+  if (error instanceof ApiError) return error.code;
+  if (axios.isAxiosError(error)) {
+    return (error.response?.data as { error?: { code?: string } } | undefined)?.error?.code;
+  }
+
+  return undefined;
+}
+
+/**
+ * P29b — the message for a failed save from a form that sends a submission key (lib/submissionKey.ts).
+ *
+ * A refusal the person can act on — session expired, not permitted, a field to correct, out of stock — keeps the
+ * server's own words. A lost or failed answer (no connection, timeout, server error) is different: the save may or
+ * may not have happened, so the message says exactly that, and — only when this server has confirmed the protection —
+ * that tapping again is safe: the server answers a repeat of a saved submission with the saved record.
+ */
+export function submitErrorMessage(error: unknown, retryLabel: string, listName: string): string {
+  if (axios.isAxiosError(error)) {
+    const status = error.response?.status;
+
+    if (!error.response || error.code === 'ECONNABORTED' || (status !== undefined && status >= 500)) {
+      const cause = error.code === 'ECONNABORTED'
+        ? translate('api.causeSlow')
+        : !error.response
+          ? translate('api.causeOffline')
+          : translate('api.causeServer');
+
+      // "Safe to tap again" only when this server has confirmed it recognises submission keys (see above).
+      return serverConfirmsSubmissionKeys()
+        ? translate('api.uncertainSafe', { cause, button: retryLabel })
+        : translate('api.uncertainCheck', { cause, list: listName });
+    }
+  }
+
+  return parseApiError(error).message;
 }
 
 /**

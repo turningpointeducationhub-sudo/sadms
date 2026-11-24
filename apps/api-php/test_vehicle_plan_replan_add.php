@@ -25,6 +25,7 @@
  */
 
 require __DIR__ . '/test_vehicle_plan_release_bootstrap.php';
+require_once __DIR__ . '/test_p28b_receive_helper.php';
 require __DIR__ . '/src/Support/ImageType.php';
 require __DIR__ . '/src/Support/PodImageProcessor.php';
 
@@ -207,6 +208,7 @@ function rpaReleasedFixture(string $suffix, string $qty = '10.000', string $deli
 
     drcSetAdmin();
     rfrCompletePlan($dispatch['planId']);
+    p28bReceiveExpectedReturns($dispatch['planId']); // P28b, D2: receive never-attempted goods before re-planning
     VehiclePlanService::releaseForReplan($dispatch['planId'], $fixture['orderId'], 'Test release for 7E3D fixture', Uuid::v4());
 
     return [
@@ -311,15 +313,14 @@ $today = date('Y-m-d');
 // ELIGIBILITY  (A-L)
 // =====================================================================
 
-check('A. APPROVED first-time order still eligible', function () use ($today) {
+check('A. APPROVED (not packed yet) first-time order is not eligible (P35), in either list', function () use ($today) {
     drcSeedBase();
     drcSetAdmin();
     $fixture = drcSeedOrderWithItems('a01', [['productName' => 'A1', 'quantity' => '5.000', 'weightPerUnit' => '1.000']]);
     Database::update('orders', ['status' => 'APPROVED', 'order_date' => "$today 10:00:00"], 'id = :id', ['id' => $fixture['orderId']]);
 
-    $row = rpaEligibleRow([], $fixture['orderId']);
-    assertTrue($row !== null, 'APPROVED order appears in eligible-orders');
-    assertSame(null, $row['previousPlanNumber'], 'no previous plan for a first-time row');
+    assertTrue(rpaEligibleRow([], $fixture['orderId']) === null, 'APPROVED order not in the ready list');
+    assertTrue(rpaEligibleRow(['mode' => 'replan'], $fixture['orderId']) === null, 'APPROVED order not in the re-plan list');
 });
 
 check('B. PACKED first-time order still eligible', function () use ($today) {
@@ -330,6 +331,7 @@ check('B. PACKED first-time order still eligible', function () use ($today) {
 
     $row = rpaEligibleRow([], $fixture['orderId']);
     assertTrue($row !== null, 'PACKED order appears in eligible-orders');
+    assertSame(null, $row['previousPlanNumber'], 'no previous plan for a first-time row');
 });
 
 check('C. unreleased OUT_FOR_DELIVERY order excluded', function () use ($today) {
@@ -346,7 +348,7 @@ check('C. unreleased OUT_FOR_DELIVERY order excluded', function () use ($today) 
     $orderStatus = Database::selectOne('SELECT status FROM orders WHERE id = :id', ['id' => $fixture['orderId']]);
     assertSame('OUT_FOR_DELIVERY', $orderStatus['status'], 'sanity: genuinely OUT_FOR_DELIVERY');
 
-    $row = rpaEligibleRow(['from' => $today], $fixture['orderId']);
+    $row = rpaEligibleRow(['from' => $today, 'mode' => 'replan'], $fixture['orderId']);
     assertTrue($row === null, 'unreleased OUT_FOR_DELIVERY order must not appear as eligible');
 
     assertConflict(function () use ($fixture) {
@@ -360,7 +362,7 @@ check('D. released OUT_FOR_DELIVERY, remaining > 0 -- included, planning fields 
     $f = rpaReleasedFixture('d01', '10.000', '6.000');
     Database::update('orders', ['order_date' => "$today 10:00:00"], 'id = :id', ['id' => $f['orderId']]);
 
-    $row = rpaEligibleRow([], $f['orderId']);
+    $row = rpaEligibleRow(['mode' => 'replan'], $f['orderId']);
     assertTrue($row !== null, 'released OUT_FOR_DELIVERY order with remaining > 0 is eligible');
     assertSame(4.0, (float) $row['remainingQuantity'], 'remaining quantity = 10 - 6');
     assertSame(8.0, (float) $row['remainingWeightKg'], 'remaining weight = (10-6) * 2.000');
@@ -378,7 +380,7 @@ check('E. released, remaining later drops to 0 (post-release closure) -- exclude
     // pagination decision explicitly anticipates.
     drcSeedClosure($f['orderId'], $f['itemId'], '4.000');
 
-    $row = rpaEligibleRow([], $f['orderId']);
+    $row = rpaEligibleRow(['mode' => 'replan'], $f['orderId']);
     assertTrue($row === null, 'zero-remaining released order must be filtered out, not shown as eligible');
 
     assertConflict(function () use ($f) {
@@ -396,7 +398,7 @@ check('F. inconsistent quantity state (delivered+closed > ordered) -- excluded',
     // reachable through any real write path today).
     drcSeedClosure($f['orderId'], $f['itemId'], '5.000');
 
-    $row = rpaEligibleRow([], $f['orderId']);
+    $row = rpaEligibleRow(['mode' => 'replan'], $f['orderId']);
     assertTrue($row === null, 'data-inconsistent released order must not appear as eligible');
 
     // 422, not 409 -- matches releaseForReplan()'s own existing precedent
@@ -419,7 +421,7 @@ check('G. released but active elsewhere -- excluded from eligible results and ad
     $planB = vpoiCreatePlan();
     VehiclePlanService::addOrder($planB['id'], $f['orderId']);
 
-    $row = rpaEligibleRow([], $f['orderId']);
+    $row = rpaEligibleRow(['mode' => 'replan'], $f['orderId']);
     assertTrue($row === null, 'already-active-elsewhere order excluded from eligible results');
 
     assertConflict(function () use ($f) {
@@ -434,7 +436,7 @@ check('H. DELIVERED order excluded from eligible results', function () use ($tod
     $fixture = drcSeedOrderWithItems('h01', [['productName' => 'H1', 'quantity' => '5.000', 'weightPerUnit' => '1.000']]);
     Database::update('orders', ['status' => 'DELIVERED', 'order_date' => "$today 10:00:00"], 'id = :id', ['id' => $fixture['orderId']]);
 
-    $row = rpaEligibleRow([], $fixture['orderId']);
+    $row = rpaEligibleRow(['mode' => 'replan'], $fixture['orderId']);
     assertTrue($row === null, 'DELIVERED order never eligible');
 });
 
@@ -450,6 +452,7 @@ check('I. previousPlanNumber resolves the most recently released membership, det
     drcDeliverAttempt($dispatchA['planId'], $fixture['orderId'], [$itemId => ['delivered' => '3.000', 'rejected' => '0.000']]);
     drcSetAdmin();
     rfrCompletePlan($dispatchA['planId']);
+    p28bReceiveExpectedReturns($dispatchA['planId']); // P28b, D2: receive never-attempted goods before re-planning
     VehiclePlanService::releaseForReplan($dispatchA['planId'], $fixture['orderId'], 'first release', Uuid::v4());
     $planANumber = Database::selectOne('SELECT plan_number FROM vehicle_plans WHERE id = :id', ['id' => $dispatchA['planId']])['plan_number'];
 
@@ -481,11 +484,12 @@ check('I. previousPlanNumber resolves the most recently released membership, det
     ]);
     drcSetAdmin();
     VehiclePlanService::complete($planB, true, 'closing with remainder');
+    p28bReceiveExpectedReturns($planB); // P28b, D2: receive never-attempted goods before re-planning
     VehiclePlanService::releaseForReplan($planB, $fixture['orderId'], 'second, most recent release', Uuid::v4());
     $planBNumber = Database::selectOne('SELECT plan_number FROM vehicle_plans WHERE id = :id', ['id' => $planB])['plan_number'];
 
     Database::update('orders', ['order_date' => "$today 10:00:00"], 'id = :id', ['id' => $fixture['orderId']]);
-    $row = rpaEligibleRow([], $fixture['orderId']);
+    $row = rpaEligibleRow(['mode' => 'replan'], $fixture['orderId']);
     assertTrue($row !== null, 'sanity: still eligible (remaining 5 left)');
     assertSame($planBNumber, $row['previousPlanNumber'], 'previousPlanNumber resolves to the MOST RECENTLY released plan (B), not the first (A)');
     assertTrue($planANumber !== $planBNumber, 'sanity: two genuinely different plan numbers');
@@ -498,6 +502,10 @@ check('J. tenant isolation -- a Tenant B released order never appears in a Tenan
     Database::update('orders', ['status' => 'PACKED', 'order_date' => "$today 10:00:00"], 'id = :id', ['id' => $fixture['orderId']]);
 
     $resA = rpaHttp('GET', '/vehicle-plans/eligible-orders?perPage=100', 'SUPER_ADMIN', D6A_TENANT_A);
+    $resReplanA = rpaHttp('GET', '/vehicle-plans/eligible-orders?perPage=100&mode=replan', 'SUPER_ADMIN', D6A_TENANT_A);
+    foreach ($resReplanA['body']['data'] ?? [] as $row) {
+        assertTrue($row['orderId'] !== $fixture['orderId'], 'Tenant B order must never appear in a Tenant A re-plan list');
+    }
     foreach ($resA['body']['data'] ?? [] as $row) {
         assertTrue($row['orderId'] !== $fixture['orderId'], 'Tenant B order must never appear in a Tenant A eligible list');
     }
@@ -508,7 +516,7 @@ check('K. remaining qty/weight/volume are exact', function () use ($today) {
     $f = rpaReleasedFixture('k01', '9.000', '2.500');
     Database::update('orders', ['order_date' => "$today 10:00:00"], 'id = :id', ['id' => $f['orderId']]);
 
-    $row = rpaEligibleRow([], $f['orderId']);
+    $row = rpaEligibleRow(['mode' => 'replan'], $f['orderId']);
     // Remaining qty = 9 - 2.5 = 6.5; weight = 6.5*2.000=13; volume = 6.5*1.000=6.5.
     assertSame(6.5, (float) $row['remainingQuantity'], 'exact remaining quantity');
     assertSame(13.0, (float) $row['remainingWeightKg'], 'exact remaining weight');
@@ -519,7 +527,7 @@ check('L. eligibleOrders() query count stays fixed, independent of row count/rep
     drcSeedBase();
     drcSetAdmin();
     $fixture = drcSeedOrderWithItems('l01', [['productName' => 'L1', 'quantity' => '3.000', 'weightPerUnit' => '1.000']]);
-    Database::update('orders', ['status' => 'APPROVED', 'order_date' => "$today 10:00:00"], 'id = :id', ['id' => $fixture['orderId']]);
+    Database::update('orders', ['status' => 'PACKED', 'order_date' => "$today 10:00:00"], 'id = :id', ['id' => $fixture['orderId']]);
     $before1 = rpaQuestions();
     rpaEligible([]);
     $delta1 = rpaQuestions() - $before1;
@@ -530,7 +538,7 @@ check('L. eligibleOrders() query count stays fixed, independent of row count/rep
     }
     Database::run("UPDATE orders SET order_date = '$today 10:00:00' WHERE tenant_id = '" . D6A_TENANT_A . "'");
     $before5 = rpaQuestions();
-    rpaEligible([]);
+    rpaEligible(['mode' => 'replan']); // P35: re-plan rows have their own list
     $delta5 = rpaQuestions() - $before5;
 
     assertTrue(
@@ -547,7 +555,7 @@ check('M. first-time add is byte-identical to pre-7E3D behavior', function () {
     drcSeedBase();
     drcSetAdmin();
     $fixture = drcSeedOrderWithItems('m01', [['productName' => 'M1', 'quantity' => '5.000', 'weightPerUnit' => '1.000']]);
-    Database::update('orders', ['status' => 'APPROVED'], 'id = :id', ['id' => $fixture['orderId']]);
+    Database::update('orders', ['status' => 'PACKED'], 'id = :id', ['id' => $fixture['orderId']]);
 
     $plan = vpoiCreatePlan();
     VehiclePlanService::addOrder($plan['id'], $fixture['orderId']);
@@ -635,6 +643,7 @@ check('S. zero-remaining items omitted from Plan B snapshot', function () {
     ]);
     drcSetAdmin();
     rfrCompletePlan($dispatch['planId']);
+    p28bReceiveExpectedReturns($dispatch['planId']); // P28b, D2: receive never-attempted goods before re-planning
     VehiclePlanService::releaseForReplan($dispatch['planId'], $fixture['orderId'], 'test', Uuid::v4());
 
     $planB = vpoiCreatePlan();
@@ -718,6 +727,7 @@ check('X. legacy released Plan A (no old snapshot) can still authorize a new Pla
     drcDeliverAttempt($legacy['planId'], $fixture['orderId'], [$fixture['itemIds']['X1'] => ['delivered' => '3.000', 'rejected' => '0.000']]);
     drcSetAdmin();
     rfrCompletePlan($legacy['planId']);
+    p28bReceiveExpectedReturns($legacy['planId']); // P28b, D2: receive never-attempted goods before re-planning
     VehiclePlanService::releaseForReplan($legacy['planId'], $fixture['orderId'], 'legacy release', Uuid::v4());
 
     $snapshotCount = (int) Database::scalar('SELECT COUNT(*) FROM vehicle_plan_order_items WHERE vehicle_plan_order_id = :m', ['m' => $legacy['membershipId']]);
@@ -825,7 +835,7 @@ check('AQ. a normal first-time plan can still transition to PLANNED exactly as b
     drcSeedBase();
     drcSetAdmin();
     $fixture = drcSeedOrderWithItems('aq01', [['productName' => 'AQ1', 'quantity' => '5.000', 'weightPerUnit' => '1.000']]);
-    Database::update('orders', ['status' => 'APPROVED'], 'id = :id', ['id' => $fixture['orderId']]);
+    Database::update('orders', ['status' => 'PACKED'], 'id = :id', ['id' => $fixture['orderId']]);
 
     $plan = vpoiCreatePlan();
     VehiclePlanService::addOrder($plan['id'], $fixture['orderId']);

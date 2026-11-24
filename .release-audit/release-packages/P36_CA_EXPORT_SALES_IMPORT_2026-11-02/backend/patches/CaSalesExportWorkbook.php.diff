@@ -1,0 +1,68 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/release-packages/P36_CA_EXPORT_SALES_IMPORT_2026-11-02/backend/baseline/src/Domain/CaSalesExportWorkbook.php	2026-11-02 11:15:07
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/release-packages/P36_CA_EXPORT_SALES_IMPORT_2026-11-02/backend/files/src/Domain/CaSalesExportWorkbook.php	2026-11-02 11:15:07
+@@ -10,18 +10,17 @@
+ use PhpOffice\PhpSpreadsheet\Spreadsheet;
+ use PhpOffice\PhpSpreadsheet\Style\Alignment;
+ use PhpOffice\PhpSpreadsheet\Style\Border;
+-use PhpOffice\PhpSpreadsheet\Style\Fill;
+ use PhpOffice\PhpSpreadsheet\Style\NumberFormat;
+ use PhpOffice\PhpSpreadsheet\Style\Style;
+ use PhpOffice\PhpSpreadsheet\Worksheet\PageSetup;
+ use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+ 
+ /**
+- * The CA / Tally import workbook, laid out and formatted like the client's final sheet: one worksheet "Sheet 1",
+- * row 1 = the sheet's empty (grey, bordered) first row, row 2 = the profile's headers, row 3 onward = one row per
+- * invoice line. Widths, row heights, fonts, borders, alignment and print setup are the sheet's (CaSalesExportProfile::TEMPLATE_*).
+- * Nothing else — no "Table 1" title, sample data, totals footer or spare rows. Validation messages and batch metadata
+- * stay in the application, never in this sheet.
++ * The CA / Tally import workbook in the CA's SALES IMPORT layout: one worksheet, row 1 = the profile's 44 headers in
++ * template order (the 9 unnamed columns AJ..AR have a styled header cell with no value), row 2 onward = one row per
++ * invoice line, every column A..AR present on every row. Widths, row heights, fonts, borders, alignment and print setup
++ * come from CaSalesExportProfile::TEMPLATE_*. Nothing else — no sample data, separator row, column-number row, totals
++ * footer or spare rows. Validation messages and batch metadata stay in the application, never in this sheet.
+  *
+  * Cell types are explicit: names, addresses, GSTIN, invoice number, unit and the invoice date are TEXT cells;
+  * amounts, rates and quantities are NUMERIC cells in "General" format, as in the sheet; PIN, GST state code and HSN
+@@ -45,7 +44,7 @@
+         $sheet = $spreadsheet->getActiveSheet();
+         $sheet->setTitle(CaSalesExportProfile::SHEET_NAME);
+         $sheet->setShowGridlines(false);
+-        $sheet->freezePane('B2'); // as in the sheet: its first row and column A stay in view
++        $sheet->freezePane('B2'); // the header row and column A stay in view
+         $page = CaSalesExportProfile::TEMPLATE_PAGE;
+         $m = $page['margins'];
+         $sheet->getPageMargins()->setLeft($m['left'])->setRight($m['right'])->setTop($m['top'])->setBottom($m['bottom'])->setHeader($m['header'])->setFooter($m['footer']);
+@@ -57,14 +56,15 @@
+         $xf = self::styles($spreadsheet);
+         $headerRow = CaSalesExportProfile::HEADER_ROW;
+         $heights = CaSalesExportProfile::TEMPLATE_HEIGHTS;
+-        $sheet->getRowDimension($headerRow - 1)->setRowHeight($heights['empty']);
+         $sheet->getRowDimension($headerRow)->setRowHeight($heights['header']);
+ 
+         foreach ($columns as $c => $column) {
+             $letter = Coordinate::stringFromColumnIndex($c + 1);
+-            $sheet->getColumnDimension($letter)->setWidth(CaSalesExportProfile::TEMPLATE_WIDTHS[$letter] ?? CaSalesExportProfile::TEMPLATE_DEFAULT_WIDTH);
+-            $sheet->getCell([$c + 1, $headerRow - 1])->setXfIndex($xf['empty']);
+-            $sheet->getCell([$c + 1, $headerRow])->setValueExplicit($column['header'], DataType::TYPE_STRING)->setXfIndex($xf['header' . self::edge($c)]);
++            $sheet->getColumnDimension($letter)->setWidth(CaSalesExportProfile::TEMPLATE_WIDTHS[$column['key']] ?? CaSalesExportProfile::TEMPLATE_DEFAULT_WIDTH);
++            $cell = $sheet->getCell([$c + 1, $headerRow])->setXfIndex($xf['header' . self::edge($c)]);
++            if ($column['header'] !== '') {
++                $cell->setValueExplicit($column['header'], DataType::TYPE_STRING);
++            } // an unnamed template column keeps its styled header cell with no value — never an invented label or a space
+         }
+ 
+         $r = $headerRow + 1;
+@@ -135,10 +135,8 @@
+         $asText = ['numberFormat' => ['formatCode' => NumberFormat::FORMAT_TEXT]];
+         $general = ['numberFormat' => ['formatCode' => NumberFormat::FORMAT_GENERAL]];
+ 
+-        // Row 1: the sheet's empty first row.
+-        $defs = ['empty' => $font($sheetFont, $sheetSize, true, 'text') + ['fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['argb' => $c['empty_fill']]],
+-            'alignment' => ['vertical' => Alignment::VERTICAL_TOP, 'wrapText' => true]] + $borders('grid', 'grid', 'grid', 'dark')];
+-        // Row 2: headers.
++        // Row 1: headers.
++        $defs = [];
+         $header = $font($cellFont, $cellSize, true, 'header_text') + $asText + ['alignment' => ['horizontal' => Alignment::HORIZONTAL_LEFT] + $bottomWrap];
+         $defs['headerA'] = $header + $borders('grid', 'dark', 'dark', 'grid');
+         $defs['headerB'] = $header + $borders('dark', 'grid', 'dark', 'grid');

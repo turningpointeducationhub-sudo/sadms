@@ -1,0 +1,16 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/release-packages/P35_VEHICLE_PLAN_READINESS_2026-10-29/backend/baseline/src/Http/Controllers/OrderController.php	2026-10-29 14:02:14
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/release-packages/P35_VEHICLE_PLAN_READINESS_2026-10-29/backend/files/src/Http/Controllers/OrderController.php	2026-10-29 14:02:14
+@@ -222,6 +222,13 @@
+                 $allowed = array_values(array_diff($allowed, [$to]));
+             }
+         }
++        // P35 — while this order's company dispatches only through a vehicle plan, the generic Dispatched button is not
++        // offered (the server refuses it); the screen points to vehicle planning instead.
++        $presented['vehiclePlanRequired'] = false;
++        if (in_array('DISPATCHED', $allowed, true) && OrderService::vehiclePlanRequired(Auth::tenantId())) {
++            $allowed = array_values(array_diff($allowed, ['DISPATCHED']));
++            $presented['vehiclePlanRequired'] = true;
++        }
+         $presented['allowedTransitions'] = $allowed;
+         $presented['items'] = array_map([$this, 'camel'], $order['items']);
+         // The timeline reads `entry.changedBy.name`, so the joined name has to

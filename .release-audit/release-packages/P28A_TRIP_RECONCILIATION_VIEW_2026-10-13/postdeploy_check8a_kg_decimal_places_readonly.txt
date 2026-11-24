@@ -1,0 +1,7 @@
+# read-only, sadms.shop, 2026-10-17T17:10:03Z
+units rows with code KG (code, decimal_places, is_active, deleted):
+  KG decimal_places=2 active=1 deleted=0
+SO/2026-27/01724 lines (unit_code, effective decimals as the dialog computes: MIN over non-deleted units of the tenant):
+   भगर (BHAGAR): unit KG effective decimals 2
+  Khobara anjeer: unit KG effective decimals 2
+rolled back; nothing written

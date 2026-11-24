@@ -102,12 +102,20 @@ CREATE TABLE order_items (
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE tax_rates (
+  id CHAR(36) PRIMARY KEY,
+  tenant_id CHAR(36) NOT NULL,
+  name VARCHAR(60) NOT NULL,
+  rate DECIMAL(5,2) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE products (
   id CHAR(36) PRIMARY KEY,
   tenant_id CHAR(36) NOT NULL,
   name VARCHAR(200) NOT NULL,
   retailer_price DECIMAL(14,2) NOT NULL DEFAULT 0.00,
-  tax_rate DECIMAL(5,2) NOT NULL DEFAULT 0.00
+  tax_rate DECIMAL(5,2) NOT NULL DEFAULT 0.00,
+  tax_rate_id CHAR(36) NULL -- production shape: the CURRENT master rate lives in tax_rates (2026-10-06 warning)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE audit_logs (

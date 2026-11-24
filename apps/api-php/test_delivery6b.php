@@ -12,6 +12,7 @@
  */
 
 require __DIR__ . '/test_delivery6a_bootstrap.php';
+require_once __DIR__ . '/test_p28b_receive_helper.php';
 
 use App\Core\Database;
 use App\Support\Uuid;
@@ -442,7 +443,7 @@ check('16. Delivered: creditTargets/addOutstanding fire exactly once — outstan
 
 check('17. Delivered: a CANCELLED order is rejected, no event, no transition', function (): void {
     $f = d6bFixture('d17');
-    \App\Domain\OrderService::transition($f['orderId'], 'CANCELLED', 'test cancel');
+    p28bPreGoLiveCancel($f['orderId'], 'test cancel'); // P28b: a pre-go-live cancellation (fixture)
     $resp = d6bDeliver($f, $f['orderId']);
     assertSame(409, $resp['status'], 'a cancelled order cannot be delivered');
     assertSame(0, eventCount($f['orderId'], 'DELIVERED'), 'no delivery event recorded for the rejected attempt');
@@ -663,7 +664,7 @@ check('34. OrderStatus::PERMITTED_BY_ROLE still has no DRIVER key — the generi
 
 check('35. A rejected action leaves the database exactly as it was before the attempt', function (): void {
     $f = d6bFixture('r35');
-    \App\Domain\OrderService::transition($f['orderId'], 'CANCELLED', 'pre-cancelled for this test');
+    p28bPreGoLiveCancel($f['orderId'], 'pre-cancelled for this test'); // P28b: a pre-go-live cancellation (fixture)
     $ordersBefore = (int) Database::scalar('SELECT COUNT(*) FROM orders');
     $eventsBefore = (int) Database::scalar('SELECT COUNT(*) FROM delivery_events');
     $historyBefore = historyCount($f['orderId']);

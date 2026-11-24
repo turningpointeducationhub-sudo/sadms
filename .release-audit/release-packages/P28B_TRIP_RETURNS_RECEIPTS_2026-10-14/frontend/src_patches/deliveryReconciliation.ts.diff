@@ -1,0 +1,50 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/web/src/types/deliveryReconciliation.ts	2026-10-13 15:12:52
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28b_trip_returns_receipts/tree/apps/web/src/types/deliveryReconciliation.ts	2026-10-14 16:17:33
+@@ -13,7 +13,7 @@
+ export type ReturnStatus = 'NONE' | 'PENDING_RETURN' | 'RETURN_CONFIRMED' | 'WRITTEN_OFF';
+ 
+ /** Vehicle Planning Phase 7F1/7F3 — the only two disposition values DeliveryReturnService::receiveReturn() accepts. */
+-export type ReturnDisposition = 'RESTOCK' | 'WRITTEN_OFF';
++export type ReturnDisposition = 'RESTOCK' | 'WRITTEN_OFF' | 'DAMAGED_RECEIVED';
+ 
+ /** Vehicle Planning Phase 7E3G — no single shared Vehicle Plan status type exists across domains today (driverPortal.ts's own VehiclePlanStatus is Driver-scoped); defined locally here rather than importing across an unrelated domain boundary. */
+ export type ActiveVehiclePlanStatus = 'DRAFT' | 'PLANNED' | 'DISPATCHED' | 'COMPLETED' | 'CANCELLED';
+@@ -93,7 +93,10 @@
+  */
+ export interface ReturnHistoryEntry {
+   id: string;
+-  deliveryEventItemId: string;
++  /** null for a record of a never-attempted (expected) return — P28b. */
++  deliveryEventItemId: string | null;
++  tripReturnExpectationId?: string | null;
++  receivingGodownName?: string | null;
+   orderItemId: string;
+   productId: string;
+   returnedQty: number;
+@@ -165,6 +168,10 @@
+   returnHistory: ReturnHistoryEntry[];
+   /** Vehicle Planning Phase 7F1/7F3 — always present, empty in the overwhelming common case. See ReturnDataInconsistency's own doc comment for why this is a separate array from dataInconsistencies above. */
+   returnDataInconsistencies: ReturnDataInconsistency[];
++  /** P28b — goods planned on a trip but never attempted, recorded at Complete Plan. Absent on an older backend. */
++  expectedReturns?: ExpectedReturn[];
++  /** P28b recovery mode — set while the office has paused receipts (Receive Rejected Return refuses). */
++  receiptsPausedMessage?: string | null;
+   /**
+    * Vehicle Planning Phase 7E3G — additive planning/release metadata only,
+    * never affecting deliveryProgress/resolutionState/any quantity total
+@@ -193,3 +200,15 @@
+   releasedByUserName: string | null;
+   releasedFromPlanNumber: string | null;
+ }
++
++/** P28b — an expected return: planned on a trip, never actioned, recorded when the trip was completed. */
++export interface ExpectedReturn {
++  tripReturnExpectationId: string;
++  orderItemId: string;
++  vehiclePlanId: string;
++  vehiclePlanNumber: string;
++  expectedQty: number;
++  pendingReturnQty: number;
++  recordedAt: string;
++  basis: 'PLANNED_LOADING_NOT_RECORDED';
++}

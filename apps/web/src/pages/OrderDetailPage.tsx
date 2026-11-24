@@ -1,5 +1,5 @@
 import {
-  formatCurrency, formatNumber, ORDER_PIPELINE, ORDER_STATUS_LABELS, ORDER_STATUS_TONE,
+  formatCurrency, formatNumber, ORDER_PIPELINE, ORDER_STATUS_TONE,
   type OrderStatus,
 } from '@sfa/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -23,6 +23,8 @@ import { PaymentSection } from '@/components/orders/PaymentSection';
 import { ProofOfDeliverySection } from '@/components/orders/ProofOfDeliverySection';
 import { RateChangeRequestDialog } from '@/components/orders/RateChangeRequestDialog';
 import { apiGet, apiPost, getAccessToken, parseApiError } from '@/lib/api';
+import { screenLocale, statusLabel, translate, useT } from '@/i18n';
+import { localizeServerMessage } from '@/i18n/serverMessages';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/store/auth';
 import type { PodStatus } from '@/types/podEvidence';
@@ -48,7 +50,7 @@ async function openDocument(orderId: string, document_: 'invoice' | 'purchase-or
     const payload = (await response.json().catch(() => null)) as
       | { error?: { message?: string } } | null;
 
-    toast.error(payload?.error?.message ?? 'Could not generate the document.');
+    toast.error(payload?.error?.message ?? translate('od.docFailed'));
 
     return;
   }
@@ -89,6 +91,16 @@ interface OrderDetail {
   totalVolumeLtr: number;
   totalQuantity: number;
   allowedTransitions: OrderStatus[];
+  /** P35 — true when Dispatched is not offered because orders leave only on a vehicle plan (absent from older servers). */
+  vehiclePlanRequired?: boolean;
+  /** P28b — the dispatched-order cancellation guard (null when not relevant). */
+  cancellation?: {
+    mode: 'NONE' | 'REFUSED' | 'LEGACY_CONFIRM';
+    message: string;
+    /** LEGACY_CONFIRM only: exactly what cancelling puts back into stock (the whole order, once). */
+    restoreLines?: { product: string; qty: string; unit: string }[];
+    reasonMin?: number;
+  } | null;
   retailer: { id: string; code: string; shopName: string; phone: string; gstin: string | null };
   salesExecutive: { employeeCode: string; user: { name: string } } | null;
   placedBy: { name: string };
@@ -147,6 +159,7 @@ function currentRequestFor(itemId: string, requests: RateChangeRequestRow[]): Ra
 }
 
 export function OrderDetailPage() {
+  const t = useT();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -155,6 +168,7 @@ export function OrderDetailPage() {
 
   const [cancelOpen, setCancelOpen] = React.useState(false);
   const [cancelReason, setCancelReason] = React.useState('');
+  const [physicalReturnConfirmed, setPhysicalReturnConfirmed] = React.useState(false);
   const [rateRequestItem, setRateRequestItem] = React.useState<{ id: string; productName: string; unitPrice: number } | null>(null);
 
   const order = useQuery({
@@ -174,19 +188,20 @@ export function OrderDetailPage() {
   const requestsList = rateRequests.data?.requests ?? [];
 
   const transition = useMutation({
-    mutationFn: ({ status, remarks }: { status: OrderStatus; remarks?: string }) =>
-      apiPost(`/orders/${id}/status`, { status, remarks }),
+    mutationFn: ({ status, remarks, physicalReturnConfirmed }: { status: OrderStatus; remarks?: string; physicalReturnConfirmed?: boolean }) =>
+      apiPost(`/orders/${id}/status`, physicalReturnConfirmed ? { status, remarks, physicalReturnConfirmed } : { status, remarks }),
     onSuccess: async (_data, variables) => {
-      toast.success(`Order moved to ${ORDER_STATUS_LABELS[variables.status].toLowerCase()}.`);
+      toast.success(translate('od.moved', { status: statusLabel(variables.status) }));
       setCancelOpen(false);
       setCancelReason('');
+      setPhysicalReturnConfirmed(false);
       await queryClient.invalidateQueries({ queryKey: ['orders'] });
       await queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     },
     onError: (error) => toast.error(parseApiError(error).message),
   });
 
-  if (order.isLoading) return <LoadingBlock label="Loading order…" />;
+  if (order.isLoading) return <LoadingBlock label={t('od.loading')} />;
   if (order.isError || !order.data) {
     return <ErrorState message={parseApiError(order.error).message} onRetry={() => void order.refetch()} />;
   }
@@ -200,42 +215,47 @@ export function OrderDetailPage() {
     (status) => status !== 'CANCELLED' && status !== 'REJECTED',
   );
   const canCancel = data.allowedTransitions.includes('CANCELLED');
+  // P28b — goods out on (or back from) a vehicle trip are resolved by receipt + closure, not cancellation.
+  const cancelRefusedReason = data.cancellation?.mode === 'REFUSED' ? data.cancellation.message : null;
+  const needsPhysicalConfirm = data.cancellation?.mode === 'LEGACY_CONFIRM';
+  const legacyReasonMin = data.cancellation?.reasonMin ?? 10;
+  const legacyReasonShort = needsPhysicalConfirm && cancelReason.trim().length < legacyReasonMin;
 
   return (
     <>
       <PageHeader
         title={data.orderNumber}
-        description={`${data.retailer.shopName} · ${new Date(data.orderDate).toLocaleString('en-IN', {
+        description={`${data.retailer.shopName} · ${new Date(data.orderDate).toLocaleString(screenLocale(), {
           day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
         })}`}
         actions={
           <>
             <Button variant="outline" onClick={() => navigate('/orders')}>
-              <ArrowLeft /> Back
+              <ArrowLeft /> {t('common.back')}
             </Button>
 
             <Button
               variant="outline"
               disabled={data.hasPendingRateRequest}
               title={data.hasPendingRateRequest
-                ? 'A rate change on this order is still awaiting a decision — the Bill is unavailable until it is resolved.'
+                ? t('od.billBlocked')
                 : undefined}
               onClick={() => void openDocument(data.id, 'purchase-order')}
             >
-              <FileText /> {data.hasPendingRateRequest ? 'Rate approval pending' : 'Bill'}
+              <FileText /> {data.hasPendingRateRequest ? t('od.ratePending') : t('od.bill')}
             </Button>
             <Button variant="outline" onClick={() => void openDocument(data.id, 'challan')}>
-              <Truck /> Challan
+              <Truck /> {t('od.challan')}
             </Button>
             {/* An invoice only exists from dispatch onward. */}
             {data.invoice && (
               <Button variant="outline" onClick={() => void openDocument(data.id, 'invoice')}>
-                <Receipt /> Invoice
+                <Receipt /> {t('od.invoice')}
               </Button>
             )}
             {canCancel && (
               <Button variant="outline" className="text-destructive" onClick={() => setCancelOpen(true)}>
-                <X /> Cancel
+                <X /> {t('common.cancel')}
               </Button>
             )}
             {forwardActions.map((status) => (
@@ -244,12 +264,25 @@ export function OrderDetailPage() {
                 loading={transition.isPending}
                 onClick={() => transition.mutate({ status })}
               >
-                <Check /> {ORDER_STATUS_LABELS[status]}
+                <Check /> {statusLabel(status)}
               </Button>
             ))}
           </>
         }
       />
+
+      {data.vehiclePlanRequired && (
+        <p className="mb-4 flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground" role="note">
+          <span>{t('vp.orderNeedsPlan')}</span>
+          <Button size="sm" variant="outline" onClick={() => navigate('/vehicle-plans/new')}>{t('vp.openPlanning')}</Button>
+        </p>
+      )}
+
+      {cancelRefusedReason && (
+        <p className="mb-4 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground" role="note">
+          {t('od.cancelUnavailable', { reason: cancelRefusedReason })}
+        </p>
+      )}
 
       {/* Pipeline. Cancelled orders show a banner instead — a progress bar for
           something that stopped is misleading. */}
@@ -259,7 +292,7 @@ export function OrderDetailPage() {
             <X className="mt-0.5 size-5 shrink-0 text-destructive" />
             <div>
               <p className="font-medium text-destructive">
-                This order was {ORDER_STATUS_LABELS[data.status].toLowerCase()}
+                {t('od.thisOrderWas', { status: statusLabel(data.status) })}
               </p>
               {data.cancelReason && <p className="mt-0.5 text-sm text-muted-foreground">{data.cancelReason}</p>}
             </div>
@@ -283,7 +316,7 @@ export function OrderDetailPage() {
                       )}
                     >
                       {reached && !current && <Check className="size-3" />}
-                      {ORDER_STATUS_LABELS[stage]}
+                      {statusLabel(stage)}
                     </span>
                     {index < ORDER_PIPELINE.length - 1 && (
                       <span className={cn('h-px w-4', reached ? 'bg-success/40' : 'bg-border')} />
@@ -303,22 +336,22 @@ export function OrderDetailPage() {
         <div className="min-w-0 space-y-4 xl:col-span-2">
           <Card>
             <CardHeader>
-              <CardTitle>Order lines</CardTitle>
+              <CardTitle>{t('od.lines')}</CardTitle>
             </CardHeader>
             <CardContent className="p-0">
               <div className="scrollbar-thin overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead className="bg-muted/60">
                     <tr className="eyebrow border-b border-border text-muted-foreground">
-                      <th className="px-3 py-2 text-left">Product</th>
+                      <th className="px-3 py-2 text-left">{t('od.product')}</th>
                       <th className="px-3 py-2 text-left">HSN</th>
-                      <th className="px-3 py-2 text-right">Qty</th>
-                      <th className="px-3 py-2 text-right">Rate</th>
-                      <th className="px-3 py-2 text-right">Taxable</th>
+                      <th className="px-3 py-2 text-right">{t('od.qty')}</th>
+                      <th className="px-3 py-2 text-right">{t('od.rate')}</th>
+                      <th className="px-3 py-2 text-right">{t('od.taxable')}</th>
                       <th className="px-3 py-2 text-right">GST</th>
-                      <th className="px-3 py-2 text-right">Weight</th>
-                      <th className="px-3 py-2 text-right">Total</th>
-                      {isExecutive && <th className="px-3 py-2 text-left">Rate request</th>}
+                      <th className="px-3 py-2 text-right">{t('od.weight')}</th>
+                      <th className="px-3 py-2 text-right">{t('order.total')}</th>
+                      {isExecutive && <th className="px-3 py-2 text-left">{t('od.rateRequest')}</th>}
                     </tr>
                   </thead>
                   <tbody>
@@ -365,7 +398,7 @@ export function OrderDetailPage() {
 
           <Card>
             <CardHeader>
-              <CardTitle>Status timeline</CardTitle>
+              <CardTitle>{t('od.timeline')}</CardTitle>
             </CardHeader>
             <CardContent>
               <ol className="space-y-3">
@@ -375,16 +408,16 @@ export function OrderDetailPage() {
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge tone={ORDER_STATUS_TONE[entry.toStatus]}>
-                          {ORDER_STATUS_LABELS[entry.toStatus]}
+                          {statusLabel(entry.toStatus)}
                         </Badge>
                         <span className="text-xs text-muted-foreground">
-                          {new Date(entry.createdAt).toLocaleString('en-IN', {
+                          {new Date(entry.createdAt).toLocaleString(screenLocale(), {
                             day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
                           })}
                           {entry.changedBy && ` · ${entry.changedBy.name}`}
                         </span>
                       </div>
-                      {entry.remarks && <p className="mt-0.5 text-sm text-muted-foreground">{entry.remarks}</p>}
+                      {entry.remarks && <p className="mt-0.5 text-sm text-muted-foreground">{localizeServerMessage(entry.remarks)}</p>}
                     </div>
                   </li>
                 ))}
@@ -396,28 +429,28 @@ export function OrderDetailPage() {
         <div className="min-w-0 space-y-4">
           <Card>
             <CardHeader>
-              <CardTitle>Summary</CardTitle>
+              <CardTitle>{t('od.summary')}</CardTitle>
             </CardHeader>
             <CardContent className="space-y-1.5 text-sm">
-              <Line label="Subtotal" value={formatCurrency(data.subtotal)} />
-              {data.discountAmount > 0 && <Line label="Discount" value={`− ${formatCurrency(data.discountAmount)}`} />}
-              <Line label="Taxable value" value={formatCurrency(data.taxableAmount)} />
+              <Line label={t('od.subtotal')} value={formatCurrency(data.subtotal)} />
+              {data.discountAmount > 0 && <Line label={t('od.discount')} value={`− ${formatCurrency(data.discountAmount)}`} />}
+              <Line label={t('order.taxable')} value={formatCurrency(data.taxableAmount)} />
               {data.cgstAmount > 0 && <Line label="CGST" value={formatCurrency(data.cgstAmount)} />}
               {data.sgstAmount > 0 && <Line label="SGST" value={formatCurrency(data.sgstAmount)} />}
               {data.igstAmount > 0 && <Line label="IGST" value={formatCurrency(data.igstAmount)} />}
               {data.cessAmount > 0 && <Line label="Cess" value={formatCurrency(data.cessAmount)} />}
-              {data.roundOff !== 0 && <Line label="Round off" value={formatCurrency(data.roundOff)} />}
+              {data.roundOff !== 0 && <Line label={t('od.roundOff')} value={formatCurrency(data.roundOff)} />}
               <div className="mt-2 flex justify-between border-t border-border pt-2 text-base font-semibold">
-                <span>Total</span>
+                <span>{t('order.total')}</span>
                 <span className="tabular">{formatCurrency(data.totalAmount)}</span>
               </div>
               <div className="mt-3 grid grid-cols-2 gap-2 border-t border-border pt-3 text-xs text-muted-foreground">
                 <div>
-                  <p className="eyebrow">Weight</p>
+                  <p className="eyebrow">{t('od.weight')}</p>
                   <p className="text-sm font-medium text-foreground tabular">{formatNumber(data.totalWeightKg, 3)} KG</p>
                 </div>
                 <div>
-                  <p className="eyebrow">Volume</p>
+                  <p className="eyebrow">{t('od.volume')}</p>
                   <p className="text-sm font-medium text-foreground tabular">{formatNumber(data.totalVolumeLtr, 2)} L</p>
                 </div>
               </div>
@@ -444,7 +477,7 @@ export function OrderDetailPage() {
           {data.invoice && (
             <Card>
               <CardHeader>
-                <CardTitle>Invoice</CardTitle>
+                <CardTitle>{t('od.invoice')}</CardTitle>
               </CardHeader>
               <CardContent className="text-sm">
                 <div className="flex items-center gap-2">
@@ -452,7 +485,7 @@ export function OrderDetailPage() {
                   <span className="font-mono">{data.invoice.invoiceNumber}</span>
                 </div>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Raised {new Date(data.invoice.invoiceDate).toLocaleDateString('en-IN')} ·{' '}
+                  {t('od.raised', { date: new Date(data.invoice.invoiceDate).toLocaleDateString(screenLocale()) })} ·{' '}
                   {formatCurrency(data.invoice.totalAmount)}
                 </p>
               </CardContent>
@@ -461,7 +494,7 @@ export function OrderDetailPage() {
 
           <Card>
             <CardHeader>
-              <CardTitle>Retailer</CardTitle>
+              <CardTitle>{t('order.retailer')}</CardTitle>
             </CardHeader>
             <CardContent className="space-y-1 text-sm">
               <p className="font-medium">{data.retailer.shopName}</p>
@@ -476,7 +509,7 @@ export function OrderDetailPage() {
                 </p>
               )}
               <p className="mt-2 border-t border-border pt-2 text-xs text-muted-foreground">
-                Placed by {data.placedBy.name}
+                {t('od.placedBy', { name: data.placedBy.name })}
                 {data.salesExecutive && ` · ${data.salesExecutive.user.name}`}
               </p>
             </CardContent>
@@ -487,33 +520,58 @@ export function OrderDetailPage() {
       <Dialog open={cancelOpen} onOpenChange={setCancelOpen}>
         <DialogContent size="sm">
           <DialogHeader>
-            <DialogTitle>Cancel order {data.orderNumber}?</DialogTitle>
+            <DialogTitle>{t('od.cancelTitle', { number: data.orderNumber })}</DialogTitle>
             <DialogDescription>
-              {isClosed
-                ? 'This order is already closed.'
+              {needsPhysicalConfirm
+                ? data.cancellation?.message
+                : isClosed
+                ? t('od.alreadyClosed')
                 : ['DISPATCHED', 'OUT_FOR_DELIVERY'].includes(data.status)
-                  ? 'Stock already dispatched will be returned to inventory.'
-                  : 'No stock has left inventory for this order yet.'}
+                  ? t('od.stockReturns')
+                  : t('od.noStockLeft')}
             </DialogDescription>
           </DialogHeader>
           <DialogBody>
-            <Field label="Reason" htmlFor="cancel-reason" hint="Recorded on the order timeline.">
+            <Field label={t('od.reason')} htmlFor="cancel-reason" hint={t('od.reasonHint')}>
               <Input
                 id="cancel-reason"
                 value={cancelReason}
                 onChange={(event) => setCancelReason(event.target.value)}
-                placeholder="Shop closed, stock unavailable…"
+                placeholder={t('od.reasonPlaceholder')}
               />
             </Field>
+            {needsPhysicalConfirm && (
+              <>
+                <div className="mt-3 rounded-md border border-border">
+                  <p className="border-b border-border bg-muted/50 px-3 py-1.5 text-xs font-medium text-muted-foreground">Stock that cancelling puts back (whole order, once)</p>
+                  <ul className="px-3 py-2 text-sm">
+                    {(data.cancellation?.restoreLines ?? []).map((l, i) => (
+                      <li key={i} className="flex justify-between gap-3"><span>{l.product}</span><span className="tabular">+{l.qty} {l.unit}</span></li>
+                    ))}
+                  </ul>
+                </div>
+                {legacyReasonShort && (
+                  <p className="mt-2 text-xs text-muted-foreground">Reason required: why the order is cancelled and how the goods were counted (at least {legacyReasonMin} characters).</p>
+                )}
+                <label className="mt-3 flex items-start gap-2 text-sm">
+                  <input
+                    type="checkbox" className="mt-0.5" checked={physicalReturnConfirmed}
+                    onChange={(event) => setPhysicalReturnConfirmed(event.target.checked)}
+                  />
+                  <span>I have counted these goods at the godown: all of them are physically back.</span>
+                </label>
+              </>
+            )}
           </DialogBody>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setCancelOpen(false)}>Keep order</Button>
+            <Button variant="outline" onClick={() => setCancelOpen(false)}>{t('od.keep')}</Button>
             <Button
               variant="destructive"
               loading={transition.isPending}
-              onClick={() => transition.mutate({ status: 'CANCELLED', remarks: cancelReason })}
+              disabled={needsPhysicalConfirm && (!physicalReturnConfirmed || legacyReasonShort)}
+              onClick={() => transition.mutate({ status: 'CANCELLED', remarks: cancelReason, physicalReturnConfirmed: needsPhysicalConfirm ? physicalReturnConfirmed : undefined })}
             >
-              Cancel order
+              {t('od.cancelOrder')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -545,7 +603,7 @@ function RateRequestCell({
   if (request === null) {
     return orderPending ? (
       <Button size="sm" onClick={onRequest}>
-        <IndianRupee className="size-3.5" /> Request rate change
+        <IndianRupee className="size-3.5" /> {translate('od.requestRate')}
       </Button>
     ) : (
       <span className="text-xs text-muted-foreground">—</span>
@@ -555,7 +613,7 @@ function RateRequestCell({
   if (request.status === 'APPROVED') {
     return (
       <div className="text-xs">
-        <Badge tone="success">Special rate approved</Badge>
+        <Badge tone="success">{translate('od.rateApproved')}</Badge>
         <p className="mt-1 text-muted-foreground">
           {formatCurrency(request.originalRate)} → <span className="font-medium text-foreground">{formatCurrency(request.requestedRate)}</span>
         </p>
@@ -566,7 +624,7 @@ function RateRequestCell({
   if (request.status === 'PENDING') {
     return (
       <div className="text-xs">
-        <Badge tone="warning">Rate approval pending</Badge>
+        <Badge tone="warning">{translate('od.ratePending')}</Badge>
         <p className="mt-1 text-muted-foreground">
           {formatCurrency(request.originalRate)} → {formatCurrency(request.requestedRate)}
         </p>
@@ -577,7 +635,7 @@ function RateRequestCell({
   // REJECTED
   return (
     <div className="text-xs">
-      <Badge tone="danger">Rate request rejected</Badge>
+      <Badge tone="danger">{translate('od.rateRejected')}</Badge>
       <p className="mt-1 text-muted-foreground">
         {formatCurrency(request.originalRate)} → {formatCurrency(request.requestedRate)}
       </p>

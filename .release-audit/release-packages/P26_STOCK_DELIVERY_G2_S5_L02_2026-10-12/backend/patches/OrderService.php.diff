@@ -1,0 +1,38 @@
+--- a/src/Domain/OrderService.php
++++ b/src/Domain/OrderService.php
+@@ -479,6 +479,35 @@
+         });
+     }
+ 
++    /**
++     * P26, finding L-02. A driver's "Cancel Delivery" (or any attempt that delivered nothing) on the FIRST trip is
++     * an attempt only: by design it leaves the order DISPATCHED, with its goods pending return (P21). The office's
++     * two follow-ups for that state — Close Remaining Quantity and Release for Re-planning — both require
++     * OUT_FOR_DELIVERY, so before this the order could only be unstuck by pressing "Out for Delivery" by hand.
++     *
++     * True when the order is DISPATCHED and at least one delivery attempt has been recorded for it — the one case
++     * those two office actions may now start from. They then call advanceAttemptedDispatch() as their first write,
++     * which is exactly that manual step, done inside the office action's own transaction: same transition, same
++     * history row, rolled back if the action fails. Never CANCELLED, never a stock, invoice or money change.
++     */
++    public static function isDispatchedWithAttempt(array $order): bool
++    {
++        if ($order['status'] !== 'DISPATCHED') {
++            return false;
++        }
++
++        return Database::scalar(
++            'SELECT 1 FROM delivery_events WHERE tenant_id = :t AND order_id = :o LIMIT 1',
++            ['t' => $order['tenant_id'], 'o' => $order['id']]
++        ) !== null;
++    }
++
++    /** See isDispatchedWithAttempt(). Caller holds the order row lock and has already checked the precondition. */
++    public static function advanceAttemptedDispatch(string $orderId, string $why): void
++    {
++        self::transition($orderId, 'OUT_FOR_DELIVERY', $why);
++    }
++
+     /** True when any item-level (quantity-aware) delivery row exists for the order — OBS-2 guard. */
+     public static function hasItemLevelDelivery(string $tenantId, string $orderId): bool
+     {

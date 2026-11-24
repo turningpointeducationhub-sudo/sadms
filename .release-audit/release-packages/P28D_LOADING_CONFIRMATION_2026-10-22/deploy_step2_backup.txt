@@ -1,0 +1,4 @@
+start 19:18:36 UTC
+/home/u339720665/sadms_release_backups/pre_p28d_20261022_191836Z
+exit=0
+end 19:18:46 UTC

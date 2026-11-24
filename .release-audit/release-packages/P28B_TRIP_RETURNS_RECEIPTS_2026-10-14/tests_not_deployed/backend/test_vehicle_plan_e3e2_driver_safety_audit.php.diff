@@ -1,0 +1,18 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/api-php/test_vehicle_plan_e3e2_driver_safety_audit.php	2026-09-16 08:14:47
++++ test_vehicle_plan_e3e2_driver_safety_audit.php	2026-10-14 00:02:06
+@@ -19,6 +19,7 @@
+  */
+ 
+ require __DIR__ . '/test_vehicle_plan_release_bootstrap.php';
++require_once __DIR__ . '/test_p28b_receive_helper.php';
+ 
+ use App\Core\Auth;
+ use App\Core\Database;
+@@ -88,6 +89,7 @@
+ 
+     drcSetAdmin();
+     rfrCompletePlan($planAId);
++    p28bReceiveExpectedReturns($planAId); // P28b, D2: receive never-attempted goods before re-planning
+     VehiclePlanService::releaseForReplan($planAId, $orderId, 'Phase 7E3E2 audit driver-safety fixture', Uuid::v4());
+ 
+     $order = Database::selectOne('SELECT status FROM orders WHERE id = :id', ['id' => $orderId]);

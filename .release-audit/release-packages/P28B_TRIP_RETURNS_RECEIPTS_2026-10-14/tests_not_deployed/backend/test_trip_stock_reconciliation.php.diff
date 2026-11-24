@@ -1,0 +1,81 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/api-php/test_trip_stock_reconciliation.php	2026-10-13 19:27:48
++++ test_trip_stock_reconciliation.php	2026-10-15 19:10:08
+@@ -19,6 +19,7 @@
+ putenv('TEST_DB_PORT=' . getenv('DB_PORT'));
+ require __DIR__ . '/src/autoload.php';
+ require_once __DIR__ . '/vendor/autoload.php';
++require_once __DIR__ . '/test_p28b_receive_helper.php';
+ 
+ use App\Core\Database as DB;
+ use App\Support\Uuid;
+@@ -233,16 +234,23 @@
+ complete($p);
+ $t = data(trip($p));
+ $l2 = line($t, $o2, 'RICE');
+-check('B stop never attempted: NOT_ATTEMPTED 6 KG, pending return 0, no attempts listed',
+-    $l2['state'] === 'NOT_ATTEMPTED' && $l2['notAttemptedQty'] == 6 && $l2['pendingReturnQty'] == 0 && count($t['orders'][1]['attempts']) === 0, json_encode($l2));
+-check('B no expected-return row or attempt is invented by reading (delivery_events for order 2: 0)',
++// P28b: the never-attempted 6 KG is RECORDED at completion (expected return), receivable, pending 6 — not a bare figure.
++check('B/P28b stop never attempted: 6 KG recorded as expected back, pending 6, AWAITING_RETURN, no attempts listed',
++    $l2['state'] === 'AWAITING_RETURN' && $l2['notAttemptedRecorded'] === true && $l2['expectedNotAttemptedQty'] == 6 && $l2['notAttemptedQty'] == 0
++    && $l2['pendingReturnQty'] == 6 && count($t['orders'][1]['attempts']) === 0, json_encode($l2));
++check('B no delivery attempt is invented (delivery_events for order 2: 0)',
+     (int) DB::scalar('SELECT COUNT(*) FROM delivery_events WHERE order_id = :o', ['o' => $o2]) === 0);
+ $rice = prod($t, 'RICE'); $atta = prod($t, 'ATTA');
+-check('B RICE (KG) summed across the two orders: planned 16, delivered 10, not attempted 6',
+-    $rice['plannedQty'] == 16 && $rice['deliveredQty'] == 10 && $rice['notAttemptedQty'] == 6 && $rice['orderCount'] === 2, json_encode($rice));
++check('B RICE (KG) summed across the two orders: planned 16, delivered 10, not attempted (recorded) 6',
++    $rice['plannedQty'] == 16 && $rice['deliveredQty'] == 10 && $rice['expectedNotAttemptedQty'] == 6 && $rice['notAttemptedQty'] == 0 && $rice['orderCount'] === 2, json_encode($rice));
+ check('B ATTA (BAG) is its own row: planned 6 BAG, weight 150 KG from the order snapshot, not added to KG',
+     $atta['unit'] === 'BAG' && $atta['plannedQty'] == 6 && abs($atta['plannedWeightKg'] - 150) < 0.0001 && count($t['products']) === 2, json_encode($atta));
+-check('B tripState OUTSTANDING, counts.notAttemptedLines 2', $t['tripState'] === 'OUTSTANDING' && $t['counts']['notAttemptedLines'] === 2, json_encode($t['counts']));
++check('B tripState OUTSTANDING, both never-attempted lines awaiting return', $t['tripState'] === 'OUTSTANDING' && $t['counts']['awaitingReturnLines'] === 2, json_encode($t['counts']));
++// The P28a reading (a calculation, no record) still applies to a trip completed before P28b.
++p28bMarkCompletedBeforeGoLive($p);
++$t = data(trip($p)); $l2 = line($t, $o2, 'RICE');
++check('B pre-P28b trip: NOT_ATTEMPTED 6 KG as a calculation, pending 0, counts.notAttemptedLines 2',
++    $l2['state'] === 'NOT_ATTEMPTED' && $l2['notAttemptedQty'] == 6 && $l2['pendingReturnQty'] == 0 && $t['counts']['notAttemptedLines'] === 2, json_encode([$l2, $t['counts']]));
+ 
+ // =====================================================================================================================
+ echo "-- C. two trips for one order: each trip shows only its own attempts and returns\n";
+@@ -265,7 +273,10 @@
+ echo "-- D. cancel delivery then office cancels the order (P26 path, unchanged)\n";
+ seed();
+ $o = order('R1', ['RICE' => 10]); $p = plan([$o]); deliver($p, $o, 'CANCELLED');
+-check('D order cancel still allowed exactly as before (P28a does not change cancellation)', move($o, 'CANCELLED')['s'] === 200 && stock('RICE') === 100.0);
++check('D/P28b cancelling while the goods are on the trip is refused', move($o, 'CANCELLED')['s'] === 409 && stock('RICE') === 90.0);
++\App\Core\Auth::set(['id' => $ids['admin'], 'tenant_id' => $ids['T'], 'role' => 'SUPER_ADMIN']);
++p28bPreGoLiveCancel($o, 'Synthetic'); // an order cancelled before P28b (fixture), shown as such
++check('D a pre-P28b cancellation restored the stock (100)', stock('RICE') === 100.0);
+ $t = data(trip($p)); $l = line($t, $o, 'RICE'); $pr = prod($t, 'RICE');
+ check('D line ORDER_CANCELLED, pending 0 (not receivable), cancelled qty 10 shown separately, not outstanding',
+     $l['state'] === 'ORDER_CANCELLED' && $l['pendingReturnQty'] == 0 && $l['outstanding'] === false && $pr['cancelledOrderQty'] == 10, json_encode([$l, $pr]));
+@@ -347,16 +358,25 @@
+ check('G quantity header says Planned; no column claims a loaded/confirmed quantity', $s->getCell('D6')->getValue() === 'Planned'
+     && count(array_filter($headers, fn ($h) => preg_match('/load|confirm/i', (string) $h))) === 0, json_encode($headers));
+ $ret = $book->getSheetByName('Returns');
+-$found = false; for ($r = 7; $ret->getCell("A$r")->getValue() !== null; $r++) { if (str_contains((string) $ret->getCell("J$r")->getValue(), 'whole-unit')) { $found = true; } }
++$found = false; for ($r = 7; $ret->getCell("A$r")->getValue() !== null; $r++) { if (str_contains((string) $ret->getCell("L$r")->getValue(), 'whole-unit')) { $found = true; } }
+ check('G the fractional historical return carries its note in the Returns sheet', $found);
+ $ol = $book->getSheetByName('Order Lines');
+ $cellOk = false;
+ for ($r = 7; $ol->getCell("A$r")->getValue() !== null; $r++) {
+-    if ($ol->getCell("F$r")->getValue() === 'BAG' && abs((float) $ol->getCell("K$r")->getValue() - 2.5) < 0.0001) {
+-        $cellOk = $ol->getStyle("K$r")->getNumberFormat()->getFormatCode() === '#,##0.000' && $ol->getStyle("G$r")->getNumberFormat()->getFormatCode() === '#,##0';
++    // P28b layout: K = expected back (not attempted), L = restocked.
++    if ($ol->getCell("F$r")->getValue() === 'BAG' && abs((float) $ol->getCell("L$r")->getValue() - 2.5) < 0.0001) {
++        $cellOk = $ol->getStyle("L$r")->getNumberFormat()->getFormatCode() === '#,##0.000' && $ol->getStyle("G$r")->getNumberFormat()->getFormatCode() === '#,##0';
+     }
+ }
+ check('G a 2.5 BAG restocked total keeps 3 decimals in Excel (never rounded to 3); whole BAG cells stay whole-number', $cellOk);
++// Formatting fix (P28b, owner report 2026-10-15): widths come from the table, not from the title / note lines, so
++// column A is no longer ~175 characters wide; the title lines are still there, unchanged.
++$widthsOk = true; $wDetail = [];
++foreach ($book->getAllSheets() as $sh) {
++    $w = $sh->getColumnDimension('A')->getWidth(); $wDetail[] = $sh->getTitle() . ' A=' . $w;
++    $widthsOk = $widthsOk && $w > 0 && $w <= 60 && str_starts_with((string) $sh->getCell('A1')->getValue(), 'Trip Stock Reconciliation');
++}
++check('G every sheet: column A width from the table (<= 60), title line A1 still present', $widthsOk, implode('; ', $wDetail));
+ 
+ echo "-- H. narrow exception: exact fractional remainder only with legacy support\n";
+ // Legacy fractional REJECTED quantity (e.g. an old attempt line of 1.5 BAG, before the driver screen enforced whole

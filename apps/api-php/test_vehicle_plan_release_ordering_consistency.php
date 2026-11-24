@@ -34,6 +34,7 @@
  */
 
 require __DIR__ . '/test_vehicle_plan_release_bootstrap.php';
+require_once __DIR__ . '/test_p28b_receive_helper.php';
 
 use App\Core\Auth;
 use App\Core\Database;
@@ -135,7 +136,7 @@ function rocHttp(string $method, string $path): array
 
 function rocEligibleRow(string $orderId): ?array
 {
-    $res = rocHttp('GET', '/vehicle-plans/eligible-orders?perPage=100');
+    $res = rocHttp('GET', '/vehicle-plans/eligible-orders?perPage=100&mode=replan'); // P35: re-plan rows have their own list
     foreach ($res['body']['data'] ?? [] as $row) {
         if ($row['orderId'] === $orderId) {
             return $row;
@@ -163,6 +164,7 @@ check('SAME-SECOND CHAIN + CROSS-SURFACE CONSISTENCY: a rapid A->B->C chain, wit
     drcDeliverAttempt($dispatchA['planId'], $orderId, [$itemId => ['delivered' => '3.000', 'rejected' => '0.000']]);
     drcSetAdmin();
     rfrCompletePlan($dispatchA['planId']);
+    p28bReceiveExpectedReturns($dispatchA['planId']); // P28b, D2: receive never-attempted goods before re-planning
     VehiclePlanService::releaseForReplan($dispatchA['planId'], $orderId, 'Release A', Uuid::v4());
     $planANumber = Database::selectOne('SELECT plan_number FROM vehicle_plans WHERE id = :id', ['id' => $dispatchA['planId']])['plan_number'];
 
@@ -182,6 +184,7 @@ check('SAME-SECOND CHAIN + CROSS-SURFACE CONSISTENCY: a rapid A->B->C chain, wit
     ]);
     drcSetAdmin();
     VehiclePlanService::complete($planB['id'], true, 'Plan B closed with remainder for ordering-consistency test.');
+    p28bReceiveExpectedReturns($planB['id']); // P28b, D2: receive never-attempted goods before re-planning
     VehiclePlanService::releaseForReplan($planB['id'], $orderId, 'Release B', Uuid::v4());
     $planBNumber = Database::selectOne('SELECT plan_number FROM vehicle_plans WHERE id = :id', ['id' => $planB['id']])['plan_number'];
 

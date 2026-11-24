@@ -274,6 +274,30 @@ describe('Full Delivery', () => {
 });
 
 // -------------------------------------------------------------------------------------------------------- PARTIAL
+describe('Help inside the Delivered screen (P22)', () => {
+  it('opens as a layer over the sheet; closing it (button or Escape) keeps every entry and the sheet stays open', async () => {
+    const user = userEvent.setup();
+    serverWith();
+    setup();
+    await openSheet(user);
+    await user.click(await screen.findByTestId('choose-partial'));
+    await user.type(screen.getByLabelText(/accepted now \(pcs\)/i), '3');
+    await user.click(screen.getByTestId('delivery-help'));
+    const panel = await screen.findByTestId('ask-sadms-panel');
+    expect(within(panel).getByText('SADMS Help Assistant')).toBeInTheDocument();
+    await user.click(within(panel).getByTestId('ask-close'));
+    expect(screen.queryByTestId('ask-sadms-panel')).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/accepted now \(pcs\)/i)).toHaveValue('3');
+    await user.click(screen.getByTestId('delivery-help'));
+    await screen.findByTestId('ask-sadms-panel');
+    await user.keyboard('{Escape}');
+    expect(screen.queryByTestId('ask-sadms-panel')).not.toBeInTheDocument();
+    expect(screen.getByTestId('delivery-sheet')).toBeInTheDocument();
+    expect(screen.getByLabelText(/accepted now \(pcs\)/i)).toHaveValue('3');
+    expect(writes()).toHaveLength(0);
+  });
+});
+
 describe('Partial Delivery', () => {
   it('product cards: ordered / delivered before / on this delivery; not-accepted calculated; unit precision enforced', async () => {
     const user = userEvent.setup();

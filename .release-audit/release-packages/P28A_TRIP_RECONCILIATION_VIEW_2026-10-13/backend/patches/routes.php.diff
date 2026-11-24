@@ -1,0 +1,22 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28_trip_stock_reconciliation_design/baseline_tree/apps/api-php/src/routes.php	2026-10-07 22:28:13
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/api-php/src/routes.php	2026-10-13 14:46:35
+@@ -41,6 +41,7 @@
+ use App\Http\Controllers\ReportController;
+ use App\Http\Controllers\RetailerController;
+ use App\Http\Controllers\SalesExecutiveController;
++use App\Http\Controllers\TripStockReconciliationController;
+ use App\Http\Controllers\UploadController;
+ use App\Http\Controllers\VehicleController;
+ use App\Http\Controllers\VehiclePlanController;
+@@ -159,6 +160,11 @@
+ // outstanding/targets — see VehiclePlanService::complete()'s own doc
+ // comment.
+ $router->post('/vehicle-plans/{id}/complete', [$vehiclePlans, 'complete'], ['SUPER_ADMIN']);
++// P28a — read-only trip-wise stock reconciliation (planned / delivered / not accepted / returned per trip) and its
++// separate Excel report. SUPER_ADMIN only. No write, no audit row. Three-segment paths, so they never collide with
++// GET /vehicle-plans/{id}.
++$router->get('/vehicle-plans/{id}/stock-reconciliation', [new TripStockReconciliationController(), 'show'], ['SUPER_ADMIN']);
++$router->get('/vehicle-plans/{id}/stock-reconciliation/report.xlsx', [new TripStockReconciliationController(), 'export'], ['SUPER_ADMIN']);
+ 
+ // ---- Driver Portal (Vehicle Planning Phase 5D read + Phase 6B delivery
+ // actions) ---------------------------------------------------------------

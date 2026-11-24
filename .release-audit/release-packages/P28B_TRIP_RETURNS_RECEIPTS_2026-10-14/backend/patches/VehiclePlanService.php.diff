@@ -1,0 +1,355 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/api-php/src/Domain/VehiclePlanService.php	2026-10-13 14:47:41
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28b_trip_returns_receipts/tree/apps/api-php/src/Domain/VehiclePlanService.php	2026-10-14 16:47:53
+@@ -458,7 +458,7 @@
+             // same step the office could take by hand, in this transaction.
+             if ($advanceFromDispatched) {
+                 OrderService::advanceAttemptedDispatch($orderId,
+-                    'Office releasing the order for re-planning after a delivery attempt with nothing accepted');
++                    'Office releasing the order for re-planning: the trip delivered nothing of this order (Delivery Reconciliation)');
+             }
+ 
+             $normalizedReason = trim($reason);
+@@ -1589,29 +1589,24 @@
+         $orderItemIds = array_values(array_unique(array_column($snapshotRows, 'order_item_id')));
+         $oiPlaceholders = implode(',', array_fill(0, count($orderItemIds), '?'));
+ 
+-        // Every rejected delivery_event_item for these order items, with
+-        // product_id derived server-side.
+-        $eventItemRows = Database::select(
+-            "SELECT dei.id, dei.order_item_id, dei.rejected_qty, oi.product_id
+-               FROM delivery_event_items dei
+-               JOIN order_items oi ON oi.id = dei.order_item_id
+-              WHERE dei.tenant_id = ? AND dei.order_item_id IN ($oiPlaceholders) AND dei.rejected_qty > 0",
+-            array_merge([$tenantId], $orderItemIds)
+-        );
++        // Every return SOURCE for these order items — not accepted at an attempt, and (P28b) expected back from a
++        // trip's never-attempted quantity — with product_id derived server-side. Goods restocked from an expectation
++        // must be deducted again when they go out on the next trip, exactly like restocked rejected goods; without this
++        // they would leave the godown with no stock movement.
++        $eventItemRows = self::returnSourcesForOrderItems($orderItemIds, $tenantId);
+         if ($eventItemRows === []) {
+             return ['byProduct' => [], 'allocations' => []];
+         }
+ 
+-        $eventItemIds = array_column($eventItemRows, 'id');
++        $eventItemIds = array_column($eventItemRows, 'source_id');
+         $eiPlaceholders = implode(',', array_fill(0, count($eventItemIds), '?'));
+ 
+-        // Every return fact (active AND reversed) for these event-items,
+-        // deterministically ordered — the exact walk order this method's
+-        // own allocation loop below relies on.
++        // Every return record (active AND reversed) of these sources, deterministically ordered — the exact walk
++        // order the allocation loop below relies on.
+         $factRows = Database::select(
+-            "SELECT id, delivery_event_item_id, returned_qty, created_at, reversed_at
++            "SELECT id, source_id, returned_qty, created_at, reversed_at
+                FROM delivery_rejection_returns
+-              WHERE tenant_id = ? AND delivery_event_item_id IN ($eiPlaceholders)
++              WHERE tenant_id = ? AND source_id IN ($eiPlaceholders)
+               ORDER BY created_at ASC, id ASC",
+             array_merge([$tenantId], $eventItemIds)
+         );
+@@ -1636,16 +1631,15 @@
+ 
+         $factsByEventItem = [];
+         foreach ($factRows as $row) {
+-            $factsByEventItem[$row['delivery_event_item_id']][] = $row;
++            $factsByEventItem[$row['source_id']][] = $row;
+         }
+ 
+         // Per order_item, the deterministically-ordered list of eligible
+-        // (fully-resolved-event, unconsumed>0) return facts to allocate
+-        // from.
++        // (fully-resolved source, unconsumed>0) return facts to allocate from.
+         $eligibleByOrderItem = [];
+         foreach ($eventItemRows as $ei) {
+-            $eventItemId = $ei['id'];
+-            $rejectedQty = (string) $ei['rejected_qty'];
++            $eventItemId = $ei['source_id'];
++            $rejectedQty = (string) $ei['qty'];
+             $facts = $factsByEventItem[$eventItemId] ?? [];
+ 
+             $activeSum = '0';
+@@ -1658,11 +1652,9 @@
+             $isFullyResolved = $facts !== [] && Money::compare($activeSum, $rejectedQty) === 0;
+ 
+             if ($facts !== [] && !$isFullyResolved) {
+-                // Defense-in-depth (§55) — should be structurally
+-                // unreachable given snapshotOrderItems()'s own exclusion of
+-                // any item with unresolved pending return; if it is ever
+-                // observed, fail the whole dispatch rather than silently
+-                // allocate a partial/incorrect amount.
++                // Defense-in-depth (§55) — structurally unreachable given snapshotOrderItems()'s own exclusion of any
++                // item with an unresolved return source; if ever observed, fail the whole dispatch rather than
++                // silently allocate a partial/incorrect amount.
+                 throw HttpException::conflict(
+                     'Order item ' . $ei['order_item_id'] . ' has an unresolved rejected return and cannot be dispatched.'
+                 );
+@@ -1818,6 +1810,14 @@
+                 );
+             }
+ 
++            // P28b recovery mode (ALL_PAUSED): completion writes expected returns and the go-live marker, so it waits.
++            $control = self::p28bWritesControl(true);
++            if ($control['writes_mode'] === 'ALL_PAUSED') {
++                throw HttpException::conflict('This trip-reconciliation action is paused while trip stock reconciliation is checked. Nothing was '
++                    . 'recorded; everything already recorded stays as it is. Try again once the office has resumed it.'
++                    . (($control['note'] ?? '') !== '' ? ' (' . $control['note'] . ')' : ''));
++            }
++
+             $members = Database::select(
+                 'SELECT order_id FROM vehicle_plan_orders WHERE vehicle_plan_id = :p AND tenant_id = :t AND removed_at IS NULL',
+                 ['p' => $planId, 't' => $tenantId]
+@@ -1905,14 +1905,27 @@
+ 
+             $snapshotJson = $unresolved === [] ? null : json_encode($unresolved, JSON_THROW_ON_ERROR);
+ 
++            // P28b — expected returns for every planned quantity this trip never actioned (same transaction, same
++            // plan + order locks as the completion itself; no driver write can interleave).
++            $expected = self::writeTripReturnExpectations($planId, $tenantId, $userId, $orders);
++            $now = Clock::utc();
++
+             Database::update('vehicle_plans', [
+                 'status' => 'COMPLETED',
+-                'completed_at' => Clock::utc(),
++                'completed_at' => $now,
+                 'completed_by_user_id' => $userId,
+                 'completion_notes' => $trimmedNotes !== '' ? $trimmedNotes : null,
+                 'completion_snapshot' => $snapshotJson,
++                // P28b go-live boundary marker: this trip's unactioned goods are recorded (possibly none).
++                'trip_returns_recorded_at' => $now,
+             ], 'id = :id', ['id' => $planId]);
+ 
++            if ($expected !== []) {
++                Audit::record('trip_return_expected', 'vehicle_plan', $planId,
++                    'Expected back from ' . $plan['plan_number'] . ': ' . count($expected) . ' line(s) never attempted',
++                    ['lines' => $expected]);
++            }
++
+             Audit::record(
+                 'completed', 'vehicle_plan', $planId,
+                 'Vehicle plan ' . $plan['plan_number'] . ' completed'
+@@ -1925,6 +1938,107 @@
+     }
+ 
+     /**
++     * P28b — at Complete Plan, records what each trip line never actioned:
++     *   U = planned (this trip's snapshot; legacy membership fallback = order quantity)
++     *       − delivered on THIS trip − not accepted at THIS trip's attempts,
++     * one trip_return_expectations row per (membership, order item) with U > 0. Not-accepted quantity keeps its own
++     * attempt-linked return records and is never copied here, so nothing is counted twice; no delivery attempt is
++     * created. Skipped: cancelled and fully delivered orders, and lines where delivered +
++     * not accepted exceed planned (inconsistent history — shown in the trip view, never guessed).
++     * Caller holds the plan row lock and every member order's row lock (attemptComplete()).
++     *
++     * @param list<array<string,mixed>> $orders locked order rows (id, order_number, status)
++     * @return list<array<string,mixed>> the rows written (for the audit entry)
++     */
++    /**
++     * P28b recovery mode — M12's control row, read exactly like DeliveryReturnService::control() (kept local: older
++     * suites load this file on its own). A missing row/table reads as writes active.
++     *
++     * @return array{writes_mode:string,note:?string}
++     */
++    private static function p28bWritesControl(bool $lockShared): array
++    {
++        try {
++            $row = Database::selectOne('SELECT writes_mode, note FROM trip_reconciliation_control WHERE id = 1' . ($lockShared ? ' LOCK IN SHARE MODE' : ''));
++        } catch (\PDOException $e) {
++            if ($e->getCode() !== '42S02') {
++                throw $e;
++            }
++            $row = null;
++        }
++
++        return ['writes_mode' => (string) ($row['writes_mode'] ?? 'ACTIVE'), 'note' => $row['note'] ?? null];
++    }
++
++    private static function writeTripReturnExpectations(string $planId, string $tenantId, string $userId, array $orders): array
++    {
++        $statusById = array_column($orders, 'status', 'id');
++        $members = Database::select(
++            'SELECT id, order_id FROM vehicle_plan_orders
++              WHERE vehicle_plan_id = :p AND tenant_id = :t AND removed_at IS NULL AND released_for_replan_at IS NULL',
++            ['p' => $planId, 't' => $tenantId]
++        );
++        $written = [];
++        foreach ($members as $m) {
++            // CANCELLED: the cancellation already credited the stock. DELIVERED: everything ordered reached the customer
++            // (also covers the older whole-order Delivered route, which records no product lines).
++            if (in_array($statusById[$m['order_id']] ?? null, ['CANCELLED', 'DELIVERED'], true)) {
++                continue;
++            }
++            $items = Database::select(
++                'SELECT id, product_id, unit_code, quantity FROM order_items WHERE order_id = :o ORDER BY id',
++                ['o' => $m['order_id']]
++            );
++            $snapshot = [];
++            foreach (Database::select(
++                'SELECT order_item_id, planned_qty FROM vehicle_plan_order_items WHERE vehicle_plan_order_id = :m AND tenant_id = :t',
++                ['m' => $m['id'], 't' => $tenantId]
++            ) as $row) {
++                $snapshot[$row['order_item_id']] = (string) $row['planned_qty'];
++            }
++            $trip = [];
++            foreach (Database::select(
++                'SELECT dei.order_item_id, COALESCE(SUM(dei.delivered_qty), 0) AS d, COALESCE(SUM(dei.rejected_qty), 0) AS a
++                   FROM delivery_event_items dei
++                   JOIN delivery_events de ON de.id = dei.delivery_event_id
++                  WHERE de.tenant_id = :t AND de.vehicle_plan_id = :p AND de.order_id = :o
++                  GROUP BY dei.order_item_id',
++                ['t' => $tenantId, 'p' => $planId, 'o' => $m['order_id']]
++            ) as $row) {
++                $trip[$row['order_item_id']] = $row;
++            }
++            foreach ($items as $oi) {
++                $planned = $snapshot !== [] ? ($snapshot[$oi['id']] ?? '0') : (string) $oi['quantity'];
++                $d = (string) ($trip[$oi['id']]['d'] ?? '0');
++                $a = (string) ($trip[$oi['id']]['a'] ?? '0');
++                $u = Money::sub(Money::sub($planned, $d), $a);
++                if (Money::compare($u, '0') <= 0) {
++                    continue;
++                }
++                $row = [
++                    'id' => Uuid::v4(),
++                    'tenant_id' => $tenantId,
++                    'vehicle_plan_id' => $planId,
++                    'vehicle_plan_order_id' => $m['id'],
++                    'order_id' => $m['order_id'],
++                    'order_item_id' => $oi['id'],
++                    'product_id' => $oi['product_id'],
++                    'unit_code' => $oi['unit_code'],
++                    'planned_qty' => Money::weight($planned),
++                    'delivered_qty' => Money::weight($d),
++                    'not_accepted_qty' => Money::weight($a),
++                    'expected_qty' => Money::weight($u),
++                    'created_by_user_id' => $userId,
++                ];
++                Database::insert('trip_return_expectations', $row);
++                $written[] = ['orderId' => $m['order_id'], 'orderItemId' => $oi['id'], 'expectedQty' => Money::toFloat($u), 'unit' => $oi['unit_code']];
++            }
++        }
++
++        return $written;
++    }
++
++    /**
+      * Aggregate totals over this plan's currently-active (removed_at IS
+      * NULL) orders — released-for-replan memberships (Phase 7E3B) are
+      * included, exactly like every other historical read here; this never
+@@ -2878,57 +2992,76 @@
+             return [];
+         }
+ 
+-        $placeholders = implode(',', array_fill(0, count($orderItemIds), '?'));
+-
+-        $eventItemRows = Database::select(
+-            "SELECT dei.id, dei.order_item_id, dei.rejected_qty, dei.return_status
+-               FROM delivery_event_items dei
+-              WHERE dei.tenant_id = ? AND dei.order_item_id IN ($placeholders) AND dei.rejected_qty > 0",
+-            array_merge([$tenantId], $orderItemIds)
+-        );
+-
+-        if ($eventItemRows === []) {
++        // P28b — every return SOURCE of these items: not accepted at an attempt (legacy return_status fallback when no
++        // record exists yet) and expected back from a trip's never-attempted quantity. Unresolved either way blocks.
++        $sources = self::returnSourcesForOrderItems($orderItemIds, $tenantId);
++        if ($sources === []) {
+             return [];
+         }
++        [$hasAnyFact, $activeBySource] = self::activeReturnTotalsBySource(array_column($sources, 'source_id'), $tenantId);
+ 
+-        $eventItemIds = array_column($eventItemRows, 'id');
+-        $eiPlaceholders = implode(',', array_fill(0, count($eventItemIds), '?'));
++        $blocked = [];
++        foreach ($sources as $src) {
++            if ($src['source_type'] === 'EXPECTATION' || isset($hasAnyFact[$src['source_id']])) {
++                $pending = Money::sub((string) $src['qty'], $activeBySource[$src['source_id']] ?? '0');
++            } else {
++                $pending = $src['return_status'] === 'PENDING_RETURN' ? (string) $src['qty'] : '0';
++            }
+ 
+-        $factRows = Database::select(
+-            "SELECT delivery_event_item_id, returned_qty, reversed_at
+-               FROM delivery_rejection_returns
+-              WHERE tenant_id = ? AND delivery_event_item_id IN ($eiPlaceholders)",
+-            array_merge([$tenantId], $eventItemIds)
+-        );
+-        $hasAnyFact = [];
+-        $activeReturnedByEventItem = [];
+-        foreach ($factRows as $row) {
+-            $hasAnyFact[$row['delivery_event_item_id']] = true;
+-            if ($row['reversed_at'] === null) {
+-                $activeReturnedByEventItem[$row['delivery_event_item_id']] = Money::add(
+-                    $activeReturnedByEventItem[$row['delivery_event_item_id']] ?? '0',
+-                    (string) $row['returned_qty']
+-                );
++            if (Money::compare($pending, '0') > 0) {
++                $blocked[$src['order_item_id']] = true;
+             }
+         }
+ 
+-        $blocked = [];
+-        foreach ($eventItemRows as $ei) {
+-            $rejectedQty = (string) $ei['rejected_qty'];
++        return $blocked;
++    }
+ 
+-            if (isset($hasAnyFact[$ei['id']])) {
+-                $activeReturned = $activeReturnedByEventItem[$ei['id']] ?? '0';
+-                $pending = Money::sub($rejectedQty, $activeReturned);
+-            } else {
+-                $pending = $ei['return_status'] === 'PENDING_RETURN' ? $rejectedQty : '0';
+-            }
++    /**
++     * P28b — return sources of the given order items: attempt lines with a not-accepted quantity, and trip
++     * expectations. Ordered by creation (the deterministic walk order reconsumption allocation relies on).
++     *
++     * @param list<string> $orderItemIds
++     * @return list<array{source_id:string,source_type:string,order_item_id:string,qty:string,return_status:?string,product_id:string,created_at:string}>
++     */
++    private static function returnSourcesForOrderItems(array $orderItemIds, string $tenantId): array
++    {
++        $ph = implode(',', array_fill(0, count($orderItemIds), '?'));
+ 
+-            if (Money::compare($pending, '0') > 0) {
+-                $blocked[$ei['order_item_id']] = true;
++        return Database::select(
++            "SELECT * FROM (
++               SELECT dei.id AS source_id, 'ATTEMPT_LINE' AS source_type, dei.order_item_id, dei.rejected_qty AS qty,
++                      dei.return_status, oi.product_id, dei.created_at
++                 FROM delivery_event_items dei JOIN order_items oi ON oi.id = dei.order_item_id
++                WHERE dei.tenant_id = ? AND dei.order_item_id IN ($ph) AND dei.rejected_qty > 0
++               UNION ALL
++               SELECT tre.id, 'EXPECTATION', tre.order_item_id, tre.expected_qty, NULL, tre.product_id, tre.created_at
++                 FROM trip_return_expectations tre
++                WHERE tre.tenant_id = ? AND tre.order_item_id IN ($ph)
++             ) s ORDER BY created_at ASC, source_id ASC",
++            array_merge([$tenantId], $orderItemIds, [$tenantId], $orderItemIds)
++        );
++    }
++
++    /**
++     * @param list<string> $sourceIds
++     * @return array{0:array<string,true>,1:array<string,string>} [has any record, active returned total] by source id
++     */
++    private static function activeReturnTotalsBySource(array $sourceIds, string $tenantId): array
++    {
++        $ph = implode(',', array_fill(0, count($sourceIds), '?'));
++        $hasAny = [];
++        $active = [];
++        foreach (Database::select(
++            "SELECT source_id, returned_qty, reversed_at FROM delivery_rejection_returns WHERE tenant_id = ? AND source_id IN ($ph)",
++            array_merge([$tenantId], $sourceIds)
++        ) as $row) {
++            $hasAny[$row['source_id']] = true;
++            if ($row['reversed_at'] === null) {
++                $active[$row['source_id']] = Money::add($active[$row['source_id']] ?? '0', (string) $row['returned_qty']);
+             }
+         }
+ 
+-        return $blocked;
++        return [$hasAny, $active];
+     }
+ 
+     private static function assertDraft(array $plan): void

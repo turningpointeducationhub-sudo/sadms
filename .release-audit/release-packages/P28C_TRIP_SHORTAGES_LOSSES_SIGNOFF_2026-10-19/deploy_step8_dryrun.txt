@@ -1,0 +1,3 @@
+WOULD RETIRE  P28B_TRIP_RETURNS_RECEIPTS_2026-10-14/tools/9_rollback.sh  4be79a8161991994…  (would-restore-P28a-files-over-P28c)
+superseded rollback tools to retire: 1 · problems: 0 (dry run — rerun with --apply)
+exit=0

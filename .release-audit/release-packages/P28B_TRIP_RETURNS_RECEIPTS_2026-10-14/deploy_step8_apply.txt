@@ -1,0 +1,21 @@
+WILL RETIRE  P22_P23_COMBINED_RELEASE_2026-10-08/tools/9_rollback.sh  b477a72409b63e86…  (would restore:routes.php)
+WILL RETIRE  P26_STOCK_DELIVERY_G2_S5_L02_2026-10-12/tools/9_rollback.sh  fecc46d798610184…  (would restore:DeliveryReconciliationService.php,DeliveryReturnService.php,OrderService.php,VehiclePlanService.php)
+WILL RETIRE  P28A_TRIP_RECONCILIATION_VIEW_2026-10-13/tools/9_rollback.sh  eda2d6c1bfae2e89…  (would restore:DeliveryReconciliationService.php,DeliveryReturnService.php,TripStockReconciliationService.php,VehiclePlanService.php,TripStockReconciliationController.php,routes.php)
+RETIRED  P22_P23_COMBINED_RELEASE_2026-10-08/tools/9_rollback.sh  b477a72409b63e86…
+RETIRED  P26_STOCK_DELIVERY_G2_S5_L02_2026-10-12/tools/9_rollback.sh  fecc46d798610184…
+RETIRED  P28A_TRIP_RECONCILIATION_VIEW_2026-10-13/tools/9_rollback.sh  eda2d6c1bfae2e89…
+superseded rollback tools retired: 3 (originals: renamed in place + /home/u339720665/release_staging/_P28B_retired_rollback_tools)
+exit=0
+P22_P23_COMBINED_RELEASE_2026-10-08
+P26_STOCK_DELIVERY_G2_S5_L02_2026-10-12
+P28A_TRIP_RECONCILIATION_VIEW_2026-10-13
+RETIRED.sha256
+P22_P23_COMBINED_RELEASE_2026-10-08/tools/9_rollback.sh: OK
+P26_STOCK_DELIVERY_G2_S5_L02_2026-10-12/tools/9_rollback.sh: OK
+P28A_TRIP_RECONCILIATION_VIEW_2026-10-13/tools/9_rollback.sh: OK
+P22_P23_COMBINED_RELEASE_2026-10-08: 9_rollback.sh.retired_by_P28B 
+P24_TODAY_APPROVED_SALES_2026-10-11: 9_rollback.sh 
+P25_ACCESS_CONTROL_S1_S3_2026-10-12: 9_rollback.sh 
+P26_STOCK_DELIVERY_G2_S5_L02_2026-10-12: 9_rollback.sh.retired_by_P28B 
+P27_CA_EXPORT_TEMPLATE_LAYOUT_2026-10-13: 9_rollback.sh 
+P28A_TRIP_RECONCILIATION_VIEW_2026-10-13: 9_rollback.sh.retired_by_P28B 

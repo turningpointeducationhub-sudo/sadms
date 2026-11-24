@@ -1,0 +1,19 @@
+--- a/src/pages/ProductsPage.tsx
++++ b/src/pages/ProductsPage.tsx
+@@ -131,11 +131,13 @@
+       options: [
+         { value: 'PURCHASE', label: 'Purchase (stock in)' },
+         { value: 'ADJUSTMENT', label: 'Adjustment' },
+-        { value: 'DAMAGE', label: 'Damage / loss' },
+-        { value: 'RETURN', label: 'Return' },
++        { value: 'DAMAGE', label: 'Damage / loss (stock out)' },
++        { value: 'RETURN', label: 'Return (stock in)' },
+       ] },
++    // P26 (finding S5) — the API refuses a quantity whose sign contradicts the
++    // type, and its message lands under this field; the hint states the rule.
+     { name: 'quantity', label: 'Quantity', type: 'number', required: true, step: '1',
+-      hint: 'Positive to add stock, negative to remove it.' },
++      hint: 'Positive adds stock, negative removes it. Purchase and Return must be positive, Damage / loss negative (e.g. -5); Adjustment either way.' },
+     { name: 'remarks', label: 'Remarks', type: 'textarea', rows: 2, maxLength: 500, span: 'full' },
+   ];
+ 

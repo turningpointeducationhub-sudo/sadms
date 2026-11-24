@@ -485,3 +485,21 @@ CREATE TABLE targets (
   CONSTRAINT fk_targets_exec FOREIGN KEY (sales_executive_id) REFERENCES sales_executives (id) ON DELETE CASCADE,
   CONSTRAINT fk_targets_tenant FOREIGN KEY (tenant_id) REFERENCES tenants (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- P28a (2026-10-13) — `units` exactly as in production (the product unit master). DeliveryReconciliationService /
+-- DeliveryReturnService now read units.decimal_places for the whole-unit rule, as DriverPortalService already did.
+-- Left empty by these suites: a missing unit row means the default of 3 decimals, i.e. the behaviour before P28a.
+CREATE TABLE IF NOT EXISTS `units` (
+  `id` char(36) NOT NULL,
+  `tenant_id` char(36) NOT NULL,
+  `code` varchar(10) NOT NULL,
+  `name` varchar(60) NOT NULL,
+  `decimal_places` tinyint(4) NOT NULL DEFAULT 0,
+  `is_active` tinyint(1) NOT NULL DEFAULT 1,
+  `created_at` datetime(3) NOT NULL DEFAULT current_timestamp(3),
+  `updated_at` datetime(3) NOT NULL DEFAULT current_timestamp(3) ON UPDATE current_timestamp(3),
+  `deleted_at` datetime(3) DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_units_code` (`tenant_id`,`code`),
+  CONSTRAINT `fk_units_tenant` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

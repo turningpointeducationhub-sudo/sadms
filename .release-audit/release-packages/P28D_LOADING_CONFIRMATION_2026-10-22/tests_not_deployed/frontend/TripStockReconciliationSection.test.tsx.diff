@@ -1,0 +1,65 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28c_shortage_loss_signoff/tree/apps/web/test/TripStockReconciliationSection.test.tsx	2026-10-19 10:22:59
++++ TripStockReconciliationSection.test.tsx	2026-10-22 20:28:31
+@@ -16,7 +16,7 @@
+ });
+ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+ 
+-const { TripStockReconciliationSection, formatUtcAsIst, productStatus, RESOLVED_MEANING } = await import('@/components/vehiclePlans/TripStockReconciliationSection');
++const { TripStockReconciliationSection, distinctSku, formatUtcAsIst, loadingNote, productStatus, RESOLVED_MEANING } = await import('@/components/vehiclePlans/TripStockReconciliationSection');
+ 
+ function setup() {
+   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+@@ -284,5 +284,53 @@
+     expect(productStatus(d.orders, rice).title).toMatch(/restocked, damaged \(held\) or written off/);
+     d.orders[0].lines[0] = { ...d.orders[0].lines[0], state: 'DELIVERED' };
+     expect(productStatus(d.orders, rice)).toMatchObject({ tone: 'success', label: 'Delivered' });
++  });
++});
++
++describe('TripStockReconciliationSection — P28c1 product name shown once', () => {
++  beforeEach(() => { apiGet.mockReset(); apiPost.mockReset(); });
++
++  it('distinctSku hides an SKU that only repeats the name (spaces and case ignored) and keeps a real code', () => {
++    expect(distinctSku(' भगर (BHAGAR)', 'भगर (BHAGAR)')).toBeNull();
++    expect(distinctSku('Khobara anjeer', 'KHOBARA ANJEER')).toBeNull();
++    expect(distinctSku('Rice  Premium', 'rice premium')).toBeNull();
++    expect(distinctSku('Rice', 'R-1')).toBe('R-1');
++    expect(distinctSku('Rice', '  ')).toBeNull();
++    expect(distinctSku('Rice', null)).toBeNull();
++  });
++
++  it('screen and print show the product name once when the SKU repeats it; a real SKU is still shown', async () => {
++    const d = fixture();
++    d.products[1] = { ...d.products[1], productName: ' भगर (BHAGAR)', sku: 'भगर (BHAGAR)' };
++    apiGet.mockResolvedValue(d);
++    setup();
++    await screen.findAllByText('A-25'); // the real code of the other product is still shown
++    expect(screen.queryByText('भगर (BHAGAR)', { selector: 'span.text-xs' })).toBeNull();
++    const print = vi.spyOn(window, 'print').mockImplementation(() => {});
++    await userEvent.setup().click(screen.getByRole('button', { name: /print \/ save pdf/i }));
++    const report = await waitFor(() => { const r = document.body.querySelector('.tsr-print-root'); expect(r).not.toBeNull(); return r as HTMLElement; });
++    expect(report.textContent).not.toContain('(भगर (BHAGAR))');
++    expect(report.textContent).toContain('भगर (BHAGAR)');
++    expect(report.textContent).toContain('Atta 25 KG (A-25)');
++    print.mockRestore();
+   });
+ });
++
++describe('TripStockReconciliationSection — P28d loading wording', () => {
++  beforeEach(() => { apiGet.mockReset(); apiPost.mockReset(); });
++
++  it('a trip dispatched with a confirmed loading check says so, never "not a confirmed load"', async () => {
++    const d = fixture();
++    d.loading = { evidence: 'CONFIRMED', label: 'Loaded: confirmed LC-3 by Admin One — every line as planned', checkLabel: 'LC-3' };
++    apiGet.mockResolvedValue(d);
++    setup();
++    expect(await screen.findByText(/Loaded: confirmed LC-3 by Admin One — every line as planned\. The quantities below are the trip plan; loading was confirmed against it before dispatch\./)).toBeInTheDocument();
++    expect(screen.queryByText(/not a confirmed load/)).toBeNull();
++  });
++
++  it('an emergency-bypass trip says "Loading not verified — emergency bypass"; an older trip keeps "not a confirmed load"', async () => {
++    expect(loadingNote({ evidence: 'EMERGENCY_BYPASS', label: 'Loading not verified — emergency bypass' })).toMatch(/^Loading not verified — emergency bypass\. .*not checked before this dispatch/);
++    expect(loadingNote({ evidence: 'NOT_RECORDED', label: 'Loading not recorded (dispatched before loading confirmation started)' }))
++      .toBe('Loading not recorded (dispatched before loading confirmation started), so every quantity below is the trip plan, not a confirmed load.');
++  });
++});

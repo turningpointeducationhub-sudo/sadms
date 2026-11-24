@@ -1,0 +1,68 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P32_today_bookings_cards/tree/apps/web/src/lib/api.ts	2026-10-23 16:01:51
++++ src/lib/api.ts	2026-10-25 18:51:44
+@@ -1,5 +1,7 @@
+ import type { ApiResponse, AuthUser, PaginationMeta } from '@sfa/shared';
+ import axios, { AxiosError, type AxiosInstance, type InternalAxiosRequestConfig } from 'axios';
++import { translate } from '@/i18n';
++import { localizeServerDetails, localizeServerMessage } from '@/i18n/serverMessages';
+ 
+ /**
+  * HTTP client.
+@@ -267,7 +269,7 @@
+ /** Normalises anything thrown by axios into a message plus field errors. */
+ export function parseApiError(error: unknown): { message: string; details?: Record<string, string[]> } {
+   if (error instanceof ApiError) {
+-    return { message: error.message, details: error.details };
++    return { message: localizeServerMessage(error.message), details: localizeServerDetails(error.details) };
+   }
+ 
+   if (axios.isAxiosError(error)) {
+@@ -276,19 +278,22 @@
+       | undefined;
+ 
+     if (payload?.error) {
+-      return { message: payload.error.message ?? 'Request failed.', details: payload.error.details };
++      return {
++        message: payload.error.message ? localizeServerMessage(payload.error.message) : translate('api.requestFailed'),
++        details: localizeServerDetails(payload.error.details),
++      };
+     }
+ 
+     if (error.code === 'ECONNABORTED') {
+-      return { message: 'The request timed out. Please try again.' };
++      return { message: translate('api.timeout') };
+     }
+ 
+     if (!error.response) {
+-      return { message: 'Cannot reach the server. Check your connection.' };
++      return { message: translate('api.noConnection') };
+     }
+   }
+ 
+-  return { message: error instanceof Error ? error.message : 'Something went wrong.' };
++  return { message: error instanceof Error ? error.message : translate('common.somethingWrong') };
+ }
+ 
+ /** The API's error code (e.g. `SUBMISSION_KEY_REUSED`), when the server answered with one. */
+@@ -315,16 +320,15 @@
+ 
+     if (!error.response || error.code === 'ECONNABORTED' || (status !== undefined && status >= 500)) {
+       const cause = error.code === 'ECONNABORTED'
+-        ? 'The server took too long to answer'
++        ? translate('api.causeSlow')
+         : !error.response
+-          ? 'No connection to the server'
+-          : 'The server had a problem';
++          ? translate('api.causeOffline')
++          : translate('api.causeServer');
+ 
+       // "Safe to tap again" only when this server has confirmed it recognises submission keys (see above).
+       return serverConfirmsSubmissionKeys()
+-        ? `${cause}, so it is not certain whether this was saved. Tap "${retryLabel}" again when you have signal — `
+-          + 'if it was already saved, SADMS shows it instead of saving it twice.'
+-        : `${cause}, so it is not certain whether this was saved. Check the ${listName} list before entering it again.`;
++        ? translate('api.uncertainSafe', { cause, button: retryLabel })
++        : translate('api.uncertainCheck', { cause, list: listName });
+     }
+   }
+ 

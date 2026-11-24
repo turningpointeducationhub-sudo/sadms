@@ -204,7 +204,8 @@ foreach (['+00:00', '+05:30'] as $session) {
                 $p = CaSalesExportService::prepare($expected, $expected, null);
                 $rows = array_values(array_filter($p['rows'], static fn (array $r) => $r['cells']['invoice_number'] === "$no$session"));
                 same(1, count($rows), "$no in the export range for $expected");
-                same($expected, $rows[0]['cells']['invoice_date'], "$no export date");
+                // The export writes the date as text like the CA's file ("14-Oct-26"; profile DATE_TEXT_FORMAT d-M-y).
+                same(date('d-M-y', strtotime($expected)), $rows[0]['cells']['invoice_date'], "$no export date");
             }
         } finally {
             $pdo->exec("SET time_zone = '+00:00'");

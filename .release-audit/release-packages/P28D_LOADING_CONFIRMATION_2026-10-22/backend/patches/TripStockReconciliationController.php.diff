@@ -1,0 +1,11 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28c_shortage_loss_signoff/tree/apps/api-php/src/Http/Controllers/TripStockReconciliationController.php	2026-10-19 10:10:03
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28d_loading_confirmation/tree/apps/api-php/src/Http/Controllers/TripStockReconciliationController.php	2026-10-22 19:37:59
+@@ -111,7 +111,7 @@
+         $row++;
+         foreach ([
+             'Quantities are in each product\'s own unit; KG, BAG and PCS are never added together, so there is no total row.',
+-            '"Planned" is the trip plan. Physical loading is not recorded in this version, so no quantity here is a confirmed load.',
++            $data['loading']['excelNote'] ?? '"Planned" is the trip plan. Physical loading is not recorded in this version, so no quantity here is a confirmed load.',
+             '"Expected back — not attempted (recorded)": recorded when the trip was completed; receivable like not-accepted goods.',
+             '"Not attempted (no return record)": a calculation for trips still out or completed before trip stock reconciliation; not receivable.',
+             '"Damaged": physically received, not saleable; it enters saleable stock only when returned after inspection; disposal moves no stock.',

@@ -1,0 +1,35 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28c1_return_dialog_wording/tree/apps/web/src/components/vehiclePlans/TripStockReconciliationSection.tsx	2026-10-22 19:18:10
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28d_loading_confirmation/tree/apps/web/src/components/vehiclePlans/TripStockReconciliationSection.tsx	2026-10-22 20:28:19
+@@ -24,7 +24,8 @@
+  * P28c — Declare Shortage → Approve Loss (no direct write-off), damaged decisions, recovery after loss, corrections and
+  * the physical-stock sign-off / reopen (TripReconciliationActions); commercial status shown beside, never mixed in.
+  *
+- * Never labels a quantity "loaded" (loading is not recorded in this version) and never adds different units together.
++ * P28d — the loading line (header, print) is the server's: "Loaded: confirmed LC-n …", "Loading not verified — emergency bypass"
++ * or "Loading not recorded …"; this screen never calls a quantity loaded on its own. Different units are never added together.
+  */
+ 
+ type Tone = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
+@@ -60,6 +61,13 @@
+   const s = (sku ?? '').trim();
+ 
+   return s === '' || norm(s) === norm(name) ? null : s;
++}
++
++/** P28d — what the trip records about loading, in one sentence for the screen (the label itself is the server's). */
++export function loadingNote(loading: { evidence: string; label: string }): string {
++  if (loading.evidence === 'CONFIRMED') return `${loading.label}. The quantities below are the trip plan; loading was confirmed against it before dispatch.`;
++  if (loading.evidence === 'EMERGENCY_BYPASS') return `${loading.label}. The quantities below are the trip plan; loading was not checked before this dispatch.`;
++  return `${loading.label}, so every quantity below is the trip plan, not a confirmed load.`;
+ }
+ 
+ /** The API sends UTC "YYYY-MM-DD HH:MM:SS(.mmm)" without a zone; parse it as UTC and show India time. */
+@@ -346,7 +354,7 @@
+               <div><span className="text-muted-foreground">Trip: </span>{data.plan.status === 'COMPLETED' ? `Completed ${formatUtcAsIst(data.plan.completedAt)}` : data.plan.status.toLowerCase()}</div>
+             </div>
+             <div className="rounded-md border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
+-              <p>{data.loading.label}, so every quantity below is the trip <b>plan</b>, not a confirmed load.</p>
++              <p>{loadingNote(data.loading)}</p>
+               <p className="mt-1">“Not attempted” is recorded when the trip is completed and can then be received like not-accepted goods. On a trip still out, or completed before trip stock reconciliation, it is only a calculation (“no return record”). Damaged goods are held outside saleable stock.</p>
+             </div>
+             {data.receiptsPausedMessage && (

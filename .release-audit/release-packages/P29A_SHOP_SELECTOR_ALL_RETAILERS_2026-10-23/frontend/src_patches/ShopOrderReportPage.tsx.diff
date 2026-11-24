@@ -1,0 +1,256 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P29_shop_order_report/tree/apps/web/src/pages/ShopOrderReportPage.tsx	2026-10-23 01:01:12
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P29a_shop_selector_all_retailers/tree/apps/web/src/pages/ShopOrderReportPage.tsx	2026-10-23 09:22:41
+@@ -1,5 +1,5 @@
+ import { formatCurrency, formatNumber, ORDER_STATUS_LABELS, ORDER_STATUS_TONE, type OrderStatus } from '@sfa/shared';
+-import { useQuery } from '@tanstack/react-query';
++import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+ import { ChevronDown, ChevronRight, CircleAlert, FileSpreadsheet, Printer, Search, Store, Table2 } from 'lucide-react';
+ import * as React from 'react';
+ import { createPortal } from 'react-dom';
+@@ -136,6 +136,23 @@
+ 
+ // ---------------------------------------------------------------------------------------------- shop picker
+ 
++export interface ShopsPage {
++  items: ShopOption[];
++  total: number;
++  page: number;
++  perPage: number;
++  totalPages: number;
++  search: string;
++}
++
++const SHOPS_PER_PAGE = 50;
++
++/**
++ * P29a — every shop of the company is reachable: alphabetical pages of 50 with the total ("Showing X of Y retailers"),
++ * "Load more" and loading on scroll; search runs on the server over ALL shops (name, code, owner). The list does not depend
++ * on the report's dates or status. The selected shop stays shown (pinned at the top while the list is open) until another
++ * one is chosen; closing without choosing keeps it.
++ */
+ export function ShopPicker({ value, onChange, error }: {
+   value: ShopOption | null;
+   onChange: (shop: ShopOption | null) => void;
+@@ -144,26 +161,50 @@
+   const [text, setText] = React.useState('');
+   const [open, setOpen] = React.useState(false);
+   const [active, setActive] = React.useState(0);
+-  const search = useDebounced(text, 300);
++  const search = useDebounced(text.trim(), 300);
+   const listId = React.useId();
++  const rootRef = React.useRef<HTMLDivElement>(null);
++  const listRef = React.useRef<HTMLUListElement>(null);
+ 
+-  const shops = useQuery({
++  const shops = useInfiniteQuery({
+     queryKey: ['shop-order-report-shops', search],
+-    queryFn: () => apiGet<ShopOption[]>('/reports/shop-orders/shops', { search }),
++    queryFn: ({ pageParam }) => apiGet<ShopsPage>('/reports/shop-orders/shops', { search, page: pageParam, perPage: SHOPS_PER_PAGE }),
++    initialPageParam: 1,
++    getNextPageParam: (last) => (last.page < last.totalPages ? last.page + 1 : undefined),
+     enabled: open,
+     staleTime: 30_000,
+   });
+-  const options = shops.data ?? [];
++  const options = React.useMemo(() => shops.data?.pages.flatMap((p) => p.items) ?? [], [shops.data]);
++  const total = shops.data?.pages[0]?.total ?? 0;
++  const loadMore = React.useCallback(() => {
++    if (shops.hasNextPage && !shops.isFetchingNextPage) void shops.fetchNextPage();
++  }, [shops]);
+ 
++  // Close only on a tap/click outside (not on blur), so scrolling the list on a phone never closes it.
++  React.useEffect(() => {
++    if (!open) return undefined;
++    const onDown = (e: PointerEvent) => { if (!rootRef.current?.contains(e.target as Node)) setOpen(false); };
++    document.addEventListener('pointerdown', onDown);
++    return () => document.removeEventListener('pointerdown', onDown);
++  }, [open]);
++  React.useEffect(() => { setActive(0); }, [search]);
++  React.useEffect(() => {
++    listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: 'nearest' });
++  }, [active]);
++
+   const choose = (shop: ShopOption) => {
+     onChange(shop);
+     setText('');
+     setOpen(false);
+   };
++  const onScroll = (e: React.UIEvent<HTMLUListElement>) => {
++    const el = e.currentTarget;
++    if (el.scrollHeight - el.scrollTop - el.clientHeight < 120) loadMore();
++  };
+ 
+   return (
+     <Field label="Shop" htmlFor="shop-search" error={error} required className="min-w-[260px] flex-1">
+-      <div className="relative">
++      <div className="relative" ref={rootRef}>
+         {value && !open ? (
+           <button
+             type="button"
+@@ -176,6 +217,7 @@
+             <span className="shrink-0 text-muted-foreground">· {value.code}</span>
+             {value.isDeleted && <Badge tone="danger">Deleted</Badge>}
+             {!value.isDeleted && !value.isActive && <Badge tone="neutral">Inactive</Badge>}
++            <ChevronDown className="ml-auto size-4 shrink-0 text-muted-foreground" />
+           </button>
+         ) : (
+           <div className="relative">
+@@ -192,10 +234,12 @@
+               value={text}
+               autoFocus={open && value !== null}
+               onFocus={() => setOpen(true)}
+-              onBlur={() => window.setTimeout(() => setOpen(false), 150)}
+-              onChange={(e) => { setText(e.target.value); setActive(0); setOpen(true); }}
++              onChange={(e) => { setText(e.target.value); setOpen(true); }}
+               onKeyDown={(e) => {
+-                if (e.key === 'ArrowDown') { e.preventDefault(); setActive((i) => Math.min(i + 1, options.length - 1)); }
++                if (e.key === 'ArrowDown') {
++                  e.preventDefault();
++                  if (active >= options.length - 1) loadMore(); else setActive((i) => i + 1);
++                }
+                 if (e.key === 'ArrowUp') { e.preventDefault(); setActive((i) => Math.max(i - 1, 0)); }
+                 if (e.key === 'Enter' && options[active]) { e.preventDefault(); choose(options[active]); }
+                 if (e.key === 'Escape') setOpen(false);
+@@ -204,36 +248,74 @@
+           </div>
+         )}
+         {open && (
+-          <ul
+-            id={listId}
+-            role="listbox"
+-            className="absolute z-30 mt-1 max-h-72 w-full overflow-auto rounded-md border border-border bg-popover p-1 text-sm shadow-lg"
+-          >
+-            {shops.isLoading && <li className="px-3 py-2 text-muted-foreground">Searching…</li>}
+-            {shops.isError && <li className="px-3 py-2 text-destructive">Could not load shops.</li>}
+-            {!shops.isLoading && !shops.isError && options.length === 0 && (
+-              <li className="px-3 py-2 text-muted-foreground">No shop matches “{search}”.</li>
++          <div className="absolute z-30 mt-1 w-full overflow-hidden rounded-md border border-border bg-popover text-sm shadow-lg">
++            {value && (
++              <div className="flex items-center gap-2 border-b border-border bg-muted/40 px-3 py-2 text-xs">
++                <span className="text-muted-foreground">Selected:</span>
++                <span className="truncate font-medium">{value.name}</span>
++                <span className="shrink-0 text-muted-foreground">· {value.code}</span>
++              </div>
+             )}
+-            {options.map((shop, i) => (
+-              <li
+-                key={shop.id}
+-                role="option"
+-                aria-selected={value?.id === shop.id}
+-                onMouseDown={(e) => { e.preventDefault(); choose(shop); }}
+-                onMouseEnter={() => setActive(i)}
+-                className={cn('flex cursor-pointer items-center gap-2 rounded px-3 py-2', i === active && 'bg-accent')}
+-              >
+-                <span className="min-w-0 flex-1">
+-                  <span className="block truncate font-medium">{shop.name}</span>
+-                  <span className="block truncate text-xs text-muted-foreground">
+-                    Code {shop.code}{shop.ownerName ? ` · ${shop.ownerName}` : ''}
++            <ul
++              id={listId}
++              ref={listRef}
++              role="listbox"
++              aria-label="Shops"
++              onScroll={onScroll}
++              className="max-h-[min(60vh,22rem)] overflow-y-auto overscroll-contain p-1"
++            >
++              {shops.isLoading && <li className="px-3 py-2 text-muted-foreground">Loading shops…</li>}
++              {shops.isError && <li className="px-3 py-2 text-destructive">Could not load shops.</li>}
++              {!shops.isLoading && !shops.isError && options.length === 0 && (
++                <li className="px-3 py-2 text-muted-foreground">{search ? `No shop matches “${search}”.` : 'No shops found.'}</li>
++              )}
++              {options.map((shop, i) => (
++                <li
++                  key={shop.id}
++                  data-index={i}
++                  role="option"
++                  aria-selected={value?.id === shop.id}
++                  onMouseDown={(e) => e.preventDefault()}
++                  onClick={() => choose(shop)}
++                  onMouseEnter={() => setActive(i)}
++                  className={cn(
++                    'flex min-h-11 cursor-pointer items-center gap-2 rounded px-3 py-2',
++                    i === active && 'bg-accent',
++                    value?.id === shop.id && 'font-semibold',
++                  )}
++                >
++                  <span className="min-w-0 flex-1">
++                    <span className="block truncate">{shop.name}</span>
++                    <span className="block truncate text-xs font-normal text-muted-foreground">
++                      Code {shop.code}{shop.ownerName ? ` · ${shop.ownerName}` : ''}
++                    </span>
+                   </span>
++                  {shop.isDeleted && <Badge tone="danger">Deleted</Badge>}
++                  {!shop.isDeleted && !shop.isActive && <Badge tone="neutral">Inactive</Badge>}
++                </li>
++              ))}
++            </ul>
++            {!shops.isLoading && !shops.isError && total > 0 && (
++              <div className="flex items-center justify-between gap-2 border-t border-border px-3 py-2 text-xs text-muted-foreground">
++                <span aria-live="polite">
++                  Showing {formatNumber(options.length)} of {formatNumber(total)} {search ? `shops matching “${search}”` : 'retailers'}
+                 </span>
+-                {shop.isDeleted && <Badge tone="danger">Deleted</Badge>}
+-                {!shop.isDeleted && !shop.isActive && <Badge tone="neutral">Inactive</Badge>}
+-              </li>
+-            ))}
+-          </ul>
++                {shops.hasNextPage && (
++                  <Button
++                    type="button"
++                    variant="outline"
++                    size="sm"
++                    className="h-7"
++                    onMouseDown={(e) => e.preventDefault()}
++                    onClick={loadMore}
++                    disabled={shops.isFetchingNextPage}
++                  >
++                    {shops.isFetchingNextPage ? 'Loading…' : 'Load more'}
++                  </Button>
++                )}
++              </div>
++            )}
++          </div>
+         )}
+       </div>
+     </Field>
+@@ -376,6 +458,16 @@
+     return q;
+   }, [applied.shopId, applied.from, applied.to, applied.month, applied.status, appliedMode]);
+ 
++  // P29a — what the filter controls would request now. When it differs from the applied query the report on screen (and
++  // every download and print, which always use appliedQuery) is out of step with the controls: say so plainly.
++  const draftQuery = React.useMemo(() => {
++    if (!shop) return null;
++    const q: Record<string, string> = { shopId: shop.id, ...periodQuery(mode, { from, to, month }) };
++    if (status) q.status = status;
++    return q;
++  }, [shop, mode, from, to, month, status]);
++  const pendingChanges = appliedQuery !== null && JSON.stringify(draftQuery) !== JSON.stringify(appliedQuery);
++
+   const report = useQuery({
+     queryKey: ['shop-order-report', appliedQuery, params.page],
+     queryFn: () => apiGet<ShopOrderReport>('/reports/shop-orders', { ...appliedQuery, page: params.page, perPage: params.perPage }),
+@@ -560,13 +652,22 @@
+             )}
+ 
+             <div className="flex gap-2">
+-              <Button onClick={apply}>Apply Filters</Button>
++              <Button onClick={apply} className={cn(pendingChanges && 'ring-2 ring-amber-400 ring-offset-1')}>
++                Apply Filters{pendingChanges && <span aria-hidden className="ml-1 text-amber-300">•</span>}
++              </Button>
+               <Button variant="outline" onClick={reset}>Reset</Button>
+             </div>
+           </div>
+           <p className="text-xs text-muted-foreground">
+             Dates are the day the order was <b>placed</b> (India time) — not invoice, dispatch or delivery date. This Month = 1st to today.
+           </p>
++          {pendingChanges && (
++            <div role="status" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
++              <b>Filters changed — not applied yet.</b> The report below, its downloads and print still use
++              {data ? <> {data.filter.shop.name} · {data.filter.shop.code} · {data.filter.periodLabel} · {data.filter.statusLabel}</> : ' the previous filters'}.
++              {' '}Press <b>Apply Filters</b> to update, or <b>Reset</b>.
++            </div>
++          )}
+         </CardContent>
+       </Card>
+ 

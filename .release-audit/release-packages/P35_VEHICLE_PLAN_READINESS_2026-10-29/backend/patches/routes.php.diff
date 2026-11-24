@@ -1,0 +1,20 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/release-packages/P35_VEHICLE_PLAN_READINESS_2026-10-29/backend/baseline/src/routes.php	2026-10-29 14:02:14
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/release-packages/P35_VEHICLE_PLAN_READINESS_2026-10-29/backend/files/src/routes.php	2026-10-29 14:02:14
+@@ -33,6 +33,7 @@
+ use App\Http\Controllers\OrderExportController;
+ use App\Http\Controllers\PaymentController;
+ use App\Http\Controllers\PaymentSettingsController;
++use App\Http\Controllers\VehiclePlanningSettingsController;
+ use App\Http\Controllers\PaymentReportController;
+ use App\Http\Controllers\RefundController;
+ use App\Http\Controllers\PodEvidenceController;
+@@ -496,6 +497,9 @@
+ // P21 — the business's UPI receiving details (shown to drivers as a payment QR). Tenant from the session only.
+ $router->get('/payment-settings', [new PaymentSettingsController(), 'show'], ['SUPER_ADMIN']);
+ $router->patch('/payment-settings', [new PaymentSettingsController(), 'update'], ['SUPER_ADMIN']);
++// P35 — this company's "dispatch only through a vehicle plan" switch (off by default). Tenant from the session only.
++$router->get('/vehicle-planning-settings', [new VehiclePlanningSettingsController(), 'show'], ['SUPER_ADMIN']);
++$router->patch('/vehicle-planning-settings', [new VehiclePlanningSettingsController(), 'update'], ['SUPER_ADMIN']);
+ $router->get('/company', [$company, 'show'], ['SUPER_ADMIN']);
+ $router->patch('/company', [$company, 'update'], ['SUPER_ADMIN']);
+ 

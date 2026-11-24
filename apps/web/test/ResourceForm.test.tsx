@@ -316,11 +316,11 @@ describe('ResourceForm — field-level format validation (F-2 phone digits)', ()
 
     // Correcting it clears the error and allows a normal save — historical
     // data is never silently rewritten, only blocked until fixed by hand.
-    await user.type(input, '0');
+    await user.type(input, '1');
     await user.click(screen.getByRole('button', { name: /save/i }));
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalled());
-    expect(onSubmit.mock.calls[0]![0]).toMatchObject({ phone: '9000000100' });
+    expect(onSubmit.mock.calls[0]![0]).toMatchObject({ phone: '9000000101' });
   });
 
   it('clears the client-side error as soon as the field is edited, before the next submit', async () => {

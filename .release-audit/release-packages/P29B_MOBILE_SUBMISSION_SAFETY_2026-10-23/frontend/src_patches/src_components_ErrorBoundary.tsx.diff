@@ -1,0 +1,40 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P29a_shop_selector_all_retailers/tree/apps/web/src/components/ErrorBoundary.tsx	2026-08-31 20:27:36
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P29b_mobile_submission_safety/tree/apps/web/src/components/ErrorBoundary.tsx	2026-10-23 16:00:25
+@@ -26,6 +26,20 @@
+   retriedInPlace: boolean;
+ }
+ 
++/**
++ * P29b — whether the browser is machine-translating the page. Chrome marks <html> with `translated-ltr`/`-rtl` and
++ * rewrites its `lang`; the translation replaces text under React, which makes later updates fail (reproduced: a
++ * translated page crashes here the moment a save button switches to its saving state — after the save request has
++ * already been sent). SADMS has no Hindi/Marathi screens of its own yet, so translation is not blocked; this says so
++ * when it is the likely cause.
++ */
++export function pageIsTranslated(): boolean {
++  const root = document.documentElement;
++
++  return root.classList.contains('translated-ltr') || root.classList.contains('translated-rtl')
++    || (root.lang !== '' && !root.lang.toLowerCase().startsWith('en'));
++}
++
+ export class ErrorBoundary extends React.Component<Props, State> {
+   state: State = { hasError: false, retriedInPlace: false };
+ 
+@@ -59,8 +73,15 @@
+           <div>
+             <p className="font-medium text-foreground">Something went wrong</p>
+             <p className="mt-1 text-sm text-muted-foreground">
+-              This screen ran into a problem. Your data is safe — try again.
++              This screen ran into a problem. If you had just tapped a save button (Place order, Create retailer…), it
++              may already have been saved — check the list before entering it again.
+             </p>
++            {pageIsTranslated() && (
++              <p className="mt-2 text-sm font-medium text-foreground" data-testid="error-translated">
++                Your browser is translating this page. Translation can break SADMS screens like this one — if it keeps
++                happening, check the list first, then try again with translation turned off for this site.
++              </p>
++            )}
+           </div>
+           <Button onClick={this.handleRetry} className="mt-1">
+             <RotateCw className="size-4" />

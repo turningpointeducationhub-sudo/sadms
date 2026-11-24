@@ -1,0 +1,29 @@
+# P28a post-deploy check 5 (read-only, deployed code's own read models), sadms.shop, 2026-10-15T13:43:27Z, script sha256 01d3b14fa5a11717…
+delivered attempts on vehicle trips (order / trip / outcome / order status):
+   SO/2026-27/01724 / VP/2026-27/00018 (DISPATCHED) / PARTIAL / OUT_FOR_DELIVERY
+   SO/2026-27/00810 / VP/2026-27/00013 (DISPATCHED) /  / DELIVERED
+   SO/2026-27/00319 / VP/2026-27/00009 (DISPATCHED) /  / DELIVERED
+   SO/2026-27/00165 / VP/2026-27/00007 (DISPATCHED) /  / DELIVERED
+   SO/2026-27/00290 / VP/2026-27/00006 (DISPATCHED) /  / DELIVERED
+
+== SO/2026-27/01724 on VP/2026-27/00018 — trips this order was on: 1
+   line (SKU)                         unit  | trip view: deliv / not acc   | order card: deliv / rejected | pending return trip | card
+   भगर (BHAGAR)                 KG    |            2 / 2             |            2 / 2             | 2 | 2  MATCH
+   KHOBARA ANJEER                     KG    |            1 / 3             |            1 / 3             | 3 | 3  MATCH
+
+== SO/2026-27/00810 on VP/2026-27/00013 — trips this order was on: 1
+   line (SKU)                         unit  | trip view: deliv / not acc   | order card: deliv / rejected | pending return trip | card
+   भगर (BHAGAR)                 KG    |          100 / 0             |          100 / 0             | 0 | 0  MATCH
+   किशमिश (KISHMISH)      KG    |            5 / 0             |            5 / 0             | 0 | 0  MATCH
+   ग्रीन वाटाणा (GREEN VATANA) KG    |            5 / 0             |            5 / 0             | 0 | 0  MATCH
+   चवली मीडियम (CHAVALI MEDIUM) KG    |            5 / 0             |            5 / 0             | 0 | 0  MATCH
+   नारळ मद्रास बिग  (NARAL MADRAS BIG PCS   |           12 / 0             |           12 / 0             | 0 | 0  MATCH
+
+== SO/2026-27/00319 on VP/2026-27/00009 — trips this order was on: 1
+   line (SKU)                         unit  | trip view: deliv / not acc   | order card: deliv / rejected | pending return trip | card
+   चवली बारीक       KG    |            0 / 0             |            1 / 0             | 0 | 0  MISMATCH
+   चवली मीडियम    KG    |            0 / 0             |            1 / 0             | 0 | 0  MISMATCH
+   चोला बारीक       KG    |            0 / 0             |            1 / 0             | 0 | 0  MISMATCH
+
+orders compared: 3; mismatches on single-trip orders: 3
+exit 0

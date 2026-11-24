@@ -1,0 +1,29 @@
+--- a/src/Http/Controllers/ProductController.php
++++ b/src/Http/Controllers/ProductController.php
+@@ -200,6 +200,26 @@
+             'remarks' => 'nullable|string|max:500',
+         ]);
+ 
++        /*
++         * The quantity is signed — the form says "Positive to add stock, negative to remove it" — and the type
++         * names a direction for three of the four choices. A type that disagrees with the sign is refused rather
++         * than reinterpreted, so a "Damage / loss" can never raise stock (P26, finding S5). Adjustment is the
++         * one type that may go either way. Zero changes nothing and is not a movement.
++         */
++        $sign = Money::compare((string) $data['quantity'], '0');
++        $wrongWay = match ($data['type']) {
++            'PURCHASE' => $sign < 0 ? 'A purchase adds stock: enter a positive quantity.' : null,
++            'RETURN' => $sign < 0 ? 'A return adds stock: enter a positive quantity.' : null,
++            'DAMAGE' => $sign > 0 ? 'Damage or loss removes stock: enter a negative quantity, for example -5.' : null,
++            default => null,
++        };
++        if ($sign === 0) {
++            $wrongWay = 'Enter a quantity other than zero.';
++        }
++        if ($wrongWay !== null) {
++            throw HttpException::businessRule('quantity', $wrongWay);
++        }
++
+         $balance = Database::transaction(function () use ($product, $data) {
+             // Locked so two adjustments cannot both read the same balance and
+             // write conflicting results.

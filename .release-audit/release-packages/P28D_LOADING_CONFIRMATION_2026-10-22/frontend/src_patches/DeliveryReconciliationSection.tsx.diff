@@ -1,0 +1,15 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28c_shortage_loss_signoff/tree/apps/web/src/components/orders/DeliveryReconciliationSection.tsx	2026-10-19 10:22:05
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28c1_return_dialog_wording/tree/apps/web/src/components/orders/DeliveryReconciliationSection.tsx	2026-10-20 23:45:15
+@@ -1099,9 +1099,9 @@
+           <DialogHeader>
+             <DialogTitle>Receive Rejected Return</DialogTitle>
+             <DialogDescription>
+-              Record rejected goods that have physically returned to the warehouse, or that have been resolved
+-              without returning (written off). This does not mark the order delivered, and does not change stock,
+-              invoices, or payments beyond the sellable-stock increase for any quantity you restock.
++              Record rejected goods that have physically returned to the warehouse — restocked, or held as damaged.
++              Goods that have not come back are not recorded here. This does not mark the order delivered, and does
++              not change stock, invoices, or payments beyond the sellable-stock increase for any quantity you restock.
+             </DialogDescription>
+           </DialogHeader>
+           <DialogBody className="space-y-4">

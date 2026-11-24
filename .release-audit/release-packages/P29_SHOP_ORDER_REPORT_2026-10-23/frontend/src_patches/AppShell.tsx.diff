@@ -1,0 +1,18 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28d_loading_confirmation/tree/apps/web/src/components/layout/AppShell.tsx	2026-10-07 19:26:05
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P29_shop_order_report/tree/apps/web/src/components/layout/AppShell.tsx	2026-10-22 23:54:06
+@@ -1,6 +1,6 @@
+ import type { UserRole } from '@sfa/shared';
+ import {
+-  Plus, Boxes, Building2, CalendarDays, ChevronDown, FileSpreadsheet, Home, LayoutDashboard, LogOut, MapPin,
++  Plus, Boxes, Building2, CalendarDays, ChevronDown, ClipboardList, FileSpreadsheet, Home, LayoutDashboard, LogOut, MapPin,
+   BarChart3, Coins, Menu, Moon, Package, PieChart, Percent, Phone, Receipt, Route, Ruler, ShoppingCart, Store, Sun, Tags, Target, Truck, User, Users, Warehouse, X,
+ } from 'lucide-react';
+ import * as React from 'react';
+@@ -109,6 +109,7 @@
+     items: [
+       { to: '/reports', label: 'Sales Reports', icon: BarChart3, roles: STAFF },
+       { to: '/order-summary', label: 'Order Summary', icon: PieChart, roles: ADMIN },
++      { to: '/shop-order-report', label: 'Shop-wise Order Report', icon: ClipboardList, roles: ADMIN },
+       { to: '/ca-tally-export', label: 'CA / Tally Export', icon: FileSpreadsheet, roles: ADMIN },
+       { to: '/payment-summary', label: 'Payment / Collection Summary', icon: Receipt, roles: STAFF },
+       { to: '/targets', label: 'Targets', icon: Target, roles: STAFF },

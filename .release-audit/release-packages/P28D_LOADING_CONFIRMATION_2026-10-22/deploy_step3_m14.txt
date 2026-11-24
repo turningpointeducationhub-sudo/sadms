@@ -1,0 +1,13 @@
+start 19:19:03 UTC
+applying M14 (aaf99ec0c2dcf38b…) to u339720665_sadms
+new tables: 3
+new columns: 7
+quantity_basis has LOADED_CONFIRMED: 1
+existing plans unchanged: 20 (with loading evidence 0, version <> 0 0)
+loading gate: off
+loading-gate triggers: trg_orders_loading_gate,trg_vp_loading_gate
+bypass windows: 0
+ledger total: 33
+EXPECTED: new tables 3 · new columns 7 · LOADED_CONFIRMED 1 · existing plans unchanged (0 / 0) · loading-gate triggers trg_orders_loading_gate,trg_vp_loading_gate (inactive while the gate is off) · loading gate off · bypass windows 0 · ledger total 33
+exit=0
+end 19:19:04 UTC

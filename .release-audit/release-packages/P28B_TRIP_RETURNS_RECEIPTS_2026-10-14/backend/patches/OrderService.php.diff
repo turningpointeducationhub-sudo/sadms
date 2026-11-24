@@ -1,0 +1,277 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/api-php/src/Domain/OrderService.php	2026-10-12 12:25:35
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28b_trip_returns_receipts/tree/apps/api-php/src/Domain/OrderService.php	2026-10-14 18:05:10
+@@ -276,9 +276,10 @@
+      *     credited — see docs/PHASE7C_PRE_IMPLEMENTATION_AUDIT.md sections
+      *     3 and 6 for why this could not safely be left unmodified.
+      */
+-    public static function transition(string $orderId, string $toStatus, ?string $remarks, bool $skipDeliveredFinancials = false): void
++    public static function transition(string $orderId, string $toStatus, ?string $remarks, bool $skipDeliveredFinancials = false, bool $physicalReturnConfirmed = false,
++        bool $officeTripResolution = false): void
+     {
+-        Database::transaction(static function () use ($orderId, $toStatus, $remarks, $skipDeliveredFinancials): void {
++        Database::transaction(static function () use ($orderId, $toStatus, $remarks, $skipDeliveredFinancials, $physicalReturnConfirmed, $officeTripResolution): void {
+             $tenantId = Auth::tenantId();
+ 
+             /*
+@@ -304,6 +305,21 @@
+             }
+ 
+             /*
++             * P28b — an order that went out on vehicle trips is moved to Out for Delivery / Delivered only while it is on
++             * a DISPATCHED trip (the driver's screens, inside that trip). Once its trips are over and it is not out again
++             * (received back, closed, or released and waiting for the next trip), a manual status change would claim a
++             * delivery that did not happen — and Delivered would credit targets and the retailer's outstanding. Checked
++             * here, after the order row lock, so no screen (or an old browser tab) can bypass it. The one internal caller
++             * allowed past it is advanceAttemptedDispatch(), the status step Close / Release record themselves.
++             */
++            if (!$officeTripResolution) {
++                $tripRefusal = self::tripStatusRefusal($order, $toStatus);
++                if ($tripRefusal !== null) {
++                    throw HttpException::conflict($tripRefusal);
++                }
++            }
++
++            /*
+              * 2026-09-29 handover finding OBS-10 (proposed rule, pending client review): a SALES_EXECUTIVE or RETAILER
+              * may cancel only before dispatch and only while no tax invoice exists. Checked here, after the row lock,
+              * so a dispatch committing between the controller's read and this point cannot slip through. Office
+@@ -426,7 +442,34 @@
+              * first is what this check (and restoreStock() below) sees; there is no window where a genuinely
+              * concurrent request bypasses it.
+              */
++            /*
++             * P28b — dispatched-order cancellation guard (DESIGN §15.5–15.6). restoreStock() below credits the full
++             * ordered quantity without anyone counting the goods, so once goods went out on a vehicle trip the
++             * physical path is: complete the trip, receive the goods (Trip Stock Reconciliation / Receive Rejected
++             * Return), then Close Remaining Quantity and a credit note. Checked under this order's row lock — every
++             * receipt locks the same row, so a cancel and a receipt always serialize. The P26 checks below still apply.
++             * One exception, so no older order is stranded: an order whose only vehicle trips were completed BEFORE
++             * P28b (no expected-return record exists for them) with nothing pending on an attempt line may still be
++             * cancelled, but only with an explicit "goods physically back at the godown" confirmation.
++             */
++            $legacyCancel = null;
+             if ($toStatus === 'CANCELLED' && in_array($from, ['DISPATCHED', 'OUT_FOR_DELIVERY'], true)) {
++                $guard = self::cancellationGuard($order, true);
++                if ($guard['mode'] === 'REFUSED' || ($guard['mode'] === 'LEGACY_CONFIRM' && !$physicalReturnConfirmed)) {
++                    throw HttpException::conflict($guard['message']);
++                }
++                if ($guard['mode'] === 'LEGACY_CONFIRM') {
++                    $reason = trim((string) $remarks);
++                    if (mb_strlen($reason) < self::LEGACY_CANCEL_REASON_MIN) {
++                        throw HttpException::validation(['remarks' => ['Give the reason for cancelling and how the goods were counted (at least '
++                            . self::LEGACY_CANCEL_REASON_MIN . ' characters).']]);
++                    }
++                    $remarks = $reason . ' [Confirmed by admin: goods counted and physically back at the godown]';
++                    $legacyCancel = $guard;
++                }
++            }
++
++            if ($toStatus === 'CANCELLED' && in_array($from, ['DISPATCHED', 'OUT_FOR_DELIVERY'], true)) {
+                 $deliveredQty = Database::scalar(
+                     'SELECT COALESCE(SUM(dei.delivered_qty), 0)
+                        FROM delivery_event_items dei
+@@ -474,6 +517,23 @@
+                 'to_status' => $toStatus,
+                 'remarks' => $remarks,
+             ]);
++
++            // P28b legacy cancellation exception: written in THIS transaction (not the best-effort Audit::record), so
++            // the cancellation and its audit entry commit together or not at all.
++            if ($legacyCancel !== null) {
++                Database::insert('audit_logs', [
++                    'id' => Uuid::v4(),
++                    'tenant_id' => $tenantId,
++                    'user_id' => Auth::id(),
++                    'action' => 'order_cancelled_legacy_physical_return_confirmed',
++                    'entity_type' => 'order',
++                    'entity_id' => $orderId,
++                    'description' => mb_substr('Cancelled ' . $order['order_number'] . ' under the pre-P28b trip exception: admin confirmed the goods were counted and are physically back at the godown. Reason: ' . trim((string) $remarks), 0, 500),
++                    'changes' => json_encode(['physicalReturnConfirmed' => true, 'fromStatus' => $from, 'trips' => $legacyCancel['trips'],
++                        'goLiveAt' => $legacyCancel['goLiveAt'], 'stockRestored' => $legacyCancel['restoreLines']], JSON_THROW_ON_ERROR),
++                    'ip_address' => $_SERVER['REMOTE_ADDR'] ?? null,
++                ]);
++            }
+ 
+             self::notify($order, $toStatus);
+         });
+@@ -496,16 +556,176 @@
+             return false;
+         }
+ 
+-        return Database::scalar(
+-            'SELECT 1 FROM delivery_events WHERE tenant_id = :t AND order_id = :o LIMIT 1',
++        if (Database::scalar('SELECT 1 FROM delivery_events WHERE tenant_id = :t AND order_id = :o LIMIT 1',
++            ['t' => $order['tenant_id'], 'o' => $order['id']]) !== null) {
++            return true;
++        }
++
++        // P28b — or every vehicle trip it went out on is over and it is not out again (never attempted: recorded as
++        // expected back at completion, or completed before P28b). A manual Out for Delivery is refused for such an order
++        // (tripStatusRefusal), so Close / Release start from DISPATCHED instead — not while recovery mode pauses all
++        // trip-reconciliation writes.
++        return self::tripStatusRefusal($order, 'OUT_FOR_DELIVERY') !== null && self::p28bWritesMode() !== 'ALL_PAUSED';
++    }
++
++    /**
++     * P28b — why a manual Out for Delivery / Delivered is refused for this order, or null when allowed: the order went
++     * out on at least one vehicle trip and is not on a DISPATCHED trip now. Orders never put on a vehicle trip (generic
++     * Dispatched button) are unchanged.
++     */
++    public static function tripStatusRefusal(array $order, string $toStatus): ?string
++    {
++        if (!in_array($toStatus, ['OUT_FOR_DELIVERY', 'DELIVERED'], true)) {
++            return null;
++        }
++        $row = Database::selectOne(
++            "SELECT COALESCE(SUM(vp.dispatched_at IS NOT NULL), 0) AS went_out, COALESCE(SUM(vp.status = 'DISPATCHED'), 0) AS out_now,
++                    MAX(CASE WHEN vp.dispatched_at IS NOT NULL THEN vp.plan_number END) AS last_trip
++               FROM vehicle_plan_orders vpo JOIN vehicle_plans vp ON vp.id = vpo.vehicle_plan_id
++              WHERE vpo.tenant_id = :t AND vpo.order_id = :o AND vpo.removed_at IS NULL",
+             ['t' => $order['tenant_id'], 'o' => $order['id']]
+-        ) !== null;
++        );
++        if ((int) ($row['went_out'] ?? 0) === 0 || (int) ($row['out_now'] ?? 0) > 0) {
++            return null;
++        }
++
++        return 'This order went out on trip ' . $row['last_trip'] . ', which is over, and it is not out on a trip now, so it cannot be marked '
++            . ($toStatus === 'DELIVERED' ? 'Delivered' : 'Out for Delivery') . ' by hand. Use Delivery Reconciliation (Close Remaining Quantity, or '
++            . 'Release for Re-planning — it is then delivered on its next trip).';
++    }
++
++    /** P28b recovery mode as M12's control row says (local copy of DeliveryReturnService::control(): older suites load this file alone). */
++    private static function p28bWritesMode(): string
++    {
++        try {
++            return (string) (Database::scalar('SELECT writes_mode FROM trip_reconciliation_control WHERE id = 1') ?? 'ACTIVE');
++        } catch (\PDOException $e) {
++            if ($e->getCode() !== '42S02') {
++                throw $e;
++            }
++
++            return 'ACTIVE';
++        }
++    }
++
++    /** Minimum length of the reason required by the legacy cancellation exception. */
++    public const LEGACY_CANCEL_REASON_MIN = 10;
++
++    /**
++     * P28b — may this DISPATCHED / OUT_FOR_DELIVERY order be cancelled (restoreStock), and on what condition?
++     *   NONE            never on a dispatched vehicle trip (generic status path) — unchanged behaviour
++     *   REFUSED         every other case, with the reason (goods out on a trip, a trip completed under P28b, a trip
++     *                   completed after go-live without a record, the order on a newer plan, anything delivered /
++     *                   returned / closed / pending return / paid / credited, the exception not enabled, recovery mode)
++     *   LEGACY_CONFIRM  the owner-approved exception: every vehicle trip of the order was COMPLETED BEFORE the recorded
++     *                   P28b go-live (trip_reconciliation_control.go_live_at, set by the install tool) and has no P28b
++     *                   completion marker; nothing has happened to the order since dispatch; the exception is ENABLED.
++     *                   Cancelling then needs physicalReturnConfirmed + a reason, and restores restoreLines once.
++     * Every input is server-side (plans, control row, order facts); the client only supplies the confirmation and the
++     * reason. $forWrite = called under the order row lock inside transition() (control row read with a shared lock).
++     *
++     * @param array<string,mixed> $order
++     * @return array{mode:string,message:string,trips:list<string>,goLiveAt:?string,restoreLines:list<array{product:string,qty:string,unit:string}>,reasonMin:int}
++     */
++    public static function cancellationGuard(array $order, bool $forWrite = false): array
++    {
++        $t = (string) $order['tenant_id'];
++        $o = (string) $order['id'];
++        $out = static fn (string $mode, string $message, array $trips = [], ?string $goLive = null, array $lines = []): array =>
++            ['mode' => $mode, 'message' => $message, 'trips' => $trips, 'goLiveAt' => $goLive, 'restoreLines' => $lines, 'reasonMin' => self::LEGACY_CANCEL_REASON_MIN];
++
++        $members = Database::select(
++            'SELECT vp.plan_number, vp.status, vp.dispatched_at, vp.completed_at, vp.trip_returns_recorded_at
++               FROM vehicle_plan_orders vpo JOIN vehicle_plans vp ON vp.id = vpo.vehicle_plan_id
++              WHERE vpo.tenant_id = :t AND vpo.order_id = :o AND vpo.removed_at IS NULL
++              ORDER BY COALESCE(vp.dispatched_at, vp.created_at) ASC',
++            ['t' => $t, 'o' => $o]
++        );
++        $dispatched = array_values(array_filter($members, static fn (array $m): bool => $m['dispatched_at'] !== null));
++        if ($dispatched === []) {
++            return $out('NONE', '');
++        }
++        $trips = array_column($dispatched, 'plan_number');
++        $latest = $trips[count($trips) - 1];
++        foreach ($members as $m) {
++            if ($m['dispatched_at'] === null && $m['status'] !== 'CANCELLED') {
++                return $out('REFUSED', 'This order is on vehicle plan ' . $m['plan_number'] . ', which has not been dispatched yet. Remove it from that plan first.', $trips);
++            }
++        }
++        foreach ($dispatched as $p) {
++            if ($p['status'] !== 'COMPLETED') {
++                return $out('REFUSED', 'Goods for this order are out on trip ' . $p['plan_number']
++                    . '. Complete the trip, receive the goods on Trip Stock Reconciliation, then use Close Remaining Quantity and a credit note instead of cancelling.', $trips);
++            }
++            if ($p['trip_returns_recorded_at'] !== null) {
++                return $out('REFUSED', 'Goods for this order went out on trip ' . $latest
++                    . '. Receive them on Trip Stock Reconciliation, then use Close Remaining Quantity or Release for Re-planning instead of cancelling.', $trips);
++            }
++        }
++
++        // Only trips completed BEFORE the recorded go-live qualify. No cut-off recorded, or a trip completed at/after
++        // it without a P28b record (should not happen; would need investigation) -> refused (fail closed).
++        $control = DeliveryReturnService::control($forWrite);
++        $goLive = $control['goLiveAt'];
++        foreach ($dispatched as $p) {
++            if ($goLive === null || $p['completed_at'] === null || strcmp((string) $p['completed_at'], (string) $goLive) >= 0) {
++                return $out('REFUSED', 'Trip ' . $p['plan_number'] . ' has no trip-reconciliation record and was not completed before trip stock '
++                    . 'reconciliation went live, so this order cannot be cancelled here. Please ask for it to be checked.', $trips, $goLive);
++            }
++        }
++
++        // Nothing may have happened to the dispatched goods since (the P26 facts transition() re-checks), and no money.
++        if (Money::compare(DeliveryReturnService::pendingTotalForOrder($o, $t), '0') > 0) {
++            return $out('REFUSED', 'Goods for this order are still pending return from trip ' . $latest
++                . '. Receive them first, then use Close Remaining Quantity and a credit note instead of cancelling.', $trips, $goLive);
++        }
++        $facts = Database::selectOne(
++            'SELECT (SELECT COALESCE(SUM(dei.delivered_qty), 0) FROM delivery_event_items dei JOIN delivery_events de ON de.id = dei.delivery_event_id
++                      WHERE de.tenant_id = :t1 AND de.order_id = :o1) AS delivered,
++                    (SELECT COUNT(*) FROM delivery_rejection_returns WHERE tenant_id = :t2 AND order_id = :o2 AND reversed_at IS NULL) AS returns_n,
++                    (SELECT COUNT(*) FROM partial_delivery_closures WHERE tenant_id = :t3 AND order_id = :o3 AND reversed_at IS NULL) AS closures_n,
++                    (SELECT COALESCE(SUM(amount), 0) FROM payments WHERE tenant_id = :t4 AND order_id = :o4 AND reversed_at IS NULL) AS paid,
++                    (SELECT COUNT(*) FROM credit_notes WHERE tenant_id = :t5 AND order_id = :o5 AND status = \'ISSUED\') AS credit_notes_n',
++            ['t1' => $t, 'o1' => $o, 't2' => $t, 'o2' => $o, 't3' => $t, 'o3' => $o, 't4' => $t, 'o4' => $o, 't5' => $t, 'o5' => $o]
++        );
++        if (Money::compare((string) $facts['delivered'], '0') > 0 || (int) $facts['returns_n'] > 0 || (int) $facts['closures_n'] > 0) {
++            return $out('REFUSED', 'Part of this order has already been delivered, returned or closed. Use Close remaining '
++                . 'quantity or Receive return to resolve what is left, instead of cancelling the order.', $trips, $goLive);
++        }
++        if (Money::compare((string) $facts['paid'], '0') > 0) {
++            return $out('REFUSED', 'Reverse existing payment(s) before cancelling this order.', $trips, $goLive);
++        }
++        if ((int) $facts['credit_notes_n'] > 0) {
++            return $out('REFUSED', 'A credit note has been issued for this order, so it cannot be cancelled.', $trips, $goLive);
++        }
++
++        if ($control['legacyCancelException'] !== 'ENABLED') {
++            return $out('REFUSED', 'This order went out on trip ' . $latest . ', completed before trip stock reconciliation went live, '
++                . 'so no return record exists. Cancelling would put its full quantity back into stock without a recorded count; '
++                . 'that exception is not enabled. Use Delivery Reconciliation: Release for Re-planning (the goods go out again on the next '
++                . 'trip) or Close Remaining Quantity (records a shortfall — it does not put goods back into stock).', $trips, $goLive);
++        }
++        $paused = DeliveryReturnService::pausedMessage(false, $control);
++        if ($paused !== null) {
++            return $out('REFUSED', $paused, $trips, $goLive);
++        }
++
++        $lines = array_map(static fn (array $r): array => ['product' => (string) $r['name'], 'qty' => (string) $r['quantity'], 'unit' => (string) ($r['unit'] ?? '')],
++            Database::select(
++                'SELECT p.name, oi.quantity, oi.unit_code AS unit FROM order_items oi JOIN products p ON p.id = oi.product_id
++                  WHERE oi.order_id = :o ORDER BY p.name, oi.id',
++                ['o' => $o]
++            ));
++
++        return $out('LEGACY_CONFIRM', 'This order went out on trip ' . $latest . ', completed before trip stock reconciliation went live, so '
++            . 'no return record exists. Cancelling puts the full quantity below back into stock in one step. Count the goods at the '
++            . 'godown first: confirm only if all of them are physically back, and give the reason.', $trips, $goLive, $lines);
+     }
+ 
+     /** See isDispatchedWithAttempt(). Caller holds the order row lock and has already checked the precondition. */
+     public static function advanceAttemptedDispatch(string $orderId, string $why): void
+     {
+-        self::transition($orderId, 'OUT_FOR_DELIVERY', $why);
++        self::transition($orderId, 'OUT_FOR_DELIVERY', $why, false, false, true);
+     }
+ 
+     /** True when any item-level (quantity-aware) delivery row exists for the order — OBS-2 guard. */

@@ -1,0 +1,300 @@
+--- a/apps/api-php/test_ca_sales_export.php
++++ b/apps/api-php/test_ca_sales_export.php
+@@ -1,9 +1,9 @@
+ <?php declare(strict_types=1);
+ 
+ /**
+- * CA / Tally sales export — final 21-column contract (profile ca-sales-v2): service, issue-time buyer snapshot,
+- * India business dates, workbook round-trip, history (incl. old-profile batches), tenant isolation and
+- * real-HTTP access. All data is synthetic (test_ca_sales_export_bootstrap.php).
++ * CA / Tally sales export — the CA's full 44-column template layout (profile ca-sales-v3; the 21 client-confirmed
++ * fields filled, every other column empty): service, issue-time buyer snapshot, India business dates, workbook
++ * round-trip, history (incl. old-profile v1 and v2 batches), tenant isolation and real-HTTP access. All data is synthetic (test_ca_sales_export_bootstrap.php).
+  *
+  * Run: php test_ca_sales_export.php
+  */
+@@ -89,33 +89,65 @@
+ $inv = caxSeed();
+ caxSetAdmin();
+ 
++/** "SALES IMPORT (2).csv" header row: 35 named columns A..AI, then 9 unnamed AJ..AR. */
++const V3_HEADERS = ['GSTIN/UIN of Recipient', 'Party Name', 'pcode', 'Add1', 'Add2', 'Add3', 'City', 'Pin_Code', 'P.O. No.',
++    'P.O. Ddate', 'Invoice Number', 'Invoice date', 'Total Invoice Value', 'Place Of Supply (State)', 'GST State Code',
++    'Reverse Charge', 'Invoice Type', 'E-Commerce GSTIN', 'Cess Amount', 'stock item name', 'Stock Item Gst Rate', 'Qty', 'Unit',
++    'Item Rate', 'Discount', 'Taxable Value', 'HSN', 'IGST Rate', 'IGST Amt', 'CGST Rate', 'CGST Amt', 'SGST Rate', 'SGST Amt',
++    'Rounded off', 'HSN DESC', '', '', '', '', '', '', '', '', ''];
++const V3_VERSION = 'ca-sales-v3;cols=44;layout=ca-template;inv=first_row';
++/** The 21 filled fields: v2 letter => v3 letter (v2 = the previous contiguous A..U layout). */
++const V2_TO_V3 = ['A' => 'A', 'B' => 'B', 'C' => 'D', 'D' => 'G', 'E' => 'H', 'F' => 'K', 'G' => 'L', 'H' => 'M', 'I' => 'T',
++    'J' => 'U', 'K' => 'V', 'L' => 'W', 'M' => 'X', 'N' => 'Z', 'O' => 'AB', 'P' => 'AC', 'Q' => 'AD', 'R' => 'AE', 'S' => 'AF',
++    'T' => 'AG', 'U' => 'AH'];
++const BLANK_LETTERS = ['C', 'E', 'F', 'I', 'J', 'N', 'O', 'P', 'Q', 'R', 'S', 'Y', 'AA', 'AI', 'AJ', 'AK', 'AL', 'AM', 'AN', 'AO', 'AP', 'AQ', 'AR'];
+ const V2_HEADERS = ['GSTIN/UIN of Recipient', 'Party Name', 'Add1', 'City', 'Pin_Code', 'Invoice Number', 'Invoice date',
+     'Total Invoice Value', 'stock item name', 'Stock Item Gst Rate', 'Qty', 'Unit', 'Item Rate', 'Taxable Value', 'IGST Rate',
+     'IGST Amt', 'CGST Rate', 'CGST Amt', 'SGST Rate', 'SGST Amt', 'Rounded off'];
++const V2_VERSION = 'ca-sales-v2;cols=21;inv=first_row';
+ const V1_VERSION = 'ca-sales-v1;cols=22;po=col10;inv=first_row;provisional';
+ 
++function lettersAtoAR(): array
++{
++    return [...range('A', 'Z'), ...array_map(static fn (string $c): string => "A$c", range('A', 'R'))];
++}
++
+ // ---- Column contract --------------------------------------------------------
+-check('contract: exactly 21 headers, exact spelling, in the specified order', function () {
+-    same(V2_HEADERS, CaSalesExportProfile::headers(), 'headers');
+-});
+-check('contract: contiguous A..U from original columns 1,2,4,7,8,11,12,13,20,21,22,23,24,26,28,29,30,31,32,33,34', function () {
++check('contract: exactly the 44 template headers A..AR, exact spelling, in template order (9 unnamed at the end)', function () {
++    same(V3_HEADERS, CaSalesExportProfile::headers(), 'headers');
+     $cols = CaSalesExportProfile::columns();
+-    same(21, count($cols), 'count');
+-    same(range('A', 'U'), array_column($cols, 'letter'), 'letters');
+-    same([1, 2, 4, 7, 8, 11, 12, 13, 20, 21, 22, 23, 24, 26, 28, 29, 30, 31, 32, 33, 34], array_column($cols, 'original'), 'original numbers');
++    same(lettersAtoAR(), array_column($cols, 'letter'), 'letters');
++    same(range(1, 44), array_column($cols, 'original'), 'template column numbers');
++    same(44, count(array_unique(array_column($cols, 'key'))), 'unique keys');
+ });
+-check('contract: pcode and P.O. Ddate are gone (and no other omitted column is present)', function () {
+-    $omitted = ['pcode', 'P.O. Ddate', 'Add2', 'Add3', 'P.O. No.', 'Place Of Supply (State)', 'GST State Code', 'Reverse Charge',
+-        'Invoice Type', 'E-Commerce GSTIN', 'Cess Amount', 'Discount', 'HSN', 'HSN DESC'];
+-    same([], array_values(array_intersect($omitted, CaSalesExportProfile::headers())), 'omitted headers present');
+-    ok(!defined(CaSalesExportProfile::class . '::INCLUDE_PO_DATE_COLUMN'), 'the provisional PO-date switch must be removed');
++check('contract: the 21 v2 fields keep their header and type and sit at their template position; all others are blank', function () {
++    $byLetter = array_column(CaSalesExportProfile::columns(), null, 'letter');
++    $i = 0;
++    foreach (V2_TO_V3 as $v3) {
++        same(V2_HEADERS[$i++], $byLetter[$v3]['header'], "$v3 header");
++        ok($byLetter[$v3]['type'] !== 'blank', "$v3 must be filled");
++    }
++    $blank = array_values(array_map(static fn (array $c): string => $c['letter'], array_filter($byLetter, static fn (array $c): bool => $c['type'] === 'blank')));
++    same(BLANK_LETTERS, $blank, 'blank columns');
++    same(['L' => 'date', 'M' => 'number', 'AH' => 'number', 'H' => 'text'], ['L' => $byLetter['L']['type'], 'M' => $byLetter['M']['type'], 'AH' => $byLetter['AH']['type'], 'H' => $byLetter['H']['type']], 'types');
++});
++check('contract: blank columns are null on every row even where related data exists (pcode, HSN, discount)', function () {
+     $p = CaSalesExportService::prepare('2026-09-01', '2026-09-30', null);
+-    ok(!array_key_exists('pcode', $p['rows'][0]['cells']) && !array_key_exists('po_date', $p['rows'][0]['cells']), 'row cells still carry pcode/po_date');
++    $blankKeys = array_column(array_filter(CaSalesExportProfile::columns(), static fn (array $c): bool => $c['type'] === 'blank'), 'key');
++    same(23, count($blankKeys), 'blank count');
++    foreach ($p['rows'] as $r) {
++        same(array_column(CaSalesExportProfile::columns(), 'key'), array_keys($r['cells']), 'cell order = profile order');
++        foreach ($blankKeys as $k) {
++            same(null, $r['cells'][$k], "{$r['cells']['invoice_number']} $k");
++        }
++    }
++    ok((int) Database::scalar("SELECT COUNT(*) FROM order_items WHERE hsn_code IS NOT NULL AND hsn_code <> ''") > 0, 'fixture has HSN codes');
++    ok((int) Database::scalar('SELECT COUNT(*) FROM order_items WHERE discount_amount > 0') > 0, 'fixture has discounts');
+     $codes = array_unique(array_column($p['issues'], 'code'));
+     ok(!in_array('PO_DATE_NOT_RECORDED', $codes, true) && !in_array('PARTY_CODE_MISSING', $codes, true) && !in_array('IGST_AMOUNT_NOT_EXPORTED', $codes, true), 'retired warnings still emitted');
+ });
+-check('contract: profile is versioned v2', function () {
+-    same('ca-sales-v2;cols=21;inv=first_row', CaSalesExportProfile::version(), 'version');
++check('contract: profile is versioned v3', function () {
++    same(V3_VERSION, CaSalesExportProfile::version(), 'version');
+ });
+ 
+ // ---- Selection ------------------------------------------------------------
+@@ -319,66 +351,95 @@
+ ]);
+ Database::insert('ca_export_batch_invoices', ['batch_id' => $oldBatchId, 'tenant_id' => CAX_TENANT_A, 'invoice_id' => $inv['INV-1']['invoiceId'], 'invoice_number' => 'INV-1']);
+ 
++// A v2 (21-column A..U) batch, as generated by the deployed release before the template layout.
++$v2Bytes = CaSalesExportWorkbook::build(
++    array_map(static fn (string $h, int $i): array => ['header' => $h, 'key' => "k$i", 'type' => 'text'], V2_HEADERS, array_keys(V2_HEADERS)),
++    [['cells' => ['k1' => 'V2-PARTY', 'k5' => 'INV-1']]]
++);
++$v2BatchId = caxUuid('v2-batch');
++Database::insert('ca_export_batches', [
++    'id' => $v2BatchId, 'tenant_id' => CAX_TENANT_A, 'batch_number' => 2, 'profile_version' => V2_VERSION,
++    'date_from' => '2026-09-01', 'date_to' => '2026-09-01', 'invoice_count' => 1, 'line_count' => 1,
++    'total_invoice_value' => '1180.00', 'total_taxable_value' => '1000.00', 'file_name' => 'CA_Sales_Export_B0002_v2.xlsx',
++    'file_sha256' => hash('sha256', $v2Bytes), 'file_bytes' => strlen($v2Bytes), 'file_content' => $v2Bytes,
++    'issues_json' => null, 'overlap_json' => null, 'generated_by_user_id' => CAX_ADMIN_A, 'generated_at' => '2026-10-05 10:00:00',
++]);
++Database::insert('ca_export_batch_invoices', ['batch_id' => $v2BatchId, 'tenant_id' => CAX_TENANT_A, 'invoice_id' => $inv['INV-1']['invoiceId'], 'invoice_number' => 'INV-1']);
++
+ // ---- Generation, workbook, history ---------------------------------------------
+ check('generate: refused while invoices have blocking errors', function () {
+     throwsHttp(fn () => CaSalesExportService::generate('2026-09-01', '2026-09-30', null, false, true), 422);
+-    same('1', (string) Database::scalar('SELECT COUNT(*) FROM ca_export_batches'), 'only the old batch');
++    same('2', (string) Database::scalar('SELECT COUNT(*) FROM ca_export_batches'), 'only the old batches');
+ });
+-check('generate: overlap with the old v1 batch requires acknowledgement', function () {
++check('generate: overlap with the old v1/v2 batches requires acknowledgement', function () {
+     throwsHttp(fn () => CaSalesExportService::generate('2026-09-01', '2026-09-30', null, true, false), 422);
+ });
+ 
+ $batch = null;
+-check('generate: leaving out blocked invoices stores batch B0002 under profile v2', function () use (&$batch) {
++check('generate: leaving out blocked invoices stores batch B0003 under profile v3', function () use (&$batch) {
+     $batch = CaSalesExportService::generate('2026-09-01', '2026-09-30', null, true, true);
+-    same([2, 4, 7, 'GENERATED', 'ca-sales-v2;cols=21;inv=first_row'], [$batch['batchNumber'], $batch['invoiceCount'], $batch['lineCount'], $batch['importStatus'], $batch['profileVersion']], 'batch');
++    same([3, 4, 7, 'GENERATED', V3_VERSION], [$batch['batchNumber'], $batch['invoiceCount'], $batch['lineCount'], $batch['importStatus'], $batch['profileVersion']], 'batch');
+     $excluded = array_column($batch['excluded'], 'code', 'invoiceNumber');
+     ksort($excluded);
+     same(['INV-4' => 'ORDER_CANCELLED', 'INV-6' => 'BLOCKING_ERRORS', 'INV-7' => 'BLOCKING_ERRORS', 'INV-8' => 'BLOCKING_ERRORS'], $excluded, 'exclusions');
+     same('6688.00', $batch['totalInvoiceValue'], 'total');
+-    same(1, $batch['overlapCount'], 'INV-1 overlaps the old batch');
++    same(1, $batch['overlapCount'], 'INV-1 (in both old batches) is one overlapping invoice');
+ });
+-check('workbook: one sheet "Sales Import", exact 21-column header row A..U, header + 7 rows, nothing else', function () use (&$batch) {
++check('workbook: one sheet "Sales Import", exact 44-column template header row A..AR, header + 7 rows, nothing else', function () use (&$batch) {
+     $s = openXlsx(CaSalesExportService::file($batch['id'])['content'])->getActiveSheet();
+     same(1, $s->getParent()->getSheetCount(), 'sheets');
+     same('Sales Import', $s->getTitle(), 'sheet name');
+-    same('U', $s->getHighestColumn(), 'highest column');
+-    same(8, $s->getHighestRow(), 'rows');
+-    same(V2_HEADERS, $s->rangeToArray('A1:U1', null, false, false)[0], 'header row');
+-    same(null, $s->getCell('V1')->getValue(), 'no trailing column');
++    same(8, $s->getHighestRow(), 'rows (no sample rows, no numbered footer)');
++    same(array_map(static fn (string $h): ?string => $h === '' ? null : $h, V3_HEADERS), $s->rangeToArray('A1:AR1', null, false, false)[0], 'header row');
++    same('AI', $s->getHighestDataColumn(), 'unnamed AJ..AR carry no cells at all');
++    same('AR', $s->getHighestColumn(), 'AJ..AR declared by their column definitions');
++    foreach (['AJ', 'AK', 'AL', 'AM', 'AN', 'AO', 'AP', 'AQ', 'AR'] as $col) {
++        same(CaSalesExportProfile::UNNAMED_COLUMN_WIDTH, $s->getColumnDimension($col)->getWidth(), "$col width");
++        ok(!$s->cellExists("{$col}1"), "{$col}1 exists");
++    }
++    same(-1.0, $s->getColumnDimension('AI')->getWidth(), 'named columns keep the default width');
++    same(null, $s->getCell('AS1')->getValue(), 'nothing beyond AR');
+ });
++check('workbook: every blank template column is truly empty on every data row (no empty strings, no zeros)', function () use (&$batch) {
++    $s = openXlsx(CaSalesExportService::file($batch['id'])['content'])->getActiveSheet();
++    for ($r = 2; $r <= 8; $r++) {
++        foreach (BLANK_LETTERS as $col) {
++            ok(!$s->cellExists("$col$r"), "$col$r exists");
++        }
++    }
++});
+ check('workbook: text identifiers, numeric amounts/rates/qty, real dates, 2-dp amount display, Unicode intact', function () use (&$batch) {
+     $s = openXlsx(CaSalesExportService::file($batch['id'])['content'])->getActiveSheet();
+-    foreach (['A', 'B', 'C', 'D', 'E', 'F', 'I', 'L'] as $col) {
++    foreach (['A', 'B', 'D', 'G', 'H', 'K', 'T', 'W'] as $col) {
+         same(DataType::TYPE_STRING, $s->getCell("{$col}2")->getDataType(), "{$col}2 type");
+     }
+-    foreach (['G', 'H', 'J', 'K', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U'] as $col) {
++    foreach (['L', 'M', 'U', 'V', 'X', 'Z', 'AB', 'AC', 'AD', 'AE', 'AF', 'AG', 'AH'] as $col) {
+         same(DataType::TYPE_NUMERIC, $s->getCell("{$col}2")->getDataType(), "{$col}2 type");
+     }
+-    same('411026', $s->getCell('E2')->getValue(), 'PIN as text');
+-    same('dd-mmm-yy', $s->getStyle('G2')->getNumberFormat()->getFormatCode(), 'date format');
+-    same('2026-09-01', ExcelDate::excelToDateTimeObject($s->getCell('G2')->getValue())->format('Y-m-d'), 'India date of INV-1');
+-    foreach (['H', 'M', 'N', 'P', 'R', 'T', 'U'] as $col) {
++    same('411026', $s->getCell('H2')->getValue(), 'PIN as text');
++    same('dd-mmm-yy', $s->getStyle('L2')->getNumberFormat()->getFormatCode(), 'date format');
++    same('2026-09-01', ExcelDate::excelToDateTimeObject($s->getCell('L2')->getValue())->format('Y-m-d'), 'India date of INV-1');
++    foreach (['M', 'X', 'Z', 'AC', 'AE', 'AG', 'AH'] as $col) {
+         same('0.00', $s->getStyle("{$col}2")->getNumberFormat()->getFormatCode(), "{$col} amount format");
+     }
+-    same('साखर ५० किलो (SAMPLE)', $s->getCell('I3')->getValue(), 'Devanagari item');
+-    same([418.28, 190.8], [(float) $s->getCell('P6')->getValue(), (float) $s->getCell('P7')->getValue()], 'IGST Amt cells');
+-    same([1403.0, null, null], [(float) $s->getCell('H3')->getValue(), $s->getCell('H4')->getValue(), $s->getCell('H5')->getValue()], 'total once');
+-    same([0.17, null], [(float) $s->getCell('U6')->getValue(), $s->getCell('U7')->getValue()], 'rounding once');
++    same('साखर ५० किलो (SAMPLE)', $s->getCell('T3')->getValue(), 'Devanagari item');
++    same([418.28, 190.8], [(float) $s->getCell('AC6')->getValue(), (float) $s->getCell('AC7')->getValue()], 'IGST Amt cells');
++    same([1403.0, null, null], [(float) $s->getCell('M3')->getValue(), $s->getCell('M4')->getValue(), $s->getCell('M5')->getValue()], 'total once');
++    same([0.17, null], [(float) $s->getCell('AH6')->getValue(), $s->getCell('AH7')->getValue()], 'rounding once');
+ });
+ check('workbook: per-invoice reconciliation from the cells — sum(taxable + IGST + CGST + SGST) + Rounded off = Total', function () use (&$batch) {
+     $s = openXlsx(CaSalesExportService::file($batch['id'])['content'])->getActiveSheet();
+     $byInvoice = [];
+     for ($r = 2; $r <= $s->getHighestRow(); $r++) {
+-        $no = (string) $s->getCell("F$r")->getValue();
++        $no = (string) $s->getCell("K$r")->getValue();
+         $byInvoice[$no] ??= ['sum' => '0', 'total' => null, 'round' => '0'];
+-        foreach (['N', 'P', 'R', 'T'] as $col) {
++        foreach (['Z', 'AC', 'AE', 'AG'] as $col) {
+             $byInvoice[$no]['sum'] = bcadd($byInvoice[$no]['sum'], sprintf('%.2f', (float) $s->getCell("$col$r")->getValue()), 2);
+         }
+-        if ($s->getCell("H$r")->getValue() !== null) {
++        if ($s->getCell("M$r")->getValue() !== null) {
+             ok($byInvoice[$no]['total'] === null, "$no total written twice");
+-            $byInvoice[$no]['total'] = sprintf('%.2f', (float) $s->getCell("H$r")->getValue());
+-            $byInvoice[$no]['round'] = sprintf('%.2f', (float) $s->getCell("U$r")->getValue());
++            $byInvoice[$no]['total'] = sprintf('%.2f', (float) $s->getCell("M$r")->getValue());
++            $byInvoice[$no]['round'] = sprintf('%.2f', (float) $s->getCell("AH$r")->getValue());
+         }
+     }
+     same(['INV-1', 'INV-2', 'INV-3', 'INV-5'], array_keys($byInvoice), 'invoices');
+@@ -386,6 +447,14 @@
+         same($x['total'], bcadd($x['sum'], $x['round'], 2), "$no reconciles");
+     }
+ });
++check('workbook: a value accidentally present for a blank column is still never written', function () {
++    $cols = CaSalesExportProfile::columns();
++    $cells = array_fill_keys(array_column($cols, 'key'), 'X');
++    $s = openXlsx(CaSalesExportWorkbook::build($cols, [['cells' => $cells]]))->getActiveSheet();
++    foreach (BLANK_LETTERS as $col) {
++        ok(!$s->cellExists("{$col}2"), "{$col}2 written");
++    }
++});
+ check('workbook: no formulas anywhere; formula-like text stored literally with quote prefix', function () use (&$batch) {
+     $s = openXlsx(CaSalesExportService::file($batch['id'])['content'])->getActiveSheet();
+     foreach ($s->getRowIterator() as $row) {
+@@ -395,7 +464,7 @@
+     }
+     same('=SAMPLE+FORMULA STORE', $s->getCell('B8')->getValue(), 'literal');
+     same(true, $s->getStyle('B8')->getQuotePrefix(), 'quote prefix');
+-    same('-SAMPLE DASH ITEM', $s->getCell('I8')->getValue(), 'item literal');
++    same('-SAMPLE DASH ITEM', $s->getCell('T8')->getValue(), 'item literal');
+ });
+ check('history: the old 22-column v1 batch still downloads its original bytes and shows its original version', function () use ($oldBatchId, $oldBytes) {
+     $f = CaSalesExportService::file($oldBatchId);
+@@ -404,9 +473,16 @@
+     same('V', $s->getHighestColumn(), 'still 22 columns');
+     same('P.O. Ddate', $s->getCell('G1')->getValue(), 'old layout not regenerated');
+     $versions = array_column(CaSalesExportService::history(), 'profileVersion', 'batchLabel');
+-    same(['B0002' => 'ca-sales-v2;cols=21;inv=first_row', 'B0001' => V1_VERSION], $versions, 'history versions');
++    same(['B0003' => V3_VERSION, 'B0002' => V2_VERSION, 'B0001' => V1_VERSION], $versions, 'history versions');
+ });
+-check('history: v2 re-download is byte-identical and unaffected by later data changes', function () use (&$batch) {
++check('history: the 21-column v2 batch still downloads its original A..U bytes, not the template layout', function () use ($v2BatchId, $v2Bytes) {
++    $f = CaSalesExportService::file($v2BatchId);
++    same(hash('sha256', $v2Bytes), hash('sha256', $f['content']), 'v2 bytes');
++    same('CA_Sales_Export_B0002_v2.xlsx', $f['fileName'], 'file name');
++    $s = openXlsx($f['content'])->getActiveSheet();
++    same(['U', V2_HEADERS], [$s->getHighestColumn(), $s->rangeToArray('A1:U1', null, false, false)[0]], 'v2 layout');
++});
++check('history: v3 re-download is byte-identical and unaffected by later data changes', function () use (&$batch) {
+     Database::run("UPDATE retailers SET shop_name = 'SAMPLE CHANGED AGAIN' WHERE id = :id", ['id' => CAX_R3]);
+     same($batch['fileSha256'], hash('sha256', CaSalesExportService::file($batch['id'])['content']), 'sha');
+     Database::run("UPDATE retailers SET shop_name = '=SAMPLE+FORMULA STORE' WHERE id = :id", ['id' => CAX_R3]);
+@@ -495,21 +571,26 @@
+         }
+     }
+ });
+-check('http: Super Admin preview returns the 21-column profile, issues with invoice numbers, and notices', function () {
++check('http: Super Admin preview returns the 44-column template profile (the generator\'s), issues with invoice numbers, and notices', function () {
+     $r = http('GET', '/ca-export/sales/preview?from=2026-09-01&to=2026-09-30', 'SUPER_ADMIN');
+     same(200, $r['status'], 'status');
+     $d = json_decode($r['body'], true)['data'];
+-    same(V2_HEADERS, array_column($d['profile']['columns'], 'header'), 'columns');
++    same(V3_HEADERS, array_column($d['profile']['columns'], 'header'), 'columns');
++    same(CaSalesExportProfile::columns(), $d['profile']['columns'], 'preview profile = generator profile');
++    same(V3_VERSION, $d['profile']['version'], 'version');
++    same(array_column(CaSalesExportProfile::columns(), 'key'), array_keys($d['rows'][0]), 'preview row keys in template order');
++    same(null, $d['rows'][0]['hsn'], 'blank HSN in preview');
+     same(10, $d['summary']['lineCount'], 'lines');
+     same(3, $d['summary']['blockedInvoiceCount'], 'blocked');
+     ok(count(array_filter($d['issues'], static fn (array $i) => $i['invoiceNumber'] === 'INV-8' && $i['code'] === 'IGST_AMOUNT_MISSING')) === 1, 'INV-8 issue');
+     ok(in_array('buyer_snapshot', array_column($d['notices'], 'key'), true), 'buyer notice');
+ });
+-check('http: Super Admin downloads stored original files (v2 and old v1) with checksums', function () use (&$batch, $oldBatchId, $oldBytes) {
++check('http: Super Admin downloads stored original files (v3, old v2 and old v1) with checksums', function () use (&$batch, $oldBatchId, $oldBytes, $v2BatchId, $v2Bytes) {
+     $r = http('GET', "/ca-export/sales/batches/{$batch['id']}/download.xlsx", 'SUPER_ADMIN');
+     same(200, $r['status'], 'status');
+     same('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', $r['headers']['content-type'] ?? null, 'type');
+-    same($batch['fileSha256'], hash('sha256', $r['body']), 'v2 bytes');
++    same($batch['fileSha256'], hash('sha256', $r['body']), 'v3 bytes');
++    same(hash('sha256', $v2Bytes), hash('sha256', http('GET', "/ca-export/sales/batches/$v2BatchId/download.xlsx", 'SUPER_ADMIN')['body']), 'v2 bytes');
+     same(hash('sha256', $oldBytes), hash('sha256', http('GET', "/ca-export/sales/batches/$oldBatchId/download.xlsx", 'SUPER_ADMIN')['body']), 'v1 bytes');
+ });
+ check('http: tenant B admin cannot download or confirm a tenant A batch (404)', function () use (&$batch) {
+@@ -522,7 +603,7 @@
+     same(422, http('POST', '/ca-export/sales/batches', 'SUPER_ADMIN', CAX_TENANT_A, $base + ['excludeBlocked' => true])['status'], 'overlap');
+     $r = http('POST', '/ca-export/sales/batches', 'SUPER_ADMIN', CAX_TENANT_A, $base + ['excludeBlocked' => true, 'acknowledgeOverlap' => true]);
+     same(201, $r['status'], 'created');
+-    same(3, json_decode($r['body'], true)['data']['batchNumber'], 'batch number');
++    same([4, V3_VERSION], [json_decode($r['body'], true)['data']['batchNumber'], json_decode($r['body'], true)['data']['profileVersion']], 'batch number and version');
+ });
+ 
+ proc_terminate($server);

@@ -12,6 +12,7 @@
  */
 
 require __DIR__ . '/test_delivery6a_bootstrap.php';
+require_once __DIR__ . '/test_p28b_receive_helper.php';
 
 use App\Core\Database;
 use App\Core\HttpException;
@@ -121,7 +122,7 @@ check('2. mixed delivered/cancelled is still clean — cancelled is a resolved b
     DriverPortalService::deliverOrder($planId, $o1, Uuid::v4(), []);
 
     d6aSetAdmin();
-    OrderService::transition($o2, 'CANCELLED', 'test cancel before completion');
+    p28bPreGoLiveCancel($o2, 'test cancel before completion'); // P28b: a pre-go-live cancellation (fixture)
 
     $result = VehiclePlanService::complete($planId, false, null);
     assertSame('COMPLETED', $result['status'], 'completes cleanly');
@@ -381,7 +382,7 @@ check('12. the completion snapshot stays immutable after a later order-status re
     // Reconciled through the EXISTING, unmodified generic order-status
     // path — exactly as Phase 6C's own audit recommended, no new
     // endpoint.
-    OrderService::transition($oId, 'CANCELLED', 'Reconciled after trip closed');
+    p28bPreGoLiveCancel($oId, 'Reconciled after trip closed'); // P28b: a pre-go-live cancellation (fixture)
 
     $detail = VehiclePlanService::detail($planId);
     assertSame(1, count($detail['completionSnapshot']), 'the historical snapshot entry count is unchanged');

@@ -88,7 +88,7 @@ check('8b. field entirely absent -> no digits error (nullable, unchanged)', func
 // Extra edge cases beyond the required list, cheap to also confirm.
 check('decimal-looking value rejected (not loose numeric)', fn() => expectRejected($rule, '912345678.5'));
 check('scientific-notation-looking value rejected', fn() => expectRejected($rule, '9.765742e9'));
-check('leading zero preserved and still exactly-10 accepted', fn() => expectAccepted($rule, '0123456789'));
+check('leading zero preserved and still exactly-10 accepted', fn() => expectAccepted($rule, '0765742000'));
 
 // 13. Regression: email rule untouched by this change (separate rule, same Validator class).
 check('13. email validation unchanged (existing "email" rule still works)', function () {

@@ -1,0 +1,34 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P22_assistant/combined_with_P23/tree/apps/web/src/components/ui/index.tsx	2026-09-19 13:25:45
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P24_today_approved_sales/tree/apps/web/src/components/ui/index.tsx	2026-10-11 15:13:28
+@@ -558,6 +558,7 @@
+   index = 0,
+   wrapLabel,
+   wrapValue,
++  wrapHint,
+ }: {
+   label: string;
+   value: React.ReactNode;
+@@ -588,6 +589,10 @@
+    *  oversized before there is room for it — every other caller keeps the
+    *  flat 27px it has today. */
+   wrapValue?: boolean;
++  /** Same opt-in-only contract as wrapLabel, for the hint line (P24: the
++   *  executive's "Today's Approved Sales" explanation must stay readable on
++   *  a phone rather than end in an ellipsis). */
++  wrapHint?: boolean;
+ }) {
+   const styles = STAT_TONES[tone];
+ 
+@@ -626,7 +631,11 @@
+             </div>
+           )}
+ 
+-          {hint && <p className="mt-1 truncate text-xs text-muted-foreground">{hint}</p>}
++          {hint && (
++            <p className={cn('mt-1 text-xs text-muted-foreground', wrapHint ? 'whitespace-normal break-words' : 'truncate')}>
++              {hint}
++            </p>
++          )}
+         </div>
+ 
+         {icon && (

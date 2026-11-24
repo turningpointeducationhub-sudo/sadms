@@ -1,0 +1,13 @@
+PASS  package checksums (SHA256SUMS)
+PASS  live src/ = deployed P28b state (99 files; differences: 0) — P28b1 does not change it
+PASS  live public_html/index.php = P25 52bb17d4… (not touched)
+PASS  live index.html = P28b 332720930561270a…
+PASS  frontend assets: 63 new (expected 63), 0 name clashes with different content
+PASS  free disk > 200 MB (9858788 MB)
+PASS  M12 present (ledger row, trigger, 3 tables)
+PASS  P28b control row: 2026-10-18 04:40:03.111 / ACTIVE / DISABLED (go-live recorded; exception DISABLED)
+INFO  P28b records: return records 0, expected-back rows 0; ledger 31 — P28b1 changes none of them
+----
+PREFLIGHT: ALL PASS
+exit=0
+03:24:37

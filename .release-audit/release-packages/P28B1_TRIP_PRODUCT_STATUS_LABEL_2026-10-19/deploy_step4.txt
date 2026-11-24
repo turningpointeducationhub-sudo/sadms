@@ -1,0 +1,26 @@
+PASS  live index.html = P28b1 173bf5e741145c13…
+PASS  every package file on disk = package (81 files; differences: 0)
+PASS  installed files readable by the web server (mode o+r; unreadable: 0)
+INFO  modes of the package files:  81 644;
+PASS  no staging leftovers (*.p28b1.tmp: 0)
+PASS  no previously deployed public_html file removed (0)
+PASS  every earlier public_html file unchanged except index.html (0 changed)
+PASS  public_html/index.php unchanged (52bb17d4…)
+PASS  backend: whole live src/ = deployed P28b state (differences: 0)
+PASS  backend: every src/ file unchanged since the backup (0 changed)
+PASS  P28b database: schema_migrations unchanged (31)
+PASS  P28b database: m12_ledger_row unchanged (1)
+PASS  P28b database: m12_trigger unchanged (1)
+PASS  P28b database: m12_tables unchanged (3)
+PASS  P28b database: control_row unchanged (85c7b96031911197ff7ff6f1a5e45222)
+PASS  P28b database: control_log unchanged (79f2a230fa13d640a2664a14c552b9ea)
+PASS  P28b database: return_records_fp unchanged
+PASS  P28b database: expectations_fp unchanged
+INFO  P28b control row now: 2026-10-18 04:40:03.111 / ACTIVE / DISABLED
+PASS  HTTP GET / -> 200, body = index.html 173bf5e741145c13…
+PASS  HTTP GET of entry files + every new asset (65): 200 with the package's bytes (failures: 0)
+PASS  HTTP trip view API without sign-in -> 401 (P28b route in place) [401]
+----
+SERVER CHECK: ALL PASS
+exit=0
+03:25:15

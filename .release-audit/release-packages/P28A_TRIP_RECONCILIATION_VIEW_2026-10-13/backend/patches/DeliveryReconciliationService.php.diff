@@ -1,0 +1,75 @@
+--- /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28_trip_stock_reconciliation_design/baseline_tree/apps/api-php/src/Domain/DeliveryReconciliationService.php	2026-10-12 12:25:54
++++ /Users/hiteshkulkarni/Downloads/sfa-oms/.release-audit/work/P28a_trip_reconciliation_view/tree/apps/api-php/src/Domain/DeliveryReconciliationService.php	2026-10-13 15:43:38
+@@ -81,12 +81,19 @@
+ 
+         // Query 2 — every line on this order.
+         $orderItems = Database::select(
+-            'SELECT id, product_name, sku, unit_code, quantity
+-               FROM order_items
+-              WHERE order_id = :o
+-              ORDER BY created_at ASC, id ASC',
+-            ['o' => $orderId]
++            'SELECT oi.id, oi.product_name, oi.sku, oi.unit_code, oi.quantity,
++                    (SELECT MIN(u.decimal_places) FROM units u
++                      WHERE u.tenant_id = :t AND u.code = oi.unit_code AND u.deleted_at IS NULL) AS decimal_places
++               FROM order_items oi
++              WHERE oi.order_id = :o
++              ORDER BY oi.created_at ASC, oi.id ASC',
++            ['o' => $orderId, 't' => $tenantId]
+         );
++        // P28a — whole-unit rule per line (same default/cap as the driver screen); additive output only.
++        $unitDecimalsByItem = [];
++        foreach ($orderItems as $oi) {
++            $unitDecimalsByItem[$oi['id']] = $oi['decimal_places'] === null ? 3 : max(0, min(3, (int) $oi['decimal_places']));
++        }
+ 
+         // Query 3 — cumulative delivered/rejected per item, batched via the
+         // delivery_events -> order_id link (delivery_event_items itself
+@@ -359,6 +366,7 @@
+                 'productName' => $oi['product_name'],
+                 'sku' => $oi['sku'],
+                 'unit' => $oi['unit_code'],
++                'unitDecimals' => $unitDecimalsByItem[$oi['id']],
+                 'orderedQty' => Money::toFloat($ordered),
+                 'cumulativeDeliveredQty' => Money::toFloat($delivered),
+                 'cumulativeRejectedQty' => Money::toFloat($rejected),
+@@ -550,7 +558,7 @@
+         // AFTER the corresponding OVER_ALLOCATED_RECONSUMPTION entry has
+         // already been recorded above — same discipline every other
+         // inconsistency-surfacing clamp in this method already follows.
+-        $returnHistory = array_map(static function (array $row) use ($reconsumedByReturn): array {
++        $returnHistory = array_map(static function (array $row) use ($reconsumedByReturn, $unitDecimalsByItem): array {
+             $returnedQty = (string) $row['returned_qty'];
+             $reconsumedQty = $reconsumedByReturn[$row['id']] ?? '0';
+             $rawUnconsumed = Money::sub($returnedQty, $reconsumedQty);
+@@ -570,6 +578,9 @@
+                 'stockMovementId' => $row['stock_movement_id'],
+                 'reconsumedQty' => Money::toFloat($reconsumedQty),
+                 'unconsumedQty' => Money::toFloat($unconsumedQty),
++                // P28a — a quantity recorded before the whole-unit check (e.g. 0.5 BAG) is shown as recorded and
++                // flagged; it is never rounded or rewritten.
++                'breaksWholeUnitRule' => !self::fitsUnitDecimals($returnedQty, $unitDecimalsByItem[$row['order_item_id']] ?? 3),
+             ];
+         }, $returnRows);
+ 
+@@ -1060,5 +1071,20 @@
+         // (PENDING) already carries the "goods are out" nuance separately;
+         // resolutionState answers only the quantity question.
+         return self::OPEN;
++    }
++
++    /**
++     * P28a — true when $qty has no more significant decimals than the unit allows (trailing zeros ignored). A narrow
++     * duplicate of TripStockReconciliationService::fitsDecimals(), kept local so this file depends on no new class
++     * (the codebase's own small-duplication convention between services).
++     */
++    private static function fitsUnitDecimals(string $qty, int $decimals): bool
++    {
++        $qty = trim($qty);
++        if (!str_contains($qty, '.')) {
++            return true;
++        }
++
++        return strlen(rtrim(substr($qty, strpos($qty, '.') + 1), '0')) <= $decimals;
+     }
+ }

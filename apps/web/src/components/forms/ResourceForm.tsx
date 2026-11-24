@@ -4,9 +4,10 @@ import {
   Button, Field, Input, Select,
 } from '@/components/ui';
 import {
-  Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+  DIALOG_SCREEN_CENTRED, Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import type { FieldErrors } from '@/hooks/useCrud';
+import { useT } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 /**
@@ -124,6 +125,17 @@ interface ResourceFormProps {
    * model. Rendered after the field grid, inside the scrolling dialog body.
    */
   renderExtra?: (values: FormValues) => React.ReactNode;
+  /** P30 — keep the dialog on the phone's screen even when the page is wider than it (see DIALOG_SCREEN_CENTRED). */
+  screenCentred?: boolean;
+}
+
+/**
+ * P29b — the server's message for a field. Nested fields (`address.city`) are validated by the server as their own
+ * object, so their errors arrive under the last part of the name (`city`); without this fallback a missing city was
+ * reported only as "Please correct the highlighted fields." with nothing highlighted.
+ */
+function serverError(fieldErrors: FieldErrors, name: string): string | undefined {
+  return fieldErrors[name]?.[0] ?? (name.includes('.') ? fieldErrors[name.slice(name.lastIndexOf('.') + 1)]?.[0] : undefined);
 }
 
 export function ResourceForm({
@@ -136,11 +148,13 @@ export function ResourceForm({
   recordKey,
   fieldErrors = {},
   isSaving = false,
-  submitLabel = 'Save',
+  submitLabel,
   size = 'lg',
   onSubmit,
   renderExtra,
+  screenCentred = false,
 }: ResourceFormProps) {
+  const t = useT();
   const [values, setValues] = React.useState<FormValues>({});
   const [clientErrors, setClientErrors] = React.useState<Record<string, string>>({});
 
@@ -247,7 +261,7 @@ export function ResourceForm({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size={size}>
+      <DialogContent size={size} className={screenCentred ? DIALOG_SCREEN_CENTRED : undefined}>
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col" noValidate>
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
@@ -269,7 +283,7 @@ export function ResourceForm({
                       key={field.name}
                       field={field}
                       value={values[field.name]}
-                      error={clientErrors[field.name] ?? fieldErrors[field.name]?.[0]}
+                      error={clientErrors[field.name] ?? serverError(fieldErrors, field.name)}
                       onChange={(value) => setValue(field.name, value)}
                     />
                   ))}
@@ -282,10 +296,10 @@ export function ResourceForm({
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={isSaving}>
-              Cancel
+              {t('common.cancel')}
             </Button>
             <Button type="submit" loading={isSaving}>
-              {submitLabel}
+              {submitLabel ?? t('common.save')}
             </Button>
           </DialogFooter>
         </form>
@@ -305,6 +319,7 @@ function FormControl({
   error?: string;
   onChange: (value: FormValues[string]) => void;
 }) {
+  const t = useT();
   const id = `field-${field.name}`;
   const span = field.span === 'full' ? 'sm:col-span-2 lg:col-span-3' : field.span === 2 ? 'lg:col-span-2' : '';
 
@@ -403,7 +418,7 @@ function FormControl({
           aria-invalid={Boolean(error)}
           disabled={field.readOnly}
         >
-          <option value="">{field.emptyLabel ?? (field.required ? 'Select…' : 'None')}</option>
+          <option value="">{field.emptyLabel ?? (field.required ? t('common.select') : t('common.none'))}</option>
           {field.options?.map((option) => (
             <option key={option.value} value={option.value}>
               {option.label}
@@ -455,7 +470,7 @@ export function ConfirmDialog({
   onOpenChange,
   title,
   description,
-  confirmLabel = 'Delete',
+  confirmLabel,
   isPending = false,
   onConfirm,
 }: {
@@ -467,6 +482,8 @@ export function ConfirmDialog({
   isPending?: boolean;
   onConfirm: () => void;
 }) {
+  const t = useT();
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="sm">
@@ -476,10 +493,10 @@ export function ConfirmDialog({
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isPending}>
-            Cancel
+            {t('common.cancel')}
           </Button>
           <Button variant="destructive" loading={isPending} onClick={onConfirm}>
-            {confirmLabel}
+            {confirmLabel ?? t('common.delete')}
           </Button>
         </DialogFooter>
       </DialogContent>

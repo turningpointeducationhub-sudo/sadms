@@ -1,0 +1,35 @@
+filename	applied_at
+2026_09_04_order_rate_change_requests.sql	NULL
+2026_09_12_partial_delivery_closures.sql	NULL
+2026_09_10_partial_delivery_foundation.sql	NULL
+2026_09_10_delivery_events_pod_exceptions.sql	NULL
+2026_09_09_pod_evidence.sql	NULL
+2026_09_08_vehicle_plan_stops.sql	NULL
+2026_09_08_vehicle_plan_orders_stop_id.sql	NULL
+2026_09_08_vehicle_plan_godown_id.sql	NULL
+2026_09_08_vehicle_plan_completion.sql	NULL
+2026_09_08_godowns.sql	NULL
+2026_09_08_delivery_events.sql	NULL
+2026_09_07_vehicle_plan_driver_id.sql	NULL
+2026_09_07_users_role_driver.sql	NULL
+2026_09_07_drivers.sql	NULL
+2026_09_06_vehicle_planning.sql	NULL
+2026_09_06_vehicle_plan_number_sequence.sql	NULL
+2026_09_05_payment_tracking.sql	NULL
+2026_09_18_credit_notes_idempotency.sql	NULL
+2026_09_14_vehicle_plan_order_items.sql	2026-09-23 18:37:06.000
+2026_09_14_vehicle_plan_replan_release_state.sql	2026-09-24 07:10:57.000
+2026_09_17_partial_delivery_closures_composite_idempotency.sql	2026-09-24 07:43:28.000
+2026_09_18_delivery_rejection_returns.sql	2026-09-24 07:48:46.000
+2026_09_22_stock_movement_types.sql	2026-09-24 07:56:18.000
+2026_09_23_document_seller_snapshots.sql	2026-09-24 14:08:01.000
+2026_09_25_refunds.sql	2026-09-26 15:19:25.000
+2026_09_26_orders_payment_status_settlement.sql	2026-09-26 18:50:52.000
+2026_09_27_delivery_events_order_sequence.sql	2026-09-27 17:08:15.000
+2026_10_04_ca_sales_export_batches.sql	2026-10-04 11:40:32.000
+2026_10_05_invoice_issue_snapshots.sql	2026-10-04 11:40:33.000
+2026_10_07_ask_sadms_assistant.sql	2026-10-07 18:57:34.538
+2026_10_13_trip_return_expectations.sql	2026-10-18 04:39:49.172
+2026_10_19_trip_shortages_losses_signoff.sql	2026-10-20 09:43:25.740
+2026_10_22_trip_loading_confirmation.sql	2026-10-22 19:19:03.906
+2026_10_23_submission_keys.sql	2026-10-23 11:37:13.639

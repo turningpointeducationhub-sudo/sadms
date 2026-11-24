@@ -1,0 +1,22 @@
+/home/u339720665/sadms_release_backups/pre_p28b1_20261019_032444Z
+drwx------  2 u339720665 o1006269566   4096 Oct 19 03:24 .
+drwx------ 47 u339720665 o1006269566   4096 Oct 19 03:24 ..
+-rw-------  1 u339720665 o1006269566    380 Oct 19 03:24 BACKUP_SHA256SUMS
+-rw-r--r--  1 u339720665 o1006269566   1192 Oct 17 18:25 index.html.bak_before_p28b1
+-rw-------  1 u339720665 o1006269566    344 Oct 19 03:24 p28b_db_snapshot_before.tsv
+-rw-------  1 u339720665 o1006269566 680068 Oct 19 03:24 public_html_sha256_before.txt
+-rw-------  1 u339720665 o1006269566  15848 Oct 19 03:24 src_sha256_before.txt
+BACKUP_SHA256SUMS: 4/4 OK, bad 0
+332720930561270a
+schema_migrations	31
+m12_ledger_row	1
+m12_trigger	1
+m12_tables	3
+control_row	85c7b96031911197ff7ff6f1a5e45222
+control_desc	2026-10-18 04:40:03.111 / ACTIVE / DISABLED
+control_log	79f2a230fa13d640a2664a14c552b9ea
+return_records	0
+return_records_fp	d751713988987e9331980363e24189ce
+expectations	0
+expectations_fp	d751713988987e9331980363e24189ce
+03:24:57

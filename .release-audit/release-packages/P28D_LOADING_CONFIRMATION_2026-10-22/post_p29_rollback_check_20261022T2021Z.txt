@@ -1,0 +1,55 @@
+2026-10-22 20:21:02 UTC
+P28d staged package 279/279 OK
+PASS  installed backend files = package (8)
+PASS  whole live src/ = expected after P28d (102 files; differences: 0)
+PASS  installed files readable by the web server (mode o+r; unreadable: 0)
+INFO  modes of the installed files:  89 644;
+PASS  no staging leftovers (*.p28d.tmp: 0)
+PASS  public_html/index.php unchanged (52bb17d4…)
+PASS  live index.html = P28d a8335be9e7b9ebef…
+PASS  no previously deployed public_html file removed (0)
+PASS  orders                       before 2194, now 2194 (may only grow through normal use)
+PASS  invoices                     before 1973, now 1973 (may only grow through normal use)
+PASS  order_items                  before 5538, now 5538 (may only grow through normal use)
+PASS  payments                     before 5, now 5 (may only grow through normal use)
+PASS  credit_notes                 before 0, now 0 (may only grow through normal use)
+PASS  stock_movements              before 5500, now 5500 (may only grow through normal use)
+PASS  delivery_rejection_returns   before 0, now 0 (may only grow through normal use)
+PASS  trip_return_expectations     before 0, now 0 (may only grow through normal use)
+PASS  vehicle_plans                before 20, now 20 (may only grow through normal use)
+PASS  schema_migrations            before 32, now 33 (must be before + 1 (M14))
+PASS  M14 present: 3 tables, 7 columns, LOADED_CONFIRMED basis, ledger row
+PASS  loading gate is live (go-live 2026-10-22 19:19:15.725 UTC; latest control-log entry records it)
+PASS  database-level loading gate in place: trg_vp_loading_gate + trg_orders_loading_gate
+PASS  no emergency bypass window exists (the deployment never enables it)
+PASS  P28b/P28c control values unchanged (2026-10-18 04:40:03.111 / ACTIVE / DISABLED)
+PASS  existing plans unchanged by the deployment (20 of 20); none dispatched before go-live has loading evidence (no backfill)
+PASS  HTTP GET / -> 200, body = index.html a8335be9e7b9ebef…
+PASS  HTTP GET of entry files + every new asset (65): 200 with the package's bytes (failures: 0)
+PASS  HTTP new P28d route without sign-in -> 401 (registered, protected) [401]
+PASS  HTTP dispatch without sign-in -> 401 [401]
+INFO  PLANNED plans (not dispatched) - each needs a real loading check before dispatch once P28d is live: 7
+INFO      VP/2026-27/00004  plan date 2026-09-05  planned 2026-09-07 07:43:07.000 UTC  orders 1
+INFO      VP/2026-27/00003  plan date 2026-09-07  planned 2026-09-08 18:18:34.000 UTC  orders 4
+INFO      VP/2026-27/00011  plan date 2026-09-19  planned 2026-09-19 10:45:08.000 UTC  orders 4
+INFO      VP/2026-27/00016  plan date 2026-10-10  planned 2026-10-10 10:09:50.000 UTC  orders 3
+INFO      VP/2026-27/00014  plan date 2026-10-11  planned 2026-10-10 08:34:07.000 UTC  orders 4
+INFO      VP/2026-27/00015  plan date 2026-10-11  planned 2026-10-10 10:05:57.000 UTC  orders 7
+INFO      VP/2026-27/00019  plan date 2026-10-11  planned 2026-10-11 15:52:43.000 UTC  orders 3
+INFO  Do not dispatch any of them only to avoid the new requirement (owner decision 2026-10-22).
+INFO  DRAFT plans: 1 · DISPATCHED (out now; stay 'Loading not recorded', no backfill): 9
+INFO  superseded rollback tools to retire: 1 · problems: 0 (dry run — rerun with --apply) — retire in step 8
+----
+SERVER CHECK: ALL PASS
+exit=0
+--- src files not in P28d expected list:
+--- staging:
+P28D_LOADING_CONFIRMATION_2026-10-22
+_P28D_retired_rollback_tools
+P29_SHOP_ORDER_REPORT_2026-10-23
+P29_SHOP_ORDER_REPORT_2026-10-23.attempt1_stopped_at_preflight
+database time (UTC): 2026-10-22 20:21:06.425
+loading gate:        live since 2026-10-22 19:19:15.725 UTC
+emergency bypass:    OFF
+windows ever: 0 · dispatches that used a window: 0
+log  2026-10-22 19:19:15.725 | loading_gate_go_live_at |  | 2026-10-22 19:19:15.725000 | P28d install: loading check required before dispatch from now on (database-enforced)

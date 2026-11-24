@@ -15,6 +15,7 @@
  */
 
 require __DIR__ . '/test_vehicle_plan_release_bootstrap.php';
+require_once __DIR__ . '/test_p28b_receive_helper.php';
 
 use App\Core\Auth;
 use App\Core\Database;
@@ -96,6 +97,7 @@ function dtcReleasedFixture(string $suffix, string $qty = '10.000', string $deli
 
     drcSetAdmin();
     rfrCompletePlan($dispatch['planId']);
+    p28bReceiveExpectedReturns($dispatch['planId']); // P28b, D2: receive never-attempted goods before re-planning
     VehiclePlanService::releaseForReplan($dispatch['planId'], $fixture['orderId'], 'Test release for 7E3F fixture', Uuid::v4());
 
     $productId = Database::selectOne('SELECT product_id FROM order_items WHERE id = :id', ['id' => $itemId])['product_id'];
@@ -472,6 +474,7 @@ check('J. repeated chain: Plan A delivered 6/10, Plan B planned 4 delivered 2 th
 
     drcSetAdmin();
     VehiclePlanService::complete($planB['id'], true, 'Plan B closed with 2 remaining for chain test.');
+    p28bReceiveExpectedReturns($planB['id']); // P28b, D2: receive never-attempted goods before re-planning
     VehiclePlanService::releaseForReplan($planB['id'], $released['orderId'], 'Release remaining 2 for Plan C', Uuid::v4());
 
     $planC = dtcPlanBDispatched($released);
@@ -842,6 +845,7 @@ check('S. a real omitted item (fully delivered before release, so no snapshot ro
 
     drcSetAdmin();
     rfrCompletePlan($dispatch['planId']);
+    p28bReceiveExpectedReturns($dispatch['planId']); // P28b, D2: receive never-attempted goods before re-planning
     VehiclePlanService::releaseForReplan($dispatch['planId'], $fixture['orderId'], 'Release remaining for omitted-item test', Uuid::v4());
 
     $order = Database::selectOne('SELECT status FROM orders WHERE id = :id', ['id' => $fixture['orderId']]);
