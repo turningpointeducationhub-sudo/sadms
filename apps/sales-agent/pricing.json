@@ -1,0 +1,72 @@
+{
+  "_comment": "Proposed launch prices (see the SADMS Marketing Plan). Confirm before going live. The AI agent quotes ONLY from this file, and the landing page reads it too.",
+  "currency": "INR",
+  "gst_percent": 18,
+  "plans": [
+    {
+      "id": "starter",
+      "name": "Starter",
+      "max_field_users": 5,
+      "office_logins": 2,
+      "monthly_price_annual_billing": 2999,
+      "monthly_price_monthly_billing": 3499,
+      "onboarding_fee": 15000
+    },
+    {
+      "id": "growth",
+      "name": "Growth",
+      "max_field_users": 15,
+      "office_logins": 3,
+      "monthly_price_annual_billing": 5999,
+      "monthly_price_monthly_billing": 6999,
+      "onboarding_fee": 25000
+    },
+    {
+      "id": "pro",
+      "name": "Pro",
+      "max_field_users": 40,
+      "office_logins": 5,
+      "monthly_price_annual_billing": 11999,
+      "monthly_price_monthly_billing": 13999,
+      "onboarding_fee": 40000
+    }
+  ],
+  "extra_field_user_monthly": {
+    "annual_billing": 349,
+    "monthly_billing": 399
+  },
+  "extra_users_note": "Extra field users can be added to any plan; the quote picks the cheapest plan-plus-extras combination. The onboarding fee follows team size (the plan whose limit covers the team; Pro above 40).",
+  "custom_quote_above_field_users": 60,
+  "field_user_definition": "Field users are salesmen and drivers who each need their own login.",
+  "included": [
+    "Your own SADMS installation and database",
+    "Hosting, daily backups with an encrypted off-site copy, and software updates",
+    "WhatsApp and phone support during support hours"
+  ],
+  "onboarding_includes": [
+    "Company and GST settings",
+    "Import of your products and retailers from Excel",
+    "Set-up of beats, staff, vehicles and godown",
+    "One office training and one field training in Marathi, Hindi or English",
+    "One week of hand-holding after go-live"
+  ],
+  "offers": [
+    {
+      "id": "founding",
+      "name": "Founding customer offer",
+      "active": true,
+      "valid_until": "2027-03-31",
+      "max_customers": 10,
+      "onboarding_discount_percent": 100,
+      "first_year_subscription_discount_percent": 20,
+      "description": "For the first 10 customers: onboarding free, 20% off the first year's subscription, and the price locked for 24 months, in return for a testimonial and two reference calls."
+    }
+  ],
+  "trial": "A free guided demo, then 7 days of access to a demo company with sample data.",
+  "terms": [
+    "Billed yearly in advance, or monthly by UPI autopay or bank transfer.",
+    "30 days' notice to stop a monthly plan.",
+    "Your data is exported to Excel on request if you leave."
+  ],
+  "custom_work": "Custom reports or fields are quoted after a requirement call with the team."
+}
