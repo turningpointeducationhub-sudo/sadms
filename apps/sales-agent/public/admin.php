@@ -4,8 +4,9 @@ declare(strict_types=1);
 
 use SalesAgent\Http\Responder;
 
+$appRoot = getenv('SALES_AGENT_ROOT') ?: ($_SERVER['SALES_AGENT_ROOT'] ?? dirname(__DIR__));
 /** @var \SalesAgent\App $app */
-$app = require __DIR__ . '/../src/bootstrap.php';
+$app = require $appRoot . '/src/bootstrap.php';
 
 // Shared hosting (LiteSpeed/FastCGI) may hide PHP_AUTH_*; .htaccess passes the header through.
 $user = $_SERVER['PHP_AUTH_USER'] ?? null;

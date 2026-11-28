@@ -7,8 +7,9 @@ declare(strict_types=1);
  * https://<your-domain>/whatsapp.php, the verify token to WHATSAPP_VERIFY_TOKEN, and subscribe to "messages".
  */
 
+$appRoot = getenv('SALES_AGENT_ROOT') ?: ($_SERVER['SALES_AGENT_ROOT'] ?? dirname(__DIR__));
 /** @var \SalesAgent\App $app */
-$app = require __DIR__ . '/../src/bootstrap.php';
+$app = require $appRoot . '/src/bootstrap.php';
 
 if (!$app->config->whatsappEnabled()) {
     http_response_code(404);

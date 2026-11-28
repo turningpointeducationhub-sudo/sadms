@@ -5,10 +5,11 @@ declare(strict_types=1);
 use SalesAgent\Http\Responder;
 
 set_time_limit(120);
+$appRoot = getenv('SALES_AGENT_ROOT') ?: ($_SERVER['SALES_AGENT_ROOT'] ?? dirname(__DIR__));
 
 try {
     /** @var \SalesAgent\App $app */
-    $app = require __DIR__ . '/../src/bootstrap.php';
+    $app = require $appRoot . '/src/bootstrap.php';
 } catch (\Throwable $e) {
     error_log('SADMS sales agent failed to start: ' . $e->getMessage());
     Responder::send(['status' => 503, 'headers' => ['Content-Type' => 'application/json; charset=utf-8'], 'body' => '{"ok":false,"error":"The assistant is not available right now. Please contact us directly."}']);

@@ -8,7 +8,7 @@ declare(strict_types=1);
  * public/ is served. If you move public/ elsewhere, set SALES_AGENT_ROOT to the app root.
  */
 
-$appRoot = getenv('SALES_AGENT_ROOT') ?: dirname(__DIR__);
+$appRoot = getenv('SALES_AGENT_ROOT') ?: ($_SERVER['SALES_AGENT_ROOT'] ?? dirname(__DIR__));
 $autoload = $appRoot . '/vendor/autoload.php';
 if (!is_file($autoload)) {
     http_response_code(500);
