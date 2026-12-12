@@ -153,7 +153,7 @@ test('package: SHA256SUMS.txt covers every file; verify passes it and names a ch
   assert.equal(good.checked, built.files.length - 1, 'every file except SHA256SUMS.txt itself');
   assert.match(good.buildInfo, new RegExp(`^SADMS Tally Agent ${VERSION.replace(/\./g, '\\.')} `));
   assert.match(good.buildInfo, /git commit 0000000 \(test build\)/);
-  assert.match(good.buildInfo, /v99\.0\.0 \(test\)/);
+  assert.match(good.buildInfo, /v99\.0\.0, test, in the node folder/);
   for (const line of built.sums.trim().split('\n')) {
     const [hash, file] = line.split('  ');
     assert.equal(sha256(readZip(built.zip).extract(`${ROOT}/${file}`)), hash, file);

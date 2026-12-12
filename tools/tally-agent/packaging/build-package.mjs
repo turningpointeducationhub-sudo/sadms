@@ -101,7 +101,7 @@ function buildInfo(version, source, runtime) {
     `SADMS Tally Agent ${version} - package for 64-bit Windows 10 and 11`,
     '',
     `Source     ${source.label}`,
-    `Node.js    ${runtime.version} (${runtime.line ?? 'LTS'}) in the node folder: the official Windows build, taken from`,
+    `Node.js    ${runtime.version}, ${runtime.line ?? 'LTS'}, in the node folder: the official Windows build, taken from`,
     `           ${runtime.url}`,
     `           (SHA-256 ${runtime.sha256}, as listed in Node.js's signed SHASUMS256.txt).`,
     '           Its publisher shows under node\\node.exe > Properties > Digital Signatures: "OpenJS Foundation".',
