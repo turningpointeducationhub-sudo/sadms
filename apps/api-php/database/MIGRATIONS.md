@@ -53,4 +53,4 @@ Rules: (1) take a backup first; (2) apply one file at a time, in filename order;
 
 | File | Change | Production state | Objects |
 |---|---|---|---|
-| `2026_11_21_tally_sync.sql` | Tally sync agent: `tally_sync_jobs`, `tally_sync_job_deps`, `tally_agent_tokens` (additive, re-runnable; rollback guidance in `2026_11_21_tally_sync.ROLLBACK.sql`; see `docs/TALLY_SYNC.md`) | **NOT APPLIED** — local build 2026-11-21, not deployed | 0/3 |
+| `2026_11_21_tally_sync.sql` | Tally sync agent: `tally_sync_jobs`, `tally_sync_job_deps`, `tally_agent_tokens` (additive, re-runnable; rollback guidance in `2026_11_21_tally_sync.ROLLBACK.sql`; see `docs/TALLY_SYNC.md`) | **NOT APPLIED** — local build 2026-11-21, packaged 2026-12-12 (`TALLY_SYNC_AGENT_2026-11-21`), not deployed | 0/3 |

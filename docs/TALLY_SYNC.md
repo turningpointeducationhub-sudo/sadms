@@ -1,7 +1,8 @@
 # Tally sync agent
 
-**Status: local build, tested here, not deployed. Not yet run against a real TallyPrime** — only against a strict
-simulator (see *Verification*). The first run must be in a scratch Tally company (*Before going live*).
+**Status: packaged 2026-12-12 (`.release-audit/release-packages/TALLY_SYNC_AGENT_2026-11-21/`) and verified on the
+production versions; not deployed, deployment not authorised. Not yet run against a real TallyPrime** — only against a
+strict simulator (see *Verification*). The first run must be in a scratch Tally company (*Before going live*).
 
 SADMS posts its accounting documents into the CA's TallyPrime company automatically, replacing manual entry and the
 Excel hand-over. The CA / Tally Excel export stays as it is (see *Living with the CA export*).
@@ -138,7 +139,9 @@ Once the agent is live for a date range, **stop sending CA Excel files for the s
 ## Deploy (when authorised)
 
 Same discipline as every release (`docs/DEPLOYMENT.md`): backup first; **migration before code**; backend, then
-frontend; the agent last, on the office PC.
+frontend; the agent last, on the office PC. The exact files, checksums, tools and commands are in the release package,
+`.release-audit/release-packages/TALLY_SYNC_AGENT_2026-11-21/README.md`. The office PC gets the zip listed there, which
+carries its own Node.js.
 
 1. Apply `2026_11_21_tally_sync.sql` (additive, re-runnable) and record it in the ledger.
 2. Backend: new files `src/Domain/Tally{Blocked,Documents,Entries,Xml,SyncSettings,SyncPlanner,SyncQueue,AgentTokens}.php`,
@@ -185,7 +188,7 @@ Tally (with the exact XML and answer); without it a re-release would post everyt
   dropping the round-off line blocks the affected invoice and fails 9 checks.
 - `test_tally_sync_agent_e2e.php` — 6 checks: the real `public_html/index.php`, the real agent under Node.js and the
   simulator over HTTP: `--check`, a full sync, heartbeat, log hygiene, a cancellation after sync, token revocation.
-- Agent: 11 `node:test` cases (`tools/tally-agent`, `npm test`).
+- Agent: 11 `node:test` cases (`tools/tally-agent`, `npm test`); since 2026-12-12 also 7 cases for the office package.
 - Frontend: 21 new tests (17 Tally Sync screen, 4 CA export warning — including a generate refused because the agent
   posted an invoice after the preview loaded, which refreshes the preview so the warning appears; negative control
   confirmed); full suite 84 files / 924 tests; `tsc` clean; production build OK.
@@ -195,3 +198,17 @@ Tally (with the exact XML and answer); without it a re-release would post everyt
   tables are dropped). Negative control: removing the acknowledgement guard fails 2 of them.
 - The other existing backend suites need the pre-provisioned throwaway databases (not available in this environment);
   `routes.php` was verified separately as above.
+
+## Verification on the production versions (2026-12-12)
+
+PHP 8.2.33 and MariaDB 11.8.9 with production settings. Details and logs are in the release package (`README.md` §7
+and `evidence/`).
+- `test_tally_sync.php` 44/44, `test_ca_sales_export.php` 46/46. `test_tally_sync_agent_e2e.php` 6/6, with the agent
+  unpacked from the office zip and run on Node.js 26.15.0, the bundled version (Linux build).
+- The whole backend runner gives the same result before and after the release for every existing suite.
+- On the production structure, the migration applies cleanly, a second run changes nothing, and no existing column
+  or index changes.
+- The server procedure was rehearsed on a production copy, with 0 unexpected outcomes, including negative controls:
+  preflight, backup, migration, ledger, then the backend and frontend install exactly as the package README gives it,
+  then HTTP checks.
+- Not done: running the agent on Windows itself (launchers, `node.exe`), a real TallyPrime, the production preflight.

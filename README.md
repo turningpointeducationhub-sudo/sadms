@@ -10,7 +10,7 @@ Sales-force automation and order management for a wholesale distributor: field s
 | [docs/OPERATIONS.md](docs/OPERATIONS.md) | routine checks, backups, restore, migrations, testing discipline |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | the deploy and rollback procedures |
 | [docs/API-ROUTES.md](docs/API-ROUTES.md) | every route and its roles (generated) |
-| [docs/TALLY_SYNC.md](docs/TALLY_SYNC.md) | the Tally sync agent: automatic posting of invoices, credit notes, receipts and refunds into TallyPrime (local build, not deployed); office setup in [tools/tally-agent/README.md](tools/tally-agent/README.md) |
+| [docs/TALLY_SYNC.md](docs/TALLY_SYNC.md) | the Tally sync agent: automatic posting of invoices, credit notes, receipts and refunds into TallyPrime (packaged, not deployed); office setup in [tools/tally-agent/README.md](tools/tally-agent/README.md) |
 | [apps/api-php/database/MIGRATIONS.md](apps/api-php/database/MIGRATIONS.md) | verified applied state of every migration |
 | [.release-audit/](.release-audit/) | per-phase release records and the pending release packages |
 

@@ -1,0 +1,10 @@
+SADMS Tally Agent 1.0.0 - package for 64-bit Windows 10 and 11
+
+Source     git commit de27c8bf8a9cf1cb1493a799985b33a505951eb5 (2026-12-12 22:32 UTC)
+Node.js    v26.15.0, 26.x LTS (Lithium), in the node folder: the official Windows build, taken from
+           https://nodejs.org/dist/v26.15.0/node-v26.15.0-win-x64.zip
+           (SHA-256 879421a4c4fc4c77a55c8e12ac1e1dadb3c4d4a52292d89d86a853468ba97f53, as listed in Node.js's signed SHASUMS256.txt).
+           Its publisher shows under node\node.exe > Properties > Digital Signatures: "OpenJS Foundation".
+Checksums  SHA256SUMS.txt lists every file here with its SHA-256.
+
+Not included on purpose: config.json (it holds the agent token and is made on this PC), logs and state.

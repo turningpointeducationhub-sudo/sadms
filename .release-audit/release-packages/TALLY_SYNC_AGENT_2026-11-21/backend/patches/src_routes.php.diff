@@ -1,0 +1,43 @@
+diff --git a/src/routes.php b/src/routes.php
+index 8469083..2d3a730 100644
+--- a/src/routes.php
++++ b/src/routes.php
+@@ -40,6 +40,8 @@ use App\Http\Controllers\RateChangeRequestController;
+ use App\Http\Controllers\ReportController;
+ use App\Http\Controllers\RetailerController;
+ use App\Http\Controllers\SalesExecutiveController;
++use App\Http\Controllers\TallyAgentController;
++use App\Http\Controllers\TallySyncController;
+ use App\Http\Controllers\UploadController;
+ use App\Http\Controllers\VehicleController;
+ use App\Http\Controllers\VehiclePlanController;
+@@ -420,6 +422,29 @@ $router->post('/ca-export/sales/batches', [$caExport, 'generate'], ['SUPER_ADMIN
+ $router->get('/ca-export/sales/batches/{id}/download.xlsx', [$caExport, 'download'], ['SUPER_ADMIN']);
+ $router->post('/ca-export/sales/batches/{id}/confirm-import', [$caExport, 'confirmImported'], ['SUPER_ADMIN']);
+ 
++// ---- Tally sync agent (local build 2026-11-21, not deployed) ---------
++// The agent on the office Tally PC (tools/tally-agent) authenticates with its own revocable token, checked in
++// TallyAgentController — these two routes therefore declare NO roles here, take no user session, and reach only the
++// token's own tenant's sync queue. Reads invoices/credit notes/payments/refunds; writes only tally_sync_jobs,
++// tally_sync_job_deps and the token heartbeat — never any accounting table.
++$tallyAgent = new TallyAgentController();
++$router->post('/tally-agent/poll', [$tallyAgent, 'poll']);
++$router->post('/tally-agent/results', [$tallyAgent, 'results']);
++// Tally Sync screen: SUPER_ADMIN only (re-checked in the controller); tenant from the session only.
++$tallySync = new TallySyncController();
++$router->get('/tally-sync/status', [$tallySync, 'status'], ['SUPER_ADMIN']);
++$router->patch('/tally-sync/settings', [$tallySync, 'updateSettings'], ['SUPER_ADMIN']);
++$router->post('/tally-sync/plan', [$tallySync, 'plan'], ['SUPER_ADMIN']);
++$router->get('/tally-sync/test-file.xml', [$tallySync, 'testFile'], ['SUPER_ADMIN']);
++$router->get('/tally-sync/jobs', [$tallySync, 'jobs'], ['SUPER_ADMIN']);
++$router->post('/tally-sync/jobs/retry-failed', [$tallySync, 'retryFailed'], ['SUPER_ADMIN']);
++$router->get('/tally-sync/jobs/{id}', [$tallySync, 'job'], ['SUPER_ADMIN']);
++$router->post('/tally-sync/jobs/{id}/retry', [$tallySync, 'retry'], ['SUPER_ADMIN']);
++$router->post('/tally-sync/jobs/{id}/skip', [$tallySync, 'skip'], ['SUPER_ADMIN']);
++$router->patch('/tally-sync/jobs/{id}/tally-name', [$tallySync, 'rename'], ['SUPER_ADMIN']);
++$router->post('/tally-sync/agent-tokens', [$tallySync, 'createToken'], ['SUPER_ADMIN']);
++$router->post('/tally-sync/agent-tokens/{id}/revoke', [$tallySync, 'revokeToken'], ['SUPER_ADMIN']);
++
+ // ---- Incentives -------------------------------------------------------
+ $incentives = new IncentiveController();
+ $router->get('/incentives/rules/options', static fn ($r, $p) => $incentives->rules()->options($r), ['SUPER_ADMIN']);
