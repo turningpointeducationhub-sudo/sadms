@@ -117,3 +117,65 @@ Polish the site for a client demo: check every page at mobile (375px), tablet an
 - Replace the placeholder images with real photos from their Instagram, @svarasya.silk24. Ask the client's permission first.
 - Their banner image works well as the hero background. Save it to `/public/banner.jpg` and tell Claude to use it in the hero.
 - Get their logo, store timings and real product prices from the client so you can drop them in.
+
+---
+
+## Prompt 4: Cart + Razorpay payment
+
+```
+Add a shopping cart, checkout and Razorpay online payment to the Svarasya Silk & Sarees website. Keep the existing maroon & gold theme and the WhatsApp enquiry buttons (customers can still enquire instead of buying).
+
+1. Database (Prisma), new models + migration:
+   - Customer: id, name, email, phone, createdAt
+   - Address: id, customerId, fullName, phone, line1, line2, landmark, city, state, pincode, isDefault
+   - Order: id, orderNumber (e.g. SVR-2026-0001), customerId (optional for guest), customer name/email/phone, shipping address snapshot (JSON), subtotal, shippingCharge, discount, total, paymentMethod (RAZORPAY | COD), paymentStatus (PENDING | PAID | FAILED | REFUNDED), orderStatus (PLACED | CONFIRMED | PACKED | SHIPPED | DELIVERED | CANCELLED), razorpayOrderId, razorpayPaymentId, razorpaySignature, trackingNumber, courierName, notes, createdAt, updatedAt
+   - OrderItem: id, orderId, productId, name, image, price, quantity (snapshot of the product at purchase time)
+   - Coupon (optional): code, type (PERCENT | FLAT), value, minOrder, expiresAt, isActive
+   - Add to Settings: shippingCharge, freeShippingAbove (e.g. ₹2,999), codEnabled, codExtraCharge
+
+2. Cart (frontend):
+   - Cart state with Zustand, saved in localStorage
+   - "Add to Cart" and "Buy Now" buttons on the product page and on product cards; disable them and show "Out of Stock" when stock = 0
+   - Cart icon with item count in the header, plus a slide-out mini cart drawer
+   - /cart page: items, quantity +/- (never more than stock), remove, coupon code box, subtotal, shipping, total, and a "free shipping on orders above ₹X" progress bar
+   - Before checkout, re-check prices and stock from the server (never trust prices sent by the browser)
+
+3. Checkout page /checkout:
+   - Guest checkout with name, mobile, email and shipping address (Indian states dropdown, 6-digit pincode validation), validated with zod
+   - Order summary on the side
+   - Payment options: "Pay Online (UPI / Cards / Netbanking) via Razorpay" and "Cash on Delivery" if enabled in settings
+
+4. Razorpay integration (use the official `razorpay` npm package):
+   - .env: RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET, NEXT_PUBLIC_RAZORPAY_KEY_ID. Use TEST mode keys for the demo.
+   - POST /api/checkout/create-order: re-calculates the total on the server from DB prices, creates a PENDING order in the DB, creates a Razorpay order (amount in paise, currency INR, receipt = orderNumber), and returns the razorpayOrderId
+   - Frontend opens Razorpay Checkout (checkout.js) with the brand name "Svarasya Silk & Sarees", theme color #7A1530, and the customer's name/email/phone prefilled
+   - POST /api/checkout/verify: verifies razorpay_signature with HMAC SHA256 (order_id|payment_id) using the key secret, then marks the order PAID, saves the payment IDs and reduces stock in a DB transaction
+   - POST /api/webhooks/razorpay: verifies the webhook signature and handles payment.captured and payment.failed, so orders are updated even if the customer closes the browser. Must be idempotent (never double-reduce stock)
+   - Handle payment failure or the popup being closed: show a friendly message and a "Retry Payment" button; keep the order as PENDING/FAILED
+   - COD orders: create the order directly with paymentStatus PENDING
+
+5. After the order:
+   - /order-success/[orderNumber] page with the order details, a thank-you message in the brand style, and a "Chat on WhatsApp" button
+   - Send an order confirmation email to the customer and the shop owner (Nodemailer or Resend; keep it optional through .env)
+   - Generate a "Send order on WhatsApp to shop" link with the order summary pre-filled to +91 70300 09054
+   - /track-order page: enter order number + phone to see status and tracking info
+
+6. Admin panel additions:
+   - Orders page: table with order number, date, customer, total, payment method, payment status and order status badges; filters by status/date/payment; search by order number or phone
+   - Order detail page: items, address, payment details (Razorpay payment ID), update order status, add courier name + tracking number, print invoice/packing slip (GST-ready invoice PDF with the shop address), and mark COD as paid
+   - Dashboard: today's orders, today's revenue, pending orders, revenue chart for the last 30 days, best-selling sarees
+   - Coupons page (CRUD)
+   - Settings: shipping charge, free shipping limit, COD on/off
+
+7. Security and quality:
+   - All amounts calculated on the server, signature verification is mandatory, and the secret key is never sent to the browser
+   - Rate-limit the checkout APIs
+   - Pages for Terms & Conditions, Privacy Policy, Shipping Policy, and Refund & Cancellation Policy (Razorpay needs these to activate a live account); link them in the footer
+
+After building, test the full flow in Razorpay TEST mode: add to cart → checkout → pay with the test UPI ID success@razorpay and a test card → order shows as PAID in the admin panel and stock goes down. Also test a failed payment and a COD order. Tell me exactly where to paste my Razorpay keys and how to set up the webhook URL in the Razorpay dashboard.
+```
+
+**Notes for Razorpay:**
+- Use test keys for the client demo (Razorpay Dashboard → Settings → API Keys → Test Mode). No KYC is needed for test mode.
+- For live payments, the client must complete Razorpay KYC (PAN, bank account, GST if they have it), and the website must be live on a domain with the policy pages.
+- The webhook needs a public URL. It works after deploying (for example to Vercel), or with ngrok while testing locally.
