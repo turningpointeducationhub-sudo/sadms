@@ -10,6 +10,8 @@
   "scripts": {
     "start": "node agent.mjs",
     "check": "node agent.mjs --check",
-    "test": "node --test"
+    "test": "node --test",
+    "package": "node packaging/build-package.mjs",
+    "verify-package": "node packaging/build-package.mjs --verify"
   }
 }

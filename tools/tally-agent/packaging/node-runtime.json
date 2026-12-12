@@ -1,0 +1,27 @@
+{
+  "about": "The Node.js runtime bundled into the office package (node\\node.exe). build-package.mjs refuses any download whose SHA-256 differs from these values. To move to a newer Node.js: see 'Updating the bundled Node.js' in tools/tally-agent/README.md.",
+  "version": "v26.15.0",
+  "line": "26.x LTS (Lithium)",
+  "platform": "win-x64",
+  "url": "https://nodejs.org/dist/v26.15.0/node-v26.15.0-win-x64.zip",
+  "sha256": "879421a4c4fc4c77a55c8e12ac1e1dadb3c4d4a52292d89d86a853468ba97f53",
+  "size": 41178511,
+  "files": {
+    "node.exe": {
+      "from": "node-v26.15.0-win-x64/node.exe",
+      "sha256": "0f5adbd4ce3862a1e2105a32f0eeef8343ce57292547ca2e41b2f82ffb86dc73",
+      "size": 99943752
+    },
+    "LICENSE": {
+      "from": "node-v26.15.0-win-x64/LICENSE",
+      "sha256": "cbc91dba25c546898544155e1c0fce897f00e3f1df0afc795b8da891d38f92d9",
+      "size": 159309
+    }
+  },
+  "verified": [
+    "2026-12-12: the zip's SHA-256 is the one listed for node-v26.15.0-win-x64.zip in https://nodejs.org/dist/v26.15.0/SHASUMS256.txt.",
+    "2026-12-12: that SHASUMS256.txt has a good GPG signature (detached .sig and clearsigned .asc) by key 5BE8A3F6C8A5C01D106C0AD820B1A390B168D356 (Antoine du Hamel), which is listed in https://github.com/nodejs/release-keys.",
+    "2026-12-12: node.exe inside the zip carries an intact Authenticode signature by 'OpenJS Foundation', timestamped 2026-12-07 18:22:02 UTC (osslsigncode 2.8: file digest matches the signed digest).",
+    "Note: nodejs.org also publishes a separate win-x64/node.exe for this version. It is a different build (signed 2026-12-09) and is NOT the file bundled here; to check the bundled node.exe, compare it with the copy inside the official zip, or look at its Digital Signatures tab in Windows."
+  ]
+}

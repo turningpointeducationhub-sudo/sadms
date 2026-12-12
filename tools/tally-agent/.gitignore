@@ -2,3 +2,6 @@
 config.json
 state/
 logs/
+# Built office packages and the downloaded Node.js runtime (npm run package).
+dist/
+packaging/cache/

@@ -7,6 +7,8 @@
  * authenticates with a real token, collects real XML, posts it over HTTP, and SADMS reads the real answers.
  *
  * Needs Node.js 18+ on PATH; prints SKIP otherwise. Run: php test_tally_sync_agent_e2e.php
+ * To test a built office package instead of the source folder, and a particular Node.js:
+ *   TALLY_E2E_AGENT=<unzipped>/SADMS-Tally-Agent/agent.mjs TALLY_E2E_NODE=<path to node> php test_tally_sync_agent_e2e.php
  */
 
 require __DIR__ . '/test_tally_sync_bootstrap.php';
@@ -44,11 +46,17 @@ function ok(bool $condition, string $message): void
     }
 }
 
-$node = trim((string) shell_exec('command -v node 2>/dev/null'));
+$node = (string) getenv('TALLY_E2E_NODE') ?: trim((string) shell_exec('command -v node 2>/dev/null'));
 if ($node === '') {
     echo "SKIP: Node.js not found — the agent end-to-end test needs Node.js 18+ on PATH.\n\n0 passed, 0 failed\n";
     exit(0);
 }
+$agentScript = (string) realpath((string) getenv('TALLY_E2E_AGENT') ?: __DIR__ . '/../../tools/tally-agent/agent.mjs');
+if ($agentScript === '') {
+    echo "FAIL: agent.mjs not found (TALLY_E2E_AGENT=" . getenv('TALLY_E2E_AGENT') . ")\n\n0 passed, 1 failed\n";
+    exit(1);
+}
+echo "Agent: $agentScript\nNode.js: " . trim((string) shell_exec(escapeshellarg($node) . ' --version')) . " ($node)\n\n";
 
 const E2E_API_PORT = 8161;
 const E2E_TALLY_PORT = 8162;
@@ -75,7 +83,6 @@ foreach ([E2E_API_PORT, E2E_TALLY_PORT] as $port) {
 $config = "$dir/config.json";
 file_put_contents($config, json_encode(['sadmsUrl' => 'http://127.0.0.1:' . E2E_API_PORT . '/api/v1', 'agentToken' => $token,
     'tallyUrl' => 'http://127.0.0.1:' . E2E_TALLY_PORT, 'batchSize' => 25]));
-$agentScript = (string) realpath(__DIR__ . '/../../tools/tally-agent/agent.mjs');
 
 /** @return array{0:int,1:string} exit code, output */
 function runAgent(string $node, string $script, array $args): array
