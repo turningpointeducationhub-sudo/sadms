@@ -15,7 +15,7 @@ future features.
 | Online payment / payment gateway / payment links | Not available. Payments are recorded; the driver can show the business's UPI QR code at the door. |
 | E-invoicing (IRN / QR from the GST portal), e-way bills, GST return filing (GSTR-1, 3B) | Not available. SADMS makes GST tax invoice PDFs. Businesses that must issue e-invoices usually do that in their accounting software; the team can discuss how that fits. |
 | Accounting (ledgers, P&L, balance sheet, bank reconciliation) | SADMS is not accounting software. Keep Tally or your accounting software; the CA export helps your accountant. |
-| Live Tally sync or "Tally integration" | No live connection. SADMS gives a 21-column sales Excel designed for Tally import (CA testing in progress). |
+| Live Tally sync or "Tally integration" | No live connection today. SADMS gives a 21-column sales Excel designed for Tally import (CA testing in progress). Automatic posting into Tally is being built but is not released or tested with a real Tally yet: never promise it or give a date; the team can share its status. |
 | Purchase orders to suppliers, goods received notes, supplier ledger | Not available. Stock is added with stock-in entries. |
 | Godown-wise or multi-warehouse stock | One stock figure per product. A godown is a trip's starting point, not a separate stock. |
 | Batch, expiry or serial-number tracking (for example pharma) | Not available. |
