@@ -1,0 +1,9 @@
+# Installed by `composer install` (see README); production gets a built release zip.
+/vendor/
+# Runtime data: SQLite database, logs. Never commit leads or conversations.
+/storage/*
+!/storage/.gitkeep
+!/storage/.htaccess
+# Secrets
+.env
+/build/

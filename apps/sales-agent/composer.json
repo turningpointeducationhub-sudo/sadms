@@ -1,0 +1,24 @@
+{
+    "name": "turningpoint/sadms-sales-agent",
+    "description": "SADMS AI sales agent: website chat and WhatsApp assistant that answers questions, qualifies leads and books demos.",
+    "type": "project",
+    "license": "proprietary",
+    "require": {
+        "php": ">=8.2",
+        "ext-json": "*",
+        "ext-pdo": "*",
+        "anthropic-ai/sdk": "*",
+        "guzzlehttp/guzzle": "^8.5"
+    },
+    "autoload": {
+        "psr-4": {
+            "SalesAgent\\": "src/"
+        }
+    },
+    "config": {
+        "platform": {
+            "php": "8.2.0"
+        },
+        "sort-packages": true
+    }
+}

@@ -17,6 +17,8 @@ Sales-force automation and order management for a wholesale distributor: field s
 ## Layout
 `apps/web` (SPA) · `apps/api-php` (API: `src/`, `database/migrations`, `database/rollbacks`, `scripts/`, `test_*.php`) · `packages/shared` · `tools/tally-agent` (Windows agent for TallyPrime, Node.js) · `apps/api` (legacy Node, not deployed).
 
+`apps/sales-agent` is separate from the production app: the AI sales assistant (website chat + WhatsApp) and landing page used to sell SADMS to other distributors. See [apps/sales-agent/README.md](apps/sales-agent/README.md).
+
 ## Tests
 ```bash
 cd apps/web && npx vitest run && npx tsc --noEmit          # frontend
