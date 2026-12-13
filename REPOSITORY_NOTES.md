@@ -66,5 +66,11 @@ not included.
 * **CA / Tally Export + invoice issue snapshot + UTC invoice date:** **deployed 2026-10-04** (migrations
   `2026_10_04_ca_sales_export_batches`, `2026_10_05_invoice_issue_snapshots`). The CA's Tally test import and the first real
   dispatch snapshot/PDF check are still pending.
+* **Tally sync agent (local build 2026-11-21): not deployed, not yet run against a real TallyPrime.** Posts invoices,
+  credit notes, receipts and refunds into the CA's TallyPrime company through an agent on the office PC
+  (`tools/tally-agent`), replacing manual entry. Additive migration `2026_11_21_tally_sync.sql`, new `Tally*` backend
+  classes, 14 new routes, the `/tally-sync` screen; the CA export now warns about invoices the agent posted or queued
+  (separate acknowledgement, no column change). No existing write path changed. Design, go-live checklist and deploy
+  order: `docs/TALLY_SYNC.md`.
 * Known workflow limitations documented in `HANDOVER/SADMS_Client_Visual_Guide_Hindi/evidence/EVIDENCE_AND_LIMITATIONS.md`
   are **not** fixed in this source.

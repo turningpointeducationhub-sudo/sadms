@@ -140,9 +140,28 @@ Generated from `apps/api-php/src/routes.php` (the local, tested tree) on 2026-09
 | GET | `/documents/orders/{id}/invoice.pdf` | * |
 | GET | `/documents/orders/{id}/purchase-order.pdf` | * |
 | GET | `/documents/orders/{id}/challan.pdf` | * |
+| POST | `/tally-agent/poll` | agent token (see note) |
+| POST | `/tally-agent/results` | agent token (see note) |
+| GET | `/tally-sync/status` | SUPER_ADMIN |
+| PATCH | `/tally-sync/settings` | SUPER_ADMIN |
+| POST | `/tally-sync/plan` | SUPER_ADMIN |
+| GET | `/tally-sync/test-file.xml` | SUPER_ADMIN |
+| GET | `/tally-sync/jobs` | SUPER_ADMIN |
+| POST | `/tally-sync/jobs/retry-failed` | SUPER_ADMIN |
+| GET | `/tally-sync/jobs/{id}` | SUPER_ADMIN |
+| POST | `/tally-sync/jobs/{id}/retry` | SUPER_ADMIN |
+| POST | `/tally-sync/jobs/{id}/skip` | SUPER_ADMIN |
+| PATCH | `/tally-sync/jobs/{id}/tally-name` | SUPER_ADMIN |
+| POST | `/tally-sync/agent-tokens` | SUPER_ADMIN |
+| POST | `/tally-sync/agent-tokens/{id}/revoke` | SUPER_ADMIN |
 | GET | `/company` | SUPER_ADMIN |
 | PATCH | `/company` | SUPER_ADMIN |
 | POST | `/files/images` | SUPER_ADMIN, SALES_EXECUTIVE |
 | GET | `/events` | * |
 | GET | `/masters/{resource}/options` | SUPER_ADMIN, SALES_EXECUTIVE |
 | GET/POST/PATCH/DELETE | `/masters/{resource}[/{id}]` | SUPER_ADMIN (reads: + SALES_EXECUTIVE) |
+
+**Tally sync (local build 2026-11-21, not deployed — `docs/TALLY_SYNC.md`).** The two `/tally-agent` routes declare no
+roles in the route table because they do not take a user session: `TallyAgentController` authenticates the agent's own
+revocable token (`Authorization: Bearer tly_…`, stored as SHA-256) and scopes everything to that token's tenant. A user
+JWT does not open them, and an agent token does not open any other route.

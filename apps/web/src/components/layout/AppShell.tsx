@@ -1,7 +1,7 @@
 import type { UserRole } from '@sfa/shared';
 import {
   Plus, Boxes, Building2, CalendarDays, ChevronDown, FileSpreadsheet, Home, LayoutDashboard, LogOut, MapPin,
-  BarChart3, Coins, Menu, Moon, Package, PieChart, Percent, Phone, Receipt, Route, Ruler, ShoppingCart, Store, Sun, Tags, Target, Truck, User, Users, Warehouse, X,
+  BarChart3, Coins, Menu, Moon, Package, PieChart, Percent, Phone, Receipt, RefreshCw, Route, Ruler, ShoppingCart, Store, Sun, Tags, Target, Truck, User, Users, Warehouse, X,
 } from 'lucide-react';
 import * as React from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
@@ -109,6 +109,7 @@ const NAVIGATION: NavSection[] = [
       { to: '/reports', label: 'Sales Reports', icon: BarChart3, roles: STAFF },
       { to: '/order-summary', label: 'Order Summary', icon: PieChart, roles: ADMIN },
       { to: '/ca-tally-export', label: 'CA / Tally Export', icon: FileSpreadsheet, roles: ADMIN },
+      { to: '/tally-sync', label: 'Tally Sync', icon: RefreshCw, roles: ADMIN },
       { to: '/payment-summary', label: 'Payment / Collection Summary', icon: Receipt, roles: STAFF },
       { to: '/targets', label: 'Targets', icon: Target, roles: STAFF },
       { to: '/incentives', label: 'Incentives', icon: Coins, roles: STAFF },

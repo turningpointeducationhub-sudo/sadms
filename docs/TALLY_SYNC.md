@@ -1,0 +1,197 @@
+# Tally sync agent
+
+**Status: local build, tested here, not deployed. Not yet run against a real TallyPrime** — only against a strict
+simulator (see *Verification*). The first run must be in a scratch Tally company (*Before going live*).
+
+SADMS posts its accounting documents into the CA's TallyPrime company automatically, replacing manual entry and the
+Excel hand-over. The CA / Tally Excel export stays as it is (see *Living with the CA export*).
+
+## How it works
+
+```
+ SADMS (sadms.shop)                         office PC
+ ┌─────────────────────────┐   HTTPS    ┌──────────────────────┐  HTTP   ┌────────────┐
+ │ planner → sync queue    │◄──────────►│ tools/tally-agent    │◄───────►│ TallyPrime │
+ │ builds every Tally XML  │  agent     │ (Node.js, no deps)   │ :9000   │  company   │
+ │ reads every Tally answer│  token     └──────────────────────┘         └────────────┘
+ └─────────────────────────┘
+```
+
+TallyPrime only listens on the office PC, so SADMS cannot reach it; the agent there reaches out instead (outbound
+HTTPS works through any office router). **SADMS decides and builds; the agent carries.** All accounting logic is PHP in
+this repository, tested and deployed by the normal release process; the agent rarely needs updating.
+
+Each poll (every 60 s, immediately again while there is work): the agent checks TallyPrime (`GET :9000` banner, and a
+read-only export of the open companies), sends a heartbeat, SADMS plans new work and hands out up to 10 ready jobs with
+their exact XML; the agent posts each to TallyPrime and reports TallyPrime's raw answer at once; SADMS reads the answer
+(`TallyXml::classify`) and marks the job **In Tally**, **Needs attention** (TallyPrime refused it, with its message) or
+back to **Waiting** (TallyPrime closed, or the company not open — retried with back-off).
+
+| Piece | Where |
+|---|---|
+| Schema (3 new tables, additive) | `apps/api-php/database/migrations/2026_11_21_tally_sync.sql` |
+| Settings (JSON in `settings`, key `tally.sync`) | `src/Domain/TallySyncSettings.php` |
+| What to send — discovery from source tables | `src/Domain/TallySyncPlanner.php` |
+| The XML — masters and vouchers | `src/Domain/TallyDocuments.php`, `TallyEntries.php`, `TallyXml.php` |
+| Hand-out, answers, admin actions | `src/Domain/TallySyncQueue.php` |
+| Agent token | `src/Domain/TallyAgentTokens.php` |
+| HTTP | `src/Http/Controllers/TallyAgentController.php` (agent), `TallySyncController.php` (admin), `src/routes.php` |
+| Screen | `apps/web/src/pages/TallySyncPage.tsx` (`/tally-sync`, Super Admin) |
+| Agent | `tools/tally-agent/` (README there is the setup guide for the office) |
+
+**No existing write path changed.** The planner reads invoices, credit notes, payments and refunds directly, so
+dispatch, payments, the driver portal, credit notes and refunds are untouched, and nothing that creates a document can
+"forget" to queue it. The sync writes only its own tables.
+
+## What is sent
+
+From the **start date** in the settings (India business date; e.g. start 1 Nov includes an invoice issued at 00:00 IST
+on 1 Nov, not one at 23:30 IST on 31 Oct):
+
+| SADMS | Tally voucher | Ledger lines (debit −, credit +) |
+|---|---|---|
+| Invoice (issued at dispatch) | **Sales**, number = SADMS invoice number, `REMOTEID=SADMS-INV-<id>` | party −total (bill **New Ref** = invoice no.); per line: stock item, qty, net rate, taxable +, allocated to the sales ledger; CGST/SGST or IGST +, cess +, round-off ± |
+| Issued credit note | **Credit Note**, its own number, reference = original invoice no./date | party +total (**Agst Ref** invoice); goods back −taxable; taxes − |
+| Payment (cash, UPI, cheque, bank transfer) | **Receipt**, `SADMS/R/00001`… | party +amount (**Agst Ref** invoice, or **On Account** if that invoice was not sent by the agent); cash/bank − |
+| Refund | **Payment**, `SADMS/P/00001`… | party −amount; cash/bank + |
+| Order cancelled after its invoice was sent; payment reversed; refund corrected; credit note cancelled | **Cancel** of the voucher already sent (found by type, number and date) | — |
+
+Values are the frozen ones, exactly as on the PDF and the CA export: invoice header and `order_items` as issued, buyer
+name/GSTIN/address and date from the issue-time snapshot (legacy invoices: current retailer record). Nothing is
+recalculated. A document whose lines no longer add up to its header is **blocked** in SADMS with the reason and never
+sent. Every voucher is proved to balance to the paisa before it leaves SADMS.
+
+**Not sent, by rule (shown as "Not sent" with the reason):** invoices whose order was cancelled before they were sent
+(as the CA export does); invoices already given to the CA in an Excel batch (setting, on by default — "Send anyway" per
+invoice if the CA never imported that file); payments reversed or refunds corrected before they were sent; method
+`CREDIT` (a payment term, not money received).
+
+**Masters, created only if missing** (`ACTION="Create"` + `@@DUPIGNORE`; an existing Tally master is never changed):
+party ledgers (group from settings, bill-wise on, address, state, PIN, GSTIN, PAN), stock items (base unit, HSN, GST
+rate) and units for item invoices, and the configured sales / tax / round-off / cash / bank ledgers. A party's Tally
+name is fixed when first queued; a second retailer with the same shop name becomes `NAME (code)` so accounts never
+merge. On the screen, a party or item can be pointed at a name the CA already uses. With *create masters* off, all of
+them must already exist in Tally.
+
+**Order is enforced:** units → ledgers / parties → stock items → invoices → credit notes, receipts and refunds against
+those invoices → cancellations. A job waits while something it needs is waiting or refused; the screen shows what.
+
+**No duplicates.** Each voucher carries a stable `REMOTEID`; TallyPrime keys the voucher by it, so if an answer is lost
+and the same voucher is sent again, TallyPrime updates the copy it has (`ALTERED`) instead of adding a second one.
+Hand-outs expire after 15 minutes if the agent never answers; a late answer still counts. *This TallyPrime behaviour is
+the one assumption the checklist below verifies on the real product (item 9).*
+
+## Settings (Tally Sync screen)
+
+Tally company name (exact), start date, item or accounting invoices, switches for receipts / credit notes / refunds /
+creating masters / HSN & GST on items / skipping CA-exported invoices, voucher type names, party and stock groups, and
+ledger names: sales (may contain `{rate}`, e.g. `Sales @ {rate}%`, for one ledger per GST rate), sales return, CGST,
+SGST, IGST, cess, round-off, cash, bank, and optional UPI / cheque / bank-transfer ledgers. Changing ledger names takes
+effect for every voucher not yet sent (new ledgers are created first).
+
+## Tally company prerequisites
+
+- GST enabled; *Maintain inventory* on for item invoices.
+- **Sales and Credit Note voucher types keep SADMS's numbers**: *Method of voucher numbering* = *Manual* or
+  *Automatic (Manual Override)*; *Prevent duplicates* = Yes is recommended. The invoice number in Tally must be the one
+  on the customer's PDF (GST).
+- Voucher types named in the settings exist (defaults: Sales, Credit Note, Receipt, Payment).
+- Company open in TallyPrime on the agent's PC; TallyPrime XML port on (agent README, step 2).
+
+## Before going live — scratch-company checklist (for the CA)
+
+Do this once in a **copy** of the company (or a new test company with the same ledger names), never the live one.
+In SADMS set the Tally company name to the scratch company's name. Either run the agent against it, or download the two
+test files on the Tally Sync screen and import them by hand (*Import > Masters* for the parties/items/ledgers file
+first, then *Import > Transactions* for the vouchers file). Downloading changes nothing in SADMS.
+
+| # | Check | Expected |
+|---|---|---|
+| 1 | Masters import | Parties under the chosen group with GSTIN, state and address; stock items with unit, HSN and GST rate; ledgers that already existed left exactly as they were |
+| 2 | One voucher per invoice | One Sales voucher per SADMS invoice, numbered with the SADMS invoice number, dated with the PDF date |
+| 3 | Party and GST details on the voucher | Buyer name, GSTIN, state and place of supply as on the PDF; intra-state CGST+SGST, inter-state IGST |
+| 4 | Items | Stock items matched (Marathi/Hindi names readable, not `?`), quantities and units as invoiced |
+| 5 | Amounts kept as sent | Taxable values, tax amounts and invoice totals equal the PDF to the paisa (Tally must not recompute them) |
+| 6 | Round-off | Only on older invoices that had one, posted once to the round-off ledger |
+| 7 | Receipts / credit notes / refunds | Receipts reduce the right invoice's bill (or go On Account where stated); credit note references the original invoice |
+| 8 | GSTR-1 view in Tally | The invoices appear with the right taxable value and tax; note any "uncertain" items for the CA to classify |
+| 9 | **Import the vouchers file a second time** | TallyPrime reports them as *Altered* (or ignored) and the Day Book shows **no duplicates** |
+| 10 | Errors | The import log shows no rejected vouchers; if any, note the voucher number and TallyPrime's exact message |
+
+Report **Pass / Fail** with screenshots of anything that failed. Go live only after a pass: set the real company name,
+choose the start date (the day after the last invoice the CA already has in Tally), turn sync on.
+
+## Living with the CA export
+
+The two channels guard against each other, so an invoice does not reach Tally twice:
+
+- **Agent side:** an invoice already in a CA Excel batch is not sent by the agent (setting, on by default; "Send
+  anyway" per invoice if the CA never imported that file).
+- **CA export side:** the preview lists every invoice in the selection that the agent has already posted into Tally,
+  or has queued to post (waiting, being sent, or refused and waiting for a retry), and generating a file that contains
+  them needs its own explicit acknowledgement — never silently allowed, never blocked, exactly like the existing
+  warning about earlier batches. The batch history and the audit log record how many there were. If the CA should
+  enter a queued invoice from the Excel instead, mark it *Skip* on the Tally Sync screen first.
+
+Once the agent is live for a date range, **stop sending CA Excel files for the same dates.**
+
+## Deploy (when authorised)
+
+Same discipline as every release (`docs/DEPLOYMENT.md`): backup first; **migration before code**; backend, then
+frontend; the agent last, on the office PC.
+
+1. Apply `2026_11_21_tally_sync.sql` (additive, re-runnable) and record it in the ledger.
+2. Backend: new files `src/Domain/Tally{Blocked,Documents,Entries,Xml,SyncSettings,SyncPlanner,SyncQueue,AgentTokens}.php`,
+   `src/Http/Controllers/Tally{Agent,Sync}Controller.php`; changed `src/routes.php` (+14 routes, nothing else — verified
+   by diffing the registered route tables: 208 existing routes identical, same order, roles and capabilities);
+   changed `src/Domain/CaSalesExportService.php` and `src/Http/Controllers/CaSalesExportController.php` (the CA export's
+   agent warning; no column or profile change — `ca-sales-v2` stays). Check their live baselines first: both were
+   deployed in the CA / Tally export release.
+3. Frontend build with `/tally-sync` and the CA export page's agent warning (`CaTallyExportPage.tsx`).
+4. Read-only checks: `POST /api/v1/tally-agent/poll` without a token → 401 `AGENT_TOKEN_INVALID`; `/tally-sync/status`
+   anonymous → 401, non-admin → 403.
+5. Sync is **off** until an admin fills in the settings and turns it on — deploying sends nothing.
+
+**Rollback:** turn sync off or revoke the token on the screen (immediate, no deploy). A code rollback needs no schema
+change (old code ignores the tables). **Never drop `tally_sync_jobs`**: its synced rows are the record of what is in
+Tally (with the exact XML and answer); without it a re-release would post everything again.
+
+## Security
+
+- The agent token reaches only `POST /tally-agent/poll` and `/tally-agent/results`, only its tenant's queue, and never
+  any user route (those require a JWT). Stored as SHA-256; shown once; revocable; at most 5 active per company.
+- The agent sends only a heartbeat and TallyPrime's answers. It never writes SADMS business data.
+- The settings screen and every admin route are Super Admin only (route table and controller).
+- Tokens must travel over HTTPS (the agent refuses a plain-http SADMS URL except for localhost testing) and are never
+  written to the agent's log.
+
+## Known limits
+
+- **Not yet run against a real TallyPrime** — the XML follows TallyPrime's documented Import Data format, but only a
+  simulator has received it. Run the checklist first.
+- Masters are create-only: later edits to a retailer or product in SADMS are not pushed to an existing Tally master
+  (each invoice still carries its own issue-time buyer details).
+- Not synced: purchases, stock adjustments, opening balances (SADMS has no purchase side); delivery challans and
+  purchase orders (not accounting documents).
+- Item rate sent is the net rate (taxable ÷ quantity); the exact taxable amount is what Tally keeps.
+- An invoice cancelled before it reached Tally is not sent at all (no cancelled placeholder in Tally), as in the CA export.
+- One Tally company per SADMS company. The agent runs while the Tally PC is on and someone is signed in — which is
+  also when TallyPrime itself runs.
+
+## Verification (local, 2026-11-22)
+
+- `test_tally_sync.php` — 44 checks against a strict simulated TallyPrime that parses each request, refuses unknown
+  ledgers/items/units and unbalanced vouchers, keys vouchers by REMOTEID and cancels by number/date. Negative control:
+  dropping the round-off line blocks the affected invoice and fails 9 checks.
+- `test_tally_sync_agent_e2e.php` — 6 checks: the real `public_html/index.php`, the real agent under Node.js and the
+  simulator over HTTP: `--check`, a full sync, heartbeat, log hygiene, a cancellation after sync, token revocation.
+- Agent: 11 `node:test` cases (`tools/tally-agent`, `npm test`).
+- Frontend: 21 new tests (17 Tally Sync screen, 4 CA export warning — including a generate refused because the agent
+  posted an invoice after the preview loaded, which refreshes the preview so the warning appears; negative control
+  confirmed); full suite 84 files / 924 tests; `tsc` clean; production build OK.
+- `test_ca_sales_export.php`: the original 42 checks pass unchanged, with and without the agent's tables; 4 new checks
+  (agent invoices listed — posted or queued, never skipped, cancelled-in-Tally or another tenant's; a separate
+  acknowledgement, recorded with the batch and audit log; the same over real HTTP; unchanged behaviour once the agent
+  tables are dropped). Negative control: removing the acknowledgement guard fails 2 of them.
+- The other existing backend suites need the pre-provisioned throwaway databases (not available in this environment);
+  `routes.php` was verified separately as above.

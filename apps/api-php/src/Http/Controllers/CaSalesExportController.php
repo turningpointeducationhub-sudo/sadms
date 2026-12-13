@@ -37,6 +37,7 @@ final class CaSalesExportController
             $from, $to, $retailerId,
             $request->input('excludeBlocked') === true,
             $request->input('acknowledgeOverlap') === true,
+            $request->input('acknowledgeTallyAgent') === true,
         ));
     }
 

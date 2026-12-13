@@ -58,6 +58,8 @@ const VehiclePlanSummaryPage = React.lazy(() =>
   import('@/pages/VehiclePlanSummaryPage').then((m) => ({ default: m.VehiclePlanSummaryPage })));
 const CaTallyExportPage = React.lazy(() =>
   import('@/pages/CaTallyExportPage').then((m) => ({ default: m.CaTallyExportPage })));
+const TallySyncPage = React.lazy(() =>
+  import('@/pages/TallySyncPage').then((m) => ({ default: m.TallySyncPage })));
 const DriversPage = React.lazy(() => import('@/pages/DriversPage').then((m) => ({ default: m.DriversPage })));
 const CompanySettingsPage = React.lazy(() => import('@/pages/CompanySettingsPage').then((m) => ({ default: m.CompanySettingsPage })));
 const GodownsPage = React.lazy(() => import('@/pages/GodownsPage').then((m) => ({ default: m.GodownsPage })));
@@ -423,6 +425,16 @@ export function AppRoutes() {
         element={
           <RequireAuth roles={['SUPER_ADMIN']}>
             <CaTallyExportPage />
+          </RequireAuth>
+        }
+      />
+
+      {/* Tally sync agent (local build 2026-11-21). SUPER_ADMIN only; the API enforces the same. */}
+      <Route
+        path="/tally-sync"
+        element={
+          <RequireAuth roles={['SUPER_ADMIN']}>
+            <TallySyncPage />
           </RequireAuth>
         }
       />
