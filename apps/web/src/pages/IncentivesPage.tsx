@@ -14,6 +14,7 @@ import { useOptions } from '@/hooks/useOptions';
 import { apiGet, getAccessToken, parseApiError } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/store/auth';
+import { businessMonthStart, businessToday } from '@/lib/businessDate';
 
 /**
  * Sales incentives.
@@ -137,12 +138,6 @@ interface BagSummaryResponse {
   monthly: BagCard | null;
 }
 
-function firstOfMonth(): string {
-  const now = new Date();
-
-  return new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
-}
-
 /** `2026-08-15` shifted forward a whole calendar month, for "continue to next month". */
 function shiftOneMonth(dateStr: string | null): string {
   if (!dateStr) return '';
@@ -157,8 +152,8 @@ export function IncentivesPage() {
   const isAdmin = useAuth((state) => state.user?.role === 'SUPER_ADMIN');
 
   const [tab, setTab] = React.useState<'calculation' | 'rules'>('calculation');
-  const [from, setFrom] = React.useState(firstOfMonth());
-  const [to, setTo] = React.useState(new Date().toISOString().slice(0, 10));
+  const [from, setFrom] = React.useState(businessMonthStart());
+  const [to, setTo] = React.useState(businessToday());
   const [filters, setFilters] = React.useState<Record<string, string>>({});
   const [expanded, setExpanded] = React.useState<Set<string>>(new Set());
 

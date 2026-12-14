@@ -93,7 +93,13 @@ final class OrderFilter
             'o.order_date <= :to',
         ];
 
-        $params = ['t' => Auth::tenantId(), 'from' => $from . ' 00:00:00', 'to' => $to . ' 23:59:59'];
+        // order_date is stored in UTC; from/to are business (IST) dates. Convert the IST day bounds to UTC so an
+        // order placed between 00:00 and 05:30 IST counts on the day it was placed, not the day before
+        // (2026-12-14, doc review point 8).
+        $fromDate = (new \DateTimeImmutable($from))->format('Y-m-d');
+        $toDate = (new \DateTimeImmutable($to))->format('Y-m-d');
+        $params = ['t' => Auth::tenantId(),
+                   'from' => Clock::businessDayStartUtc($fromDate), 'to' => Clock::businessDayEndUtc($toDate)];
 
         // Role scoping, applied in the query. A retailer calling this sees
         // only their own shop.

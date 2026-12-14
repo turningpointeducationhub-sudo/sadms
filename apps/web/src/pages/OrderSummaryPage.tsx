@@ -10,6 +10,7 @@ import { useListParams } from '@/hooks/useListParams';
 import { useOptions } from '@/hooks/useOptions';
 import { apiGet, getAccessToken, parseApiError } from '@/lib/api';
 import { cn } from '@/lib/utils';
+import { businessMonthStart, businessToday } from '@/lib/businessDate';
 
 /**
  * Order Summary — SUPER_ADMIN only.
@@ -84,11 +85,6 @@ const VIEWS: Array<{ value: View; label: string }> = [
 
 const STATUSES = ['APPROVED', 'PACKED', 'DISPATCHED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'PENDING', 'CANCELLED', 'REJECTED'];
 
-function firstOfMonth(): string {
-  const now = new Date();
-  return new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
-}
-
 /** "120 KG · 50 PCS" — never one combined number across units. */
 function UomChips({ entries, emphasize = false }: { entries: UnitQuantity[]; emphasize?: boolean }) {
   if (entries.length === 0) {
@@ -111,8 +107,8 @@ export function OrderSummaryPage() {
 
   const view = (params.filters.view as View) ?? 'retailer';
   const metric = (params.filters.metric as Metric) ?? 'value';
-  const from = params.filters.from ?? firstOfMonth();
-  const to = params.filters.to ?? new Date().toISOString().slice(0, 10);
+  const from = params.filters.from ?? businessMonthStart();
+  const to = params.filters.to ?? businessToday();
   const status = params.filters.status ?? '';
   const salesExecutiveId = params.filters.salesExecutiveId ?? '';
   const retailerId = params.filters.retailerId ?? '';

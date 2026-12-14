@@ -48,6 +48,16 @@ final class DashboardController
         $prevDays = (int) date('t', strtotime($prevStart));
         $prevEnd = date('Y-m-d', strtotime($prevStart . ' +' . min($daysElapsed, $prevDays) . ' days'));
 
+        // order_date and approved_at are stored in UTC; the dates above are business (IST) dates. Compare against
+        // the UTC moment each IST day starts, so 00:00-05:30 IST lands on the right day (2026-12-14, doc review
+        // point 8).
+        $todayStartUtc = Clock::businessDayStartUtc($today);
+        $tomorrowStartUtc = Clock::businessDayStartUtc(Clock::businessDate('Y-m-d', '+1 day'));
+        $monthStartUtc = Clock::businessDayStartUtc($monthStart);
+        $nextMonthUtc = Clock::businessDayStartUtc($nextMonth);
+        $prevStartUtc = Clock::businessDayStartUtc($prevStart);
+        $prevEndUtc = Clock::businessDayStartUtc($prevEnd);
+
         $agg = static fn (string $where, array $extra = []) => Database::selectOne(
             "SELECT COUNT(*) AS orders,
                     COALESCE(SUM(o.total_amount),0)    AS revenue,
@@ -58,19 +68,21 @@ final class DashboardController
             $extra
         );
 
-        $todaySales = $agg("AND o.status IN ($fulfilled) AND DATE(o.order_date) = :d $scope", $p + ['d' => $today]);
+        $todaySales = $agg("AND o.status IN ($fulfilled) AND o.order_date >= :a AND o.order_date < :b $scope",
+            $p + ['a' => $todayStartUtc, 'b' => $tomorrowStartUtc]);
         $monthSales = $agg("AND o.status IN ($fulfilled) AND o.order_date >= :a AND o.order_date < :b $scope",
-            $p + ['a' => $monthStart, 'b' => $nextMonth]);
+            $p + ['a' => $monthStartUtc, 'b' => $nextMonthUtc]);
         $prevSales = $agg("AND o.status IN ($fulfilled) AND o.order_date >= :a AND o.order_date < :b $scope",
-            $p + ['a' => $prevStart, 'b' => $prevEnd]);
+            $p + ['a' => $prevStartUtc, 'b' => $prevEndUtc]);
         $lifetime = $agg("AND o.status IN ($fulfilled) $scope", $p);
 
         $count = static fn (string $where, array $extra = []) => (int) Database::scalar(
             "SELECT COUNT(*) FROM orders o WHERE o.tenant_id = :t AND o.deleted_at IS NULL $where", $extra);
 
-        $todayOrders = $count("AND DATE(o.order_date) = :d $scope", $p + ['d' => $today]);
+        $todayOrders = $count("AND o.order_date >= :a AND o.order_date < :b $scope",
+            $p + ['a' => $todayStartUtc, 'b' => $tomorrowStartUtc]);
         $monthOrders = $count("AND o.order_date >= :a AND o.order_date < :b $scope",
-            $p + ['a' => $monthStart, 'b' => $nextMonth]);
+            $p + ['a' => $monthStartUtc, 'b' => $nextMonthUtc]);
 
         /*
          * POs approved this month, keyed on approved_at rather than current
@@ -84,11 +96,11 @@ final class DashboardController
                FROM orders o
               WHERE o.tenant_id = :t AND o.deleted_at IS NULL
                 AND o.approved_at >= :a AND o.approved_at < :b $scope",
-            $p + ['a' => $monthStart, 'b' => $nextMonth]
+            $p + ['a' => $monthStartUtc, 'b' => $nextMonthUtc]
         );
 
         $prevApproved = $count("AND o.approved_at >= :a AND o.approved_at < :b $scope",
-            $p + ['a' => $prevStart, 'b' => $prevEnd]);
+            $p + ['a' => $prevStartUtc, 'b' => $prevEndUtc]);
 
         $retailerScope = Auth::role() === 'SALES_EXECUTIVE'
             ? ['AND sales_executive_id = :e', ['e' => Auth::salesExecutiveId() ?? '__none__']]
@@ -181,7 +193,7 @@ final class DashboardController
                     COALESCE(SUM(total_weight_kg),0) AS weight
                FROM orders WHERE retailer_id = :r AND deleted_at IS NULL AND status IN ($fulfilled) $where", $p);
 
-        $month = $agg('AND order_date >= :a', ['r' => $retailerId, 'a' => Clock::monthStart()]);
+        $month = $agg('AND order_date >= :a', ['r' => $retailerId, 'a' => Clock::businessDayStartUtc(Clock::monthStart())]);
         $lifetime = $agg('', ['r' => $retailerId]);
 
         $shop = Database::selectOne(
@@ -261,16 +273,16 @@ final class DashboardController
         [$scope, $scopeParams] = $this->scope();
 
         $rows = Database::select(
-            "SELECT DATE(o.order_date) AS day,
+            "SELECT DATE(CONVERT_TZ(o.order_date, '+00:00', '+05:30')) AS day,
                     COUNT(*) AS orders,
                     COALESCE(SUM(o.total_amount),0) AS revenue,
                     COALESCE(SUM(o.total_weight_kg),0) AS weight
                FROM orders o
               WHERE o.tenant_id = :t AND o.deleted_at IS NULL
                 AND o.status NOT IN ('CANCELLED','REJECTED')
-                AND o.order_date >= DATE_SUB(CURDATE(), INTERVAL :d DAY) $scope
-              GROUP BY DATE(o.order_date) ORDER BY day ASC",
-            ['t' => Auth::tenantId(), 'd' => $days - 1] + $scopeParams
+                AND o.order_date >= :since $scope
+              GROUP BY day ORDER BY day ASC",
+            ['t' => Auth::tenantId(), 'since' => Clock::businessDayStartUtc(Clock::businessDate('Y-m-d', '-' . ($days - 1) . ' days'))] + $scopeParams
         );
 
         $byDay = [];
@@ -282,7 +294,7 @@ final class DashboardController
         // silently compresses quiet periods and misrepresents the trend.
         $series = [];
         for ($i = $days - 1; $i >= 0; $i--) {
-            $date = date('Y-m-d', strtotime("-$i days"));
+            $date = Clock::businessDate('Y-m-d', "-$i days");
             $row = $byDay[$date] ?? null;
 
             $series[] = [
@@ -301,7 +313,7 @@ final class DashboardController
         $limit = max(3, min(20, (int) $request->query('limit', 5)));
         [$scope, $scopeParams] = $this->scope();
         $fulfilled = "'" . implode("','", OrderStatus::FULFILLED) . "'";
-        $p = ['t' => Auth::tenantId(), 'a' => Clock::monthStart()] + $scopeParams;
+        $p = ['t' => Auth::tenantId(), 'a' => Clock::businessDayStartUtc(Clock::monthStart())] + $scopeParams;
 
         $topProducts = Database::select(
             "SELECT oi.product_id, oi.product_name, oi.sku,
@@ -330,7 +342,7 @@ final class DashboardController
               WHERE o.tenant_id = :t AND o.deleted_at IS NULL AND o.status IN ($fulfilled)
                 AND o.order_date >= :a
               GROUP BY o.sales_executive_id, u.name, se.employee_code
-              ORDER BY weight DESC LIMIT $limit", ['t' => Auth::tenantId(), 'a' => Clock::monthStart()]);
+              ORDER BY weight DESC LIMIT $limit", ['t' => Auth::tenantId(), 'a' => Clock::businessDayStartUtc(Clock::monthStart())]);
 
         $statusBreakdown = Database::select(
             "SELECT o.status, COUNT(*) AS n FROM orders o

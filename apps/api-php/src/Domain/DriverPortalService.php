@@ -1864,6 +1864,18 @@ final class DriverPortalService
             );
             $eventId = (string) $result['eventId'];
 
+            // 2026-12-14 (doc review point 6) — a Cancel Delivery on an order still DISPATCHED used to leave it
+            // DISPATCHED (a zero-accepted attempt is written as FAILED, which never moves the status). Yet every
+            // office follow-up for goods that came back on the vehicle — Release for re-plan and Close remaining
+            // quantity in Delivery Reconciliation — requires OUT_FOR_DELIVERY, so the order was stuck. A
+            // PARTIAL attempt already makes this same move (writeQuantityAwareDelivery()); a CANCELLED attempt is
+            // the same situation with zero accepted, so it now moves the same way. Same transition machinery,
+            // same history row; stock, invoice and money are untouched. Only this Delivered-screen path changes —
+            // the retired Failed/Skip endpoints keep their old behaviour.
+            if ($outcome === 'CANCELLED' && $order['status'] === 'DISPATCHED') {
+                OrderService::transition($orderId, 'OUT_FOR_DELIVERY', null);
+            }
+
             if ($payment !== null) {
                 DeliveryCollectionService::record($tenantId, $order, $planId, $eventId, $driver, (string) $plan['plan_number'],
                     $idempotencyKey, $payment, [

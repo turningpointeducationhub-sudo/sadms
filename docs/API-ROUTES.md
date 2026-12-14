@@ -124,6 +124,7 @@ Generated from `apps/api-php/src/routes.php` (the local, tested tree) on 2026-09
 | GET | `/reports/dimensions` | * |
 | GET | `/reports/sales` | * |
 | GET | `/reports/sales/export.csv` | SUPER_ADMIN, SALES_EXECUTIVE |
+| GET | `/reports/sales/export.xlsx` | SUPER_ADMIN, SALES_EXECUTIVE |
 | GET | `/reports/payment-summary` | SUPER_ADMIN, SALES_EXECUTIVE |
 | GET | `/reports/vehicle-plan-summary` | SUPER_ADMIN |
 | GET | `/reports/vehicle-plan-summary/export.xlsx` | SUPER_ADMIN |

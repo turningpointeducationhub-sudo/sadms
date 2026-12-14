@@ -8,6 +8,9 @@ use App\Core\HttpException;
 use App\Core\Request;
 use App\Core\Response;
 use App\Domain\OrderFilter;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 
 /**
  * Sales reports.
@@ -35,9 +38,11 @@ final class ReportController
         'salesExecutive' => ['label' => 'Salesperson', 'key' => 'se.id', 'name' => 'su.name', 'detail' => 'se.employee_code'],
         'shopType' => ['label' => 'Shop type', 'key' => 'r.shop_type', 'name' => 'r.shop_type', 'detail' => 'NULL'],
         'state' => ['label' => 'State', 'key' => 'ra.state_code', 'name' => 'ra.state_code', 'detail' => 'NULL'],
-        'date' => ['label' => 'Date', 'key' => 'DATE(o.order_date)', 'name' => 'DATE(o.order_date)', 'detail' => 'NULL'],
-        'week' => ['label' => 'Week', 'key' => "DATE_FORMAT(o.order_date,'%x-W%v')", 'name' => "DATE_FORMAT(o.order_date,'%x-W%v')", 'detail' => 'NULL'],
-        'month' => ['label' => 'Month', 'key' => "DATE_FORMAT(o.order_date,'%Y-%m')", 'name' => "DATE_FORMAT(o.order_date,'%Y-%m')", 'detail' => 'NULL'],
+        // order_date is stored in UTC; these group by the business (IST) day, week and month the order was placed
+        // in (2026-12-14, doc review point 8). Must match Clock::sqlBusinessTime('o.order_date').
+        'date' => ['label' => 'Date', 'key' => "DATE(CONVERT_TZ(o.order_date, '+00:00', '+05:30'))", 'name' => "DATE(CONVERT_TZ(o.order_date, '+00:00', '+05:30'))", 'detail' => 'NULL'],
+        'week' => ['label' => 'Week', 'key' => "DATE_FORMAT(CONVERT_TZ(o.order_date, '+00:00', '+05:30'),'%x-W%v')", 'name' => "DATE_FORMAT(CONVERT_TZ(o.order_date, '+00:00', '+05:30'),'%x-W%v')", 'detail' => 'NULL'],
+        'month' => ['label' => 'Month', 'key' => "DATE_FORMAT(CONVERT_TZ(o.order_date, '+00:00', '+05:30'),'%Y-%m')", 'name' => "DATE_FORMAT(CONVERT_TZ(o.order_date, '+00:00', '+05:30'),'%Y-%m')", 'detail' => 'NULL'],
     ];
 
     private const SORTABLE = ['revenue', 'weightKg', 'volumeLtr', 'quantity', 'orders', 'taxableAmount', 'name'];
@@ -147,6 +152,57 @@ final class ReportController
         }
 
         fclose($out);
+        exit;
+    }
+
+    /**
+     * Excel export — the same rows and the same nine columns as exportCsv(), as a real .xlsx workbook.
+     *
+     * 2026-12-14 (doc review point 2): ReportsPage.tsx's Excel button has always requested
+     * /reports/sales/export.xlsx, but no such route existed, so the button silently did nothing. Same filters,
+     * same role scoping and the same text-cell guard against spreadsheet formulas as the CSV.
+     */
+    public function exportXlsx(Request $request): never
+    {
+        $report = $this->run($request);
+
+        $headers = [$report['dimensionLabel'], 'Detail', 'Orders', 'Quantity',
+                    'Weight (KG)', 'Volume (L)', 'Taxable', 'Tax', 'Revenue'];
+
+        $spreadsheet = new Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('Sales report');
+
+        foreach ($headers as $i => $header) {
+            $sheet->setCellValueExplicit([$i + 1, 1], (string) $header, DataType::TYPE_STRING);
+        }
+        $sheet->getStyle([1, 1, count($headers), 1])->getFont()->setBold(true);
+        $sheet->freezePane('A2');
+
+        $rowIndex = 2;
+        foreach ($report['rows'] as $row) {
+            // Text cells are written as explicit strings, so a shop or product name starting with = + - @ is
+            // shown as text and never run as a formula.
+            $sheet->setCellValueExplicit([1, $rowIndex], (string) $row['name'], DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit([2, $rowIndex], (string) ($row['detail'] ?? ''), DataType::TYPE_STRING);
+            $numbers = [$row['orders'], $row['quantity'], $row['weightKg'], $row['volumeLtr'],
+                        $row['taxableAmount'], $row['taxAmount'], $row['revenue']];
+            foreach ($numbers as $offset => $value) {
+                $sheet->setCellValueExplicit([3 + $offset, $rowIndex], (float) $value, DataType::TYPE_NUMERIC);
+            }
+            $rowIndex++;
+        }
+
+        foreach (range(1, count($headers)) as $column) {
+            $sheet->getColumnDimensionByColumn($column)->setAutoSize(true);
+        }
+
+        header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        header('Content-Disposition: attachment; filename="sales-report-' . Clock::businessDate() . '.xlsx"');
+        header('Cache-Control: max-age=0');
+
+        $writer = new Xlsx($spreadsheet);
+        $writer->save('php://output');
         exit;
     }
 
