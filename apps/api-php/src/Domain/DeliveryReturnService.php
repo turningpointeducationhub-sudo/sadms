@@ -126,6 +126,25 @@ final class DeliveryReturnService
             }
 
             // ---------------------------------------------------------------
+            // 2026-12-14 (doc review point 1) — no new return on a CANCELLED
+            // order. Cancelling a DISPATCHED/OUT_FOR_DELIVERY order runs
+            // OrderService::restoreStock(), which credits the FULL ordered
+            // quantity back to stock — the rejected goods included. A later
+            // RESTOCK here would add those same goods a second time (and a
+            // WRITTEN_OFF would record goods as lost that stock already
+            // counts as back). The cancellation guard already refuses the
+            // opposite order (cancel after a return); this closes the gap.
+            // Checked after the replay lookup above, so a genuine retry of a
+            // return recorded before the cancel still replays cleanly.
+            // ---------------------------------------------------------------
+            if ($order['status'] === 'CANCELLED') {
+                throw HttpException::conflict(
+                    'This order was cancelled, and cancelling it already put its full quantity back into stock. '
+                    . 'Do not receive the return as well, or the same goods would be counted twice.'
+                );
+            }
+
+            // ---------------------------------------------------------------
             // Genuinely new request — resolve + validate every item BEFORE
             // any write (VALIDATE-ALL-FIRST).
             // ---------------------------------------------------------------

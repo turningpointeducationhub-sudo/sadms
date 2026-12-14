@@ -10,6 +10,7 @@ import {
 } from '@/components/ui';
 import { useListParams } from '@/hooks/useListParams';
 import { apiGet, getAccessToken, parseApiError } from '@/lib/api';
+import { businessMonthStart, businessToday } from '@/lib/businessDate';
 
 /**
  * Sales reports.
@@ -52,19 +53,13 @@ const METRICS: Array<{ value: Metric; label: string; format: (value: number) => 
   { value: 'orders', label: 'Orders', format: (v) => formatNumber(v) },
 ];
 
-function firstOfMonth(): string {
-  const now = new Date();
-
-  return new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
-}
-
 export function ReportsPage() {
   const params = useListParams();
 
   const dimension = params.filters.dimension ?? 'retailer';
   const metric = (params.filters.metric as Metric) ?? 'revenue';
-  const from = params.filters.from ?? firstOfMonth();
-  const to = params.filters.to ?? new Date().toISOString().slice(0, 10);
+  const from = params.filters.from ?? businessMonthStart();
+  const to = params.filters.to ?? businessToday();
 
   const dimensions = useQuery({
     queryKey: ['reports', 'dimensions'],

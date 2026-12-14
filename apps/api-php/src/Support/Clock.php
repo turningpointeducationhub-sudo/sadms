@@ -55,6 +55,34 @@ final class Clock
         return $now->format($format);
     }
 
+    /**
+     * The UTC moment a business (IST) day starts — 00:00 IST on $date, e.g. '2026-12-01' -> '2026-11-30 18:30:00'.
+     *
+     * Use it to filter a UTC-stored column by business dates: `col >= dayStartUtc(from) AND col < dayStartUtc(to + 1 day)`.
+     * Comparing the stored UTC value against a bare business date puts everything placed between 00:00 and 05:30
+     * IST on the previous day (2026-12-14, doc review point 8).
+     */
+    public static function businessDayStartUtc(string $date): string
+    {
+        $day = new \DateTimeImmutable(substr($date, 0, 10) . ' 00:00:00', new \DateTimeZone(self::BUSINESS_TZ));
+
+        return $day->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+    }
+
+    /** The last UTC second of a business (IST) day — 23:59:59 IST on $date, for inclusive `<=` filters. */
+    public static function businessDayEndUtc(string $date): string
+    {
+        $day = new \DateTimeImmutable(substr($date, 0, 10) . ' 23:59:59', new \DateTimeZone(self::BUSINESS_TZ));
+
+        return $day->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+    }
+
+    /** SQL for a UTC-stored datetime column seen as business (IST) time — for DATE()/DATE_FORMAT() grouping. */
+    public static function sqlBusinessTime(string $column): string
+    {
+        return "CONVERT_TZ($column, '+00:00', '" . self::BUSINESS_OFFSET . "')";
+    }
+
     /** First day of the current business month. */
     public static function monthStart(string $modify = ''): string
     {

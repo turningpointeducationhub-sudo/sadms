@@ -11,6 +11,7 @@ import { useOptions } from '@/hooks/useOptions';
 import { apiGet, parseApiError } from '@/lib/api';
 import { useAuth } from '@/store/auth';
 import { PAYMENT_STATUS_OPTIONS, type PaymentStatus, paymentStatusLabel, paymentStatusTone } from '@/lib/paymentStatus';
+import { businessMonthStart, businessToday } from '@/lib/businessDate';
 
 /**
  * Payment / Collection Summary.
@@ -65,18 +66,12 @@ interface SummaryResponse {
   pagination: { page: number; perPage: number; total: number; totalPages: number };
 }
 
-function firstOfMonth(): string {
-  const now = new Date();
-
-  return new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
-}
-
 export function PaymentCollectionSummaryPage() {
   const params = useListParams({ sort: 'orderDate', order: 'desc' });
   const isAdmin = useAuth((state) => state.user?.role === 'SUPER_ADMIN');
 
-  const from = params.filters.from ?? firstOfMonth();
-  const to = params.filters.to ?? new Date().toISOString().slice(0, 10);
+  const from = params.filters.from ?? businessMonthStart();
+  const to = params.filters.to ?? businessToday();
   const paymentStatus = params.filters.paymentStatus ?? 'ALL';
   const status = params.filters.status ?? '';
   const salesExecutiveId = params.filters.salesExecutiveId ?? '';

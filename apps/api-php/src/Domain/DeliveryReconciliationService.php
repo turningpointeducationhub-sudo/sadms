@@ -278,6 +278,15 @@ final class DeliveryReconciliationService
                 $pendingForEventItem = $ei['return_status'] === 'PENDING_RETURN' ? $rejectedQtyForPending : '0';
             }
 
+            // 2026-12-14 (doc review point 1) — cancelling a dispatched order already put its FULL ordered
+            // quantity back into stock (OrderService::transition() -> restoreStock()), rejected goods included.
+            // Nothing is therefore still pending return on a CANCELLED order: showing it as pending invited
+            // staff to also "Receive return" it as RESTOCK, adding the same goods to stock a second time.
+            // DeliveryReturnService::receiveReturn() refuses that write too; this keeps the screen in step.
+            if ($order['status'] === 'CANCELLED') {
+                $pendingForEventItem = '0';
+            }
+
             $pendingByEventItem[$eventItemId] = $pendingForEventItem;
 
             $pendingReturnByOrderItem[$itemIdForPending] = Money::add(

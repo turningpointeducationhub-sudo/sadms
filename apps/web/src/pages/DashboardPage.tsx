@@ -237,7 +237,7 @@ function StaffDashboard() {
               </p>
             )}
             <p className="mt-1 text-xs text-muted-foreground">
-              {formatNumber(s?.month.weightKg, 1)} KG delivered
+              {formatNumber(s?.month.weightKg, 1)} KG ordered (approved and later)
             </p>
           </div>
         </div>
@@ -515,7 +515,7 @@ function StaffDashboard() {
         {/* ---- Target achievement ---- */}
         <Card className="xl:col-span-2">
         <CardHeader>
-          <CardTitle>Target achievement — 13,000 KG monthly</CardTitle>
+          <CardTitle>Target achievement — monthly (KG)</CardTitle>
         </CardHeader>
         <CardContent className="pt-2">
           {targets.isLoading ? (
@@ -545,7 +545,7 @@ function StaffDashboard() {
                 />
                 <Tooltip content={<ChartTooltip />} />
                 <Legend iconType="circle" iconSize={8} formatter={(v: string) => <span className="text-xs text-muted-foreground">{v}</span>} />
-                {/* Stacked so the full bar height is always the 13,000 KG target,
+                {/* Stacked so the full bar height is always that executive's own monthly target,
                     making "how far from goal" readable at a glance. */}
                 <defs>
                   <linearGradient id="achievedFill" x1="0" y1="1" x2="0" y2="0">

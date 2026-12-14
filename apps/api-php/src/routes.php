@@ -384,6 +384,8 @@ $reports = new ReportController();
 $router->get('/reports/dimensions', [$reports, 'dimensions'], $orderReaders);
 $router->get('/reports/sales', [$reports, 'sales'], $orderReaders);
 $router->get('/reports/sales/export.csv', [$reports, 'exportCsv'], ['SUPER_ADMIN', 'SALES_EXECUTIVE']);
+// 2026-12-14 — the Sales Reports page's Excel button calls this; same roles as the CSV.
+$router->get('/reports/sales/export.xlsx', [$reports, 'exportXlsx'], ['SUPER_ADMIN', 'SALES_EXECUTIVE']);
 
 // A flat, one-row-per-order report — deliberately not a thirteenth
 // ReportController dimension (see PaymentReportController's own docblock).
