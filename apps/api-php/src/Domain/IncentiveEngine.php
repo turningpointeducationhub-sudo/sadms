@@ -260,11 +260,15 @@ final class IncentiveEngine
 
     private static function applySlab(array $rule, string $executiveId, array $base): ?array
     {
+        // "Today" is the business (IST) date, not the database server's UTC CURDATE(): between 00:00 and 05:30 IST
+        // on the 1st of a month CURDATE() is still the last day of the previous month, so the slab was measured
+        // against last month's target (2026-12-18 bug check). Two placeholders: a named one cannot repeat.
+        $today = Clock::businessDate();
         $target = Database::selectOne(
             'SELECT * FROM targets
               WHERE sales_executive_id = :e AND period = :p AND metric = :m
-                AND period_start <= CURDATE() AND period_end >= CURDATE() LIMIT 1',
-            ['e' => $executiveId, 'p' => $rule['period'], 'm' => $rule['metric']]
+                AND period_start <= :today_a AND period_end >= :today_b LIMIT 1',
+            ['e' => $executiveId, 'p' => $rule['period'], 'm' => $rule['metric'], 'today_a' => $today, 'today_b' => $today]
         );
 
         // No target assigned means nothing to measure achievement against, so

@@ -116,7 +116,8 @@ final class OrderExportController
 
         $orders = Database::select(
             "SELECT o.id, o.order_number, o.order_date, o.total_amount,
-                    DATE_FORMAT(o.order_date, '%Y-%m') AS order_month,
+                    DATE_FORMAT(CONVERT_TZ(o.order_date, '+00:00', '+05:30'), '%Y-%m') AS order_month,
+                    DATE_FORMAT(CONVERT_TZ(o.order_date, '+00:00', '+05:30'), '%Y-%m-%d %H:%i:%s') AS order_date_business,
                     COALESCE(rt.name, 'Unassigned') AS beat_name,
                     r.shop_name, r.code AS retailer_code,
                     se.employee_code, su.name AS executive_name,
@@ -399,7 +400,8 @@ final class OrderExportController
         $rowIndex = $headerRow + 1;
         foreach ($orders as $order) {
             $orderId = (string) $order['id'];
-            $sheet->setCellValue([1, $rowIndex], (string) $order['order_date']);
+            // order_date is stored in UTC; the sheet shows the India time the order was placed (2026-12-18 bug check).
+            $sheet->setCellValue([1, $rowIndex], (string) $order['order_date_business']);
             $sheet->setCellValue([2, $rowIndex], (string) $order['order_number']);
             $sheet->setCellValue([3, $rowIndex], $order['invoice_number'] !== null ? (string) $order['invoice_number'] : '');
             $sheet->setCellValue([4, $rowIndex], $order['executive_name'] !== null ? (string) $order['executive_name'] : '');

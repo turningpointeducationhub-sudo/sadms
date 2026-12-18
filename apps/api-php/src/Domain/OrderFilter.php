@@ -104,10 +104,15 @@ final class OrderFilter
              */
             'o.status IN (\'' . implode("','", $statuses) . '\')',
             'o.order_date >= :from',
-            'o.order_date <= :to',
+            'o.order_date < :to',
         ];
 
-        $params = ['t' => Auth::tenantId(), 'from' => $from . ' 00:00:00', 'to' => $to . ' 23:59:59'];
+        // order_date is stored in UTC; from/to are business (IST) dates. Compare against the UTC moments those IST
+        // days start and end, so an order placed between 00:00 and 05:30 IST counts on the day it was placed and
+        // not the day before (2026-12-18 bug check). Same bounds as SalesReportService (Clock::businessDayRangeUtc).
+        [$fromUtc] = Clock::businessDayRangeUtc((new \DateTimeImmutable($from))->format('Y-m-d'));
+        [, $toUtcExclusive] = Clock::businessDayRangeUtc((new \DateTimeImmutable($to))->format('Y-m-d'));
+        $params = ['t' => Auth::tenantId(), 'from' => $fromUtc, 'to' => $toUtcExclusive];
 
         // Role scoping, applied in the query. A retailer calling this sees
         // only their own shop.

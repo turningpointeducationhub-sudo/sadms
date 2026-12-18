@@ -30,18 +30,34 @@ final class Database
 
         $dsn = sprintf('mysql:host=%s;port=%s;dbname=%s;charset=utf8mb4', $host, $port, $name);
 
-        try {
-            self::$pdo = new PDO($dsn, Config::get('DB_USER', 'root'), Config::get('DB_PASS', ''), [
-                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-                // Real prepared statements, not emulated ones. Emulation
-                // interpolates values client-side, which is where injection
-                // bugs come back in through the side door.
-                PDO::ATTR_EMULATE_PREPARES => false,
-                PDO::ATTR_STRINGIFY_FETCHES => true,
-            ]);
-        } catch (PDOException $e) {
-            throw new \RuntimeException('Database connection failed: ' . $e->getMessage(), 0, $e);
+        /*
+         * 2026-12-18 bug check: the live error log shows the connection itself failing now and then with
+         * SQLSTATE[HY000] [2002] (the database server briefly not answering), which turned a whole request into an
+         * error page. That error means no connection was ever made, so nothing was written and trying again is safe.
+         * Try up to three times with a short pause; any other error (wrong password, unknown database) fails at
+         * once as before.
+         */
+        $attempt = 0;
+        while (true) {
+            $attempt++;
+            try {
+                self::$pdo = new PDO($dsn, Config::get('DB_USER', 'root'), Config::get('DB_PASS', ''), [
+                    PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+                    PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+                    // Real prepared statements, not emulated ones. Emulation
+                    // interpolates values client-side, which is where injection
+                    // bugs come back in through the side door.
+                    PDO::ATTR_EMULATE_PREPARES => false,
+                    PDO::ATTR_STRINGIFY_FETCHES => true,
+                ]);
+                break;
+            } catch (PDOException $e) {
+                $transient = str_contains($e->getMessage(), '[2002]');
+                if (!$transient || $attempt >= 3) {
+                    throw new \RuntimeException('Database connection failed: ' . $e->getMessage(), 0, $e);
+                }
+                usleep($attempt * 300000); // 0.3 s, then 0.6 s
+            }
         }
 
         return self::$pdo;

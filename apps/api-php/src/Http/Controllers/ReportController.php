@@ -35,9 +35,11 @@ final class ReportController
         'salesExecutive' => ['label' => 'Salesperson', 'key' => 'se.id', 'name' => 'su.name', 'detail' => 'se.employee_code'],
         'shopType' => ['label' => 'Shop type', 'key' => 'r.shop_type', 'name' => 'r.shop_type', 'detail' => 'NULL'],
         'state' => ['label' => 'State', 'key' => 'ra.state_code', 'name' => 'ra.state_code', 'detail' => 'NULL'],
-        'date' => ['label' => 'Date', 'key' => 'DATE(o.order_date)', 'name' => 'DATE(o.order_date)', 'detail' => 'NULL'],
-        'week' => ['label' => 'Week', 'key' => "DATE_FORMAT(o.order_date,'%x-W%v')", 'name' => "DATE_FORMAT(o.order_date,'%x-W%v')", 'detail' => 'NULL'],
-        'month' => ['label' => 'Month', 'key' => "DATE_FORMAT(o.order_date,'%Y-%m')", 'name' => "DATE_FORMAT(o.order_date,'%Y-%m')", 'detail' => 'NULL'],
+        // order_date is stored in UTC; date, week and month group by the business (IST) time the order was placed
+        // (2026-12-18 bug check). Must stay equal to Clock::BUSINESS_OFFSET.
+        'date' => ['label' => 'Date', 'key' => "DATE(CONVERT_TZ(o.order_date, '+00:00', '+05:30'))", 'name' => "DATE(CONVERT_TZ(o.order_date, '+00:00', '+05:30'))", 'detail' => 'NULL'],
+        'week' => ['label' => 'Week', 'key' => "DATE_FORMAT(CONVERT_TZ(o.order_date, '+00:00', '+05:30'),'%x-W%v')", 'name' => "DATE_FORMAT(CONVERT_TZ(o.order_date, '+00:00', '+05:30'),'%x-W%v')", 'detail' => 'NULL'],
+        'month' => ['label' => 'Month', 'key' => "DATE_FORMAT(CONVERT_TZ(o.order_date, '+00:00', '+05:30'),'%Y-%m')", 'name' => "DATE_FORMAT(CONVERT_TZ(o.order_date, '+00:00', '+05:30'),'%Y-%m')", 'detail' => 'NULL'],
     ];
 
     private const SORTABLE = ['revenue', 'weightKg', 'volumeLtr', 'quantity', 'orders', 'taxableAmount', 'name', 'month', 'beat'];
@@ -387,9 +389,9 @@ final class ReportController
          * Order Summary's month x beat split — opt-in (`breakdown=month_beat`), so ReportsPage and every other
          * existing caller keep byte-identical SQL, rows and CSV.
          *
-         * Month: DATE_FORMAT(o.order_date) — the very column the From/To filter compares, so a row's month and the
-         * date range can never disagree. Beat: the retailer's route (r.route_id -> routes), the same relationship
-         * the Route / Beat filter (rt.id) already uses. `orders` carries no beat of its own — there is no historical
+         * Month: the IST month of o.order_date — the very column the From/To filter compares (as IST days, see
+         * OrderFilter), so a row's month and the date range can never disagree. Beat: the retailer's route
+         * (r.route_id -> routes), the same relationship the Route / Beat filter (rt.id) already uses. `orders` carries no beat of its own — there is no historical
          * per-order beat to prefer — so a retailer moved to another beat moves its past orders with it, exactly as
          * the filter already behaves. No route -> "Unassigned", still included when no beat is chosen.
          *
@@ -398,7 +400,7 @@ final class ReportController
          * COUNT(DISTINCT o.id).
          */
         $split = $requireMonthBeat || self::isMonthBeat($request);
-        $monthExpr = "DATE_FORMAT(o.order_date,'%Y-%m')";
+        $monthExpr = "DATE_FORMAT(CONVERT_TZ(o.order_date, '+00:00', '+05:30'),'%Y-%m')";
         $keyExpr = $split
             ? sprintf("CONCAT(COALESCE(%s, '__unassigned__'), '|', %s, '|', COALESCE(rt.id, '__unassigned__'))", $d['key'], $monthExpr)
             : sprintf("COALESCE(%s, '__unassigned__')", $d['key']);

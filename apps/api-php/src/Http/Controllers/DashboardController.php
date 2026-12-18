@@ -502,7 +502,9 @@ final class DashboardController
     public function targetProgress(Request $request): never
     {
         $where = Auth::role() === 'SALES_EXECUTIVE' ? 'AND t.sales_executive_id = :e' : '';
-        $params = ['tenant' => Auth::tenantId()];
+        // Current targets by the business (IST) date, not the database's UTC CURDATE() (2026-12-18 bug check).
+        $today = Clock::businessDate();
+        $params = ['tenant' => Auth::tenantId(), 'today_a' => $today, 'today_b' => $today];
         if ($where !== '') {
             $params['e'] = Auth::salesExecutiveId() ?? '__none__';
         }
@@ -512,7 +514,7 @@ final class DashboardController
                FROM targets t
                JOIN sales_executives se ON se.id = t.sales_executive_id
                JOIN users u ON u.id = se.user_id
-              WHERE t.tenant_id = :tenant AND t.period_start <= CURDATE() AND t.period_end >= CURDATE() $where
+              WHERE t.tenant_id = :tenant AND t.period_start <= :today_a AND t.period_end >= :today_b $where
               ORDER BY t.period ASC", $params);
 
         Response::json(array_map(static function (array $t): array {

@@ -125,6 +125,13 @@ final class RetailerController
                     ['scope_exec' => Auth::salesExecutiveId() ?? '__none__']];
         }
 
+        // A retailer login may read only its own shop. GET /retailers/{id} is open to RETAILER, and without this a
+        // retailer could open any other shop's record (phone, address, credit) by changing the id (2026-12-18 bug check).
+        if (Auth::role() === 'RETAILER') {
+            return ["AND {$alias}.id = :scope_retailer",
+                    ['scope_retailer' => Auth::retailerId() ?? '__none__']];
+        }
+
         return ['', []];
     }
 
