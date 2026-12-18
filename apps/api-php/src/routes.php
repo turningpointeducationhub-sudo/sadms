@@ -38,6 +38,7 @@ use App\Http\Controllers\PaymentReportController;
 use App\Http\Controllers\RefundController;
 use App\Http\Controllers\PodEvidenceController;
 use App\Http\Controllers\ProductController;
+use App\Http\Controllers\ProductPriceListController;
 use App\Http\Controllers\RateChangeRequestController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\RetailerController;
@@ -86,6 +87,12 @@ foreach ($masters as $resource) {
 // ---- Products ---------------------------------------------------------
 $products = new ProductController();
 $router->get('/products', [$products, 'index'], ['SUPER_ADMIN', 'SALES_EXECUTIVE', 'RETAILER']);
+// P47 — customer-facing price list PDF. Registered BEFORE /products/{id}: the router takes the first match, and
+// {id} would otherwise capture "price-list.pdf". SUPER_ADMIN = the Products management role (no export permission
+// exists); the controller re-checks the role. Read-only apart from one audit row per download.
+$priceList = new ProductPriceListController();
+$router->get('/products/price-list/options', [$priceList, 'options'], ['SUPER_ADMIN']);
+$router->get('/products/price-list.pdf', [$priceList, 'download'], ['SUPER_ADMIN']);
 $router->get('/products/{id}', [$products, 'show'], ['SUPER_ADMIN', 'SALES_EXECUTIVE', 'RETAILER']);
 $router->post('/products', [$products, 'store'], ['SUPER_ADMIN']);
 $router->patch('/products/{id}', [$products, 'update'], ['SUPER_ADMIN']);
@@ -412,6 +419,8 @@ $reports = new ReportController();
 $router->get('/reports/dimensions', [$reports, 'dimensions'], $orderReaders);
 $router->get('/reports/sales', [$reports, 'sales'], $orderReaders);
 $router->get('/reports/sales/export.csv', [$reports, 'exportCsv'], ['SUPER_ADMIN', 'SALES_EXECUTIVE']);
+// Order Summary's Excel (the page's "Excel" button) — SUPER_ADMIN only, like the page itself.
+$router->get('/reports/sales/export.xlsx', [$reports, 'exportXlsx'], ['SUPER_ADMIN']);
 
 // ---- Sales Reports page with filters (P34) ----------------------------
 // The /reports page's own endpoints: separate retailer/product/category/brand/area/route/salesperson/shop-type/state

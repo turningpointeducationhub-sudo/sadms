@@ -84,7 +84,7 @@ final class CaSalesExportService
                     o.id AS order_id, o.order_number, o.status AS order_status, o.deleted_at AS order_deleted_at, o.dispatched_at,
                     o.delivery_address_id,
                     i.retailer_id AS invoice_retailer_id,
-                    r.id AS retailer_id, r.shop_name, r.gstin, r.deleted_at AS retailer_deleted_at,
+                    r.id AS retailer_id, r.shop_name, r.gstin, r.phone AS retailer_phone, r.deleted_at AS retailer_deleted_at,
                     ra.id AS address_id, ra.address_line1, ra.city, ra.pincode,
                     ra.created_at AS address_created_at, ra.updated_at AS address_updated_at,
                     s.invoice_id AS snap_invoice_id, s.retailer_id AS snap_retailer_id, s.party_name AS snap_party_name,
@@ -449,6 +449,9 @@ final class CaSalesExportService
             $cells = [
                 'gstin' => self::text($invoice['eff_gstin']),
                 'party_name' => self::text($invoice['eff_party_name']),
+                // v6: the mobile of the retailer this invoice belongs to (joined by invoices.retailer_id within the tenant),
+                // the same value on every item row of the invoice. Not frozen at issue: the issue snapshot has no phone.
+                'pcode' => self::text($invoice['retailer_phone']),
                 'add1' => self::text($invoice['eff_add1']),
                 'city' => self::text($invoice['eff_city']),
                 'pin_code' => self::text($invoice['eff_pin']),
@@ -475,7 +478,7 @@ final class CaSalesExportService
                 'rounded_off' => $invoiceLevel ? self::general(Money::money((string) $invoice['round_off'])) : null,
             ];
 
-            // Blank template columns are always null, even where related data exists (address line 2, retailer code…).
+            // Blank template columns are always null, even where related data exists (address line 2…).
             $ordered = [];
             foreach (CaSalesExportProfile::columns() as $column) {
                 $ordered[$column['key']] = $column['type'] === 'blank' ? null : $cells[$column['key']];

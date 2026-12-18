@@ -40,7 +40,7 @@ final class ReportController
         'month' => ['label' => 'Month', 'key' => "DATE_FORMAT(o.order_date,'%Y-%m')", 'name' => "DATE_FORMAT(o.order_date,'%Y-%m')", 'detail' => 'NULL'],
     ];
 
-    private const SORTABLE = ['revenue', 'weightKg', 'volumeLtr', 'quantity', 'orders', 'taxableAmount', 'name'];
+    private const SORTABLE = ['revenue', 'weightKg', 'volumeLtr', 'quantity', 'orders', 'taxableAmount', 'name', 'month', 'beat'];
 
     /**
      * Dimensions whose "revenue" means an order/business-level sale —
@@ -120,7 +120,26 @@ final class ReportController
     /** CSV export. Excel opens it directly and it needs no library. */
     public function exportCsv(Request $request): never
     {
-        $report = $this->run($request);
+        $report = $this->run($request, true);
+
+        if (self::isMonthBeat($request)) {
+            // Order Summary: the columns on screen for the active tab + metric, plus Month and Beat.
+            $columns = self::summaryColumns((string) $report['dimension'], self::summaryMetric($request));
+
+            header('Content-Type: text/csv; charset=utf-8');
+            header('Content-Disposition: attachment; filename="order-summary-' . $report['dimension'] . '-' . $report['to'] . '.csv"');
+            $out = fopen('php://output', 'wb');
+            fwrite($out, "\xEF\xBB\xBF");
+            fputcsv($out, array_map(static fn (array $c): string => $c['header'], $columns));
+            foreach ($report['rows'] as $row) {
+                fputcsv($out, array_map(
+                    static fn (array $c) => is_string($v = $c['value']($row)) ? self::csvSafe($v) : $v,
+                    $columns
+                ));
+            }
+            fclose($out);
+            exit;
+        }
 
         header('Content-Type: text/csv; charset=utf-8');
         header('Content-Disposition: attachment; filename="sales-report-' . Clock::businessDate() . '.csv"');
@@ -150,9 +169,210 @@ final class ReportController
         exit;
     }
 
+    /**
+     * Order Summary Excel (same rows/columns as the CSV and the screen). A real .xlsx, with Month as a true
+     * date formatted "mmm yyyy" so Excel sorts it chronologically while still showing "Nov 2026".
+     */
+    public function exportXlsx(Request $request): never
+    {
+        ['spreadsheet' => $spreadsheet, 'filename' => $filename] = $this->buildSummaryWorkbook($request);
+
+        header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        header('Content-Disposition: attachment; filename="' . $filename . '"');
+        header('Cache-Control: max-age=0');
+
+        (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet))->save('php://output');
+        exit;
+    }
+
+    /** @return array{spreadsheet: \PhpOffice\PhpSpreadsheet\Spreadsheet, filename: string, report: array<string,mixed>} */
+    private function buildSummaryWorkbook(Request $request): array
+    {
+        require_once __DIR__ . '/../../../vendor/autoload.php';
+
+        // The Excel is only defined for the Order Summary shape (month + beat rows).
+        $report = $this->run($request, true, true);
+        $metric = self::summaryMetric($request);
+        $columns = self::summaryColumns((string) $report['dimension'], $metric);
+
+        $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('Order Summary');
+
+        foreach ($columns as $i => $column) {
+            $sheet->setCellValue([$i + 1, 1], $column['header']);
+        }
+        $lastLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex(count($columns));
+        $headerStyle = $sheet->getStyle("A1:{$lastLetter}1");
+        $headerStyle->getFont()->setBold(true);
+        $headerStyle->getFill()->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)->getStartColor()->setRGB('D9E2F3');
+
+        $rowIndex = 2;
+        foreach ($report['rows'] as $row) {
+            foreach ($columns as $i => $column) {
+                self::writeCell($sheet, $i + 1, $rowIndex, $column, $column['value']($row), $row);
+            }
+            $rowIndex++;
+        }
+        $lastDataRow = $rowIndex - 1;
+
+        // TOTAL row from the report's own distinct-order totals — never a SUM over rows, because for
+        // the product tab an order with several products appears in several rows.
+        $totals = $report['totals'];
+        $totalRow = $rowIndex;
+        $sheet->setCellValue([1, $totalRow], 'TOTAL');
+        foreach ($columns as $i => $column) {
+            if (isset($column['total'])) {
+                self::writeCell($sheet, $i + 1, $totalRow, $column, $column['total']($totals), null);
+            }
+        }
+        $totalStyle = $sheet->getStyle("A{$totalRow}:{$lastLetter}{$totalRow}");
+        $totalStyle->getFont()->setBold(true);
+        $totalStyle->getFill()->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)->getStartColor()->setRGB('F2F2F2');
+
+        foreach ($columns as $i => $column) {
+            $letter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($i + 1);
+            $sheet->getColumnDimension($letter)->setWidth($column['width'] ?? 16);
+        }
+        $sheet->freezePane('A2');
+        if ($lastDataRow >= 2) {
+            $sheet->setAutoFilter("A1:{$lastLetter}{$lastDataRow}");
+        }
+
+        $filters = $spreadsheet->createSheet();
+        $filters->setTitle('Filters');
+        $info = [
+            ['Report', 'Order Summary — ' . $report['dimensionLabel'] . ' (' . ($metric === 'volume' ? 'Volume' : 'Value') . ')'],
+            ['From', $report['from']],
+            ['To', $report['to']],
+            ['Statuses', implode(', ', $report['statuses'])],
+            ['Rows', (string) count($report['rows'])],
+            ['Distinct orders', (string) $totals['orders']],
+            ['Generated', $report['generatedAt']],
+        ];
+        foreach ($info as $i => [$label, $value]) {
+            $filters->setCellValue([1, $i + 1], $label);
+            $filters->setCellValue([2, $i + 1], $value);
+        }
+        $filters->getStyle('A1:A' . count($info))->getFont()->setBold(true);
+        $filters->getColumnDimension('A')->setWidth(18);
+        $filters->getColumnDimension('B')->setWidth(60);
+        $spreadsheet->setActiveSheetIndex(0);
+
+        return [
+            'spreadsheet' => $spreadsheet,
+            'filename' => sprintf('Order-Summary-%s-%s-to-%s.xlsx', $report['dimension'], $report['from'], $report['to']),
+            'report' => $report,
+        ];
+    }
+
+    private static function isMonthBeat(Request $request): bool
+    {
+        return (string) $request->query('breakdown', '') === 'month_beat';
+    }
+
+    private static function summaryMetric(Request $request): string
+    {
+        return (string) $request->query('metric', 'value') === 'volume' ? 'volume' : 'value';
+    }
+
+    /** "2026-11" -> "Nov 2026". Locale-independent (PHP's own English month names). */
+    private static function monthLabel(string $ym): string
+    {
+        $date = \DateTimeImmutable::createFromFormat('!Y-m', $ym);
+
+        return $date === false ? $ym : $date->format('M Y');
+    }
+
+    /** "120 KG · 50 PCS" — the on-screen UomChips rule: LTR to 2 decimals, everything else whole units. */
+    private static function uomText(array $entries): string
+    {
+        return implode(' · ', array_map(
+            static fn (array $e): string => number_format((float) $e['quantity'], $e['unitCode'] === 'LTR' ? 2 : 0, '.', '') . ' ' . $e['unitCode'],
+            $entries
+        ));
+    }
+
+    /**
+     * The columns of the Order Summary table for a tab + metric, in screen order, with Month and Beat after the
+     * identifying columns and before the numbers. One definition feeds both the CSV and the Excel, so they cannot
+     * differ from each other. `kind` drives Excel cell typing; `total` fills the TOTAL row where one is meaningful.
+     *
+     * @return list<array{header:string,value:callable,kind:string,total?:callable,width?:int}>
+     */
+    private static function summaryColumns(string $dimension, string $metric): array
+    {
+        $month = ['header' => 'Month', 'kind' => 'month', 'width' => 12, 'value' => static fn (array $r) => $r['monthLabel']];
+        $beat = ['header' => 'Beat', 'kind' => 'text', 'width' => 22, 'value' => static fn (array $r) => $r['beat']];
+        $text = static fn (string $header, string $key, int $width = 24): array => [
+            'header' => $header, 'kind' => 'text', 'width' => $width, 'value' => static fn (array $r) => (string) ($r[$key] ?? ''),
+        ];
+        $num = static fn (string $header, string $key, int $decimals, ?string $totalKey = null): array => [
+            'header' => $header, 'kind' => 'num' . $decimals,
+            'value' => static fn (array $r) => round((float) $r[$key], $decimals),
+            'total' => static fn (array $t) => round((float) $t[$totalKey ?? $key], $decimals),
+        ];
+        $unit = [
+            'header' => 'Unit', 'kind' => 'text', 'width' => 8,
+            'value' => static fn (array $r) => $r['quantityByUnitCode'][0]['unitCode'] ?? '',
+        ];
+        $uom = [
+            'header' => 'Quantity by UOM', 'kind' => 'text', 'width' => 28,
+            'value' => static fn (array $r) => self::uomText($r['quantityByUnitCode']),
+            'total' => static fn (array $t) => self::uomText($t['quantityByUnitCode']),
+        ];
+
+        if ($dimension === 'product') {
+            $lead = [$text('Product', 'name', 30), $text('SKU', 'detail', 16), $unit, $month, $beat];
+
+            return $metric === 'volume'
+                ? [...$lead, $num('Quantity', 'quantity', 3), $num('Weight (KG)', 'weightKg', 3), $num('Volume (L)', 'volumeLtr', 2)]
+                : [...$lead, $num('Orders', 'orders', 0), $num('Quantity', 'quantity', 3), $num('Total Value', 'revenue', 2)];
+        }
+
+        $lead = $dimension === 'salesExecutive'
+            ? [$text('Salesperson', 'name'), $text('Employee Code', 'detail', 16), $month, $beat]
+            : [$text('Retailer', 'name', 30), $text('Retailer Code', 'detail', 16), $month, $beat];
+
+        return $metric === 'volume'
+            ? [...$lead, $num('Weight (KG)', 'weightKg', 3), $num('Volume (L)', 'volumeLtr', 2), $uom]
+            : [...$lead, $num('Orders', 'orders', 0), $num('Total Value', 'revenue', 2), $num('Average Order Value', 'averageOrderValue', 2)];
+    }
+
+    private static function writeCell(\PhpOffice\PhpSpreadsheet\Worksheet\Worksheet $sheet, int $col, int $rowIndex, array $column, mixed $value, ?array $row): void
+    {
+        $style = $sheet->getStyle([$col, $rowIndex, $col, $rowIndex]);
+
+        if ($column['kind'] === 'month') {
+            // True date (1st of the month) shown as "Nov 2026": sorts chronologically in Excel.
+            $date = $row !== null ? \DateTimeImmutable::createFromFormat('!Y-m', (string) $row['month']) : false;
+            if ($date === false) {
+                return;
+            }
+            $sheet->setCellValue([$col, $rowIndex], \PhpOffice\PhpSpreadsheet\Shared\Date::PHPToExcel($date));
+            $style->getNumberFormat()->setFormatCode('mmm yyyy');
+            $style->getAlignment()->setHorizontal(\PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_LEFT);
+
+            return;
+        }
+
+        if (is_string($value)) {
+            $sheet->setCellValueExplicit([$col, $rowIndex], $value, \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+
+            return;
+        }
+
+        $sheet->setCellValue([$col, $rowIndex], $value);
+        $style->getNumberFormat()->setFormatCode(match ($column['kind']) {
+            'num0' => '#,##0',
+            'num3' => '#,##0.000',
+            default => '#,##0.00',
+        });
+    }
+
     // -----------------------------------------------------------------
 
-    private function run(Request $request): array
+    private function run(Request $request, bool $forExport = false, bool $requireMonthBeat = false): array
     {
         $dimension = (string) $request->query('dimension', 'retailer');
 
@@ -163,6 +383,26 @@ final class ReportController
 
         $d = self::DIMENSIONS[$dimension];
 
+        /*
+         * Order Summary's month x beat split — opt-in (`breakdown=month_beat`), so ReportsPage and every other
+         * existing caller keep byte-identical SQL, rows and CSV.
+         *
+         * Month: DATE_FORMAT(o.order_date) — the very column the From/To filter compares, so a row's month and the
+         * date range can never disagree. Beat: the retailer's route (r.route_id -> routes), the same relationship
+         * the Route / Beat filter (rt.id) already uses. `orders` carries no beat of its own — there is no historical
+         * per-order beat to prefer — so a retailer moved to another beat moves its past orders with it, exactly as
+         * the filter already behaves. No route -> "Unassigned", still included when no beat is chosen.
+         *
+         * An order has one month and one beat, so every companion query below uses the SAME composite key and no
+         * order is counted in two rows of the same dimension value; the overall Orders figure stays a separate
+         * COUNT(DISTINCT o.id).
+         */
+        $split = $requireMonthBeat || self::isMonthBeat($request);
+        $monthExpr = "DATE_FORMAT(o.order_date,'%Y-%m')";
+        $keyExpr = $split
+            ? sprintf("CONCAT(COALESCE(%s, '__unassigned__'), '|', %s, '|', COALESCE(rt.id, '__unassigned__'))", $d['key'], $monthExpr)
+            : sprintf("COALESCE(%s, '__unassigned__')", $d['key']);
+
         // Tenant/status/date/role/entity WHERE — shared with OrderExportController
         // via OrderFilter, so the two can never quietly define "a sale" differently.
         $filter = OrderFilter::build($request);
@@ -170,6 +410,7 @@ final class ReportController
         $params = $filter['params'];
         $from = $filter['from'];
         $to = $filter['to'];
+        $statuses = $filter['statuses'];
 
         $sortBy = (string) $request->query('sortBy', 'revenue');
         if (!in_array($sortBy, self::SORTABLE, true)) {
@@ -203,11 +444,40 @@ final class ReportController
             'orders' => 'COUNT(DISTINCT o.id)',
             'taxableAmount' => 'SUM(oi.taxable_amount)',
             'name' => $d['name'],
+            'month' => $split ? 'grp_month' : 'SUM(oi.line_total)',
+            'beat' => $split ? 'grp_beat' : 'SUM(oi.line_total)',
             default => 'SUM(oi.line_total)',
         };
+        $sortAscending = $sortBy === 'name' || ($split && ($sortBy === 'month' || $sortBy === 'beat'));
+        if ($split && ($sortBy === 'month' || $sortBy === 'beat') && strtolower((string) $request->query('order', 'asc')) === 'desc') {
+            $sortAscending = false;
+        }
+        // Month / beat sorts: chronological ('YYYY-MM' sorts as text in date order), then stable, readable ties.
+        $sortTail = $split
+            ? match ($sortBy) {
+                'month' => ', grp_name ASC, grp_beat ASC',
+                'beat' => ', grp_month ASC, grp_name ASC',
+                default => ', grp_month ASC, grp_beat ASC',
+            }
+            : '';
+
+        $splitSelect = $split
+            ? sprintf(",
+                    %s AS grp_month,
+                    COALESCE(rt.id, '__unassigned__') AS grp_beat_id,
+                    COALESCE(rt.name, 'Unassigned') AS grp_beat", $monthExpr)
+            : '';
+        $splitGroup = $split ? ', grp_month, grp_beat_id, grp_beat' : '';
+
+        // A split multiplies rows (month x beat), so an export must never fall back to the legacy LIMIT 500
+        // and silently cut the file. Past the ceiling it fails loudly instead.
+        $exportCeiling = 100000;
+        $limitSql = $paginated
+            ? sprintf('LIMIT %d OFFSET %d', $perPage, ($page - 1) * $perPage)
+            : ($forExport && $split ? 'LIMIT ' . ($exportCeiling + 1) : 'LIMIT 500');
 
         $sql = sprintf(
-            'SELECT %s AS grp_key, %s AS grp_name, %s AS grp_detail,
+            'SELECT %s AS grp_key, %s AS grp_name, %s AS grp_detail%s,
                     COUNT(DISTINCT o.id)          AS orders,
                     SUM(oi.quantity)              AS quantity,
                     SUM(oi.weight_kg)             AS weight_kg,
@@ -216,8 +486,8 @@ final class ReportController
                     SUM(oi.cgst_amount + oi.sgst_amount + oi.igst_amount + oi.cess_amount) AS tax_amount,
                     SUM(oi.line_total)            AS revenue' . self::JOINS . '
               WHERE %s
-              GROUP BY grp_key, grp_name, grp_detail
-              ORDER BY %s %s' . (
+              GROUP BY grp_key, grp_name, grp_detail%s
+              ORDER BY %s %s' . ( $sortTail . (
                   // A tiebreaker only when paginated: without it, two rows tied
                   // on the sort expression could swap sides of a page boundary
                   // between requests, the same instability ListQuery's own
@@ -225,27 +495,32 @@ final class ReportController
                   // endpoints. The un-paginated legacy query is left exactly as
                   // it always was — no tiebreak, no behaviour change.
                   $paginated ? ', grp_key ASC' : ''
-              ) . '
-              ' . (
-                  $paginated
-                      ? sprintf('LIMIT %d OFFSET %d', $perPage, ($page - 1) * $perPage)
-                      : 'LIMIT 500'
-              ),
+              )) . '
+              ' . $limitSql,
             // A record with no brand is still revenue. Grouping it under an
             // explicit bucket keeps every breakdown adding up to the same
             // total, instead of each one quietly reporting a different figure
             // depending on how completely that attribute happens to be filled
             // in. '__unassigned__' is a sentinel key, never shown; grp_name
             // carries the label the reader sees.
-            sprintf("COALESCE(%s, '__unassigned__')", $d['key']),
+            $keyExpr,
             sprintf("COALESCE(%s, 'Unassigned')", $d['name']),
             $d['detail'],
+            $splitSelect,
             implode(' AND ', $where),
+            $splitGroup,
             $sortExpression,
-            $sortBy === 'name' ? 'ASC' : 'DESC'
+            $sortAscending ? 'ASC' : 'DESC'
         );
 
         $rows = Database::select($sql, $params);
+
+        if ($forExport && $split && count($rows) > $exportCeiling) {
+            throw HttpException::businessRule('to', sprintf(
+                'This report has more than %s rows. Narrow the date range or filters and try again.',
+                number_format($exportCeiling)
+            ));
+        }
 
         /*
          * Order-level revenue, for the 9 dimensions where "revenue" means a
@@ -291,7 +566,7 @@ final class ReportController
                     "SELECT %s AS grp_key, SUM(o.total_amount) AS revenue" . self::ORDER_LEVEL_JOINS . '
                       WHERE %s
                       GROUP BY grp_key',
-                    sprintf("COALESCE(%s, '__unassigned__')", $d['key']),
+                    $keyExpr,
                     implode(' AND ', $orderLevelFilter['where'])
                 ),
                 $orderLevelFilter['params']
@@ -324,7 +599,7 @@ final class ReportController
                   WHERE %s
                   GROUP BY grp_key, unit_code
                   ORDER BY grp_key, unit_code',
-                sprintf("COALESCE(%s, '__unassigned__')", $d['key']),
+                $keyExpr,
                 implode(' AND ', $where)
             ),
             $params
@@ -387,6 +662,14 @@ final class ReportController
                 'quantityByUnitCode' => $uomByKey[(string) $row['grp_key']] ?? [],
             ];
 
+            if ($split) {
+                // Additive, Order Summary only: 'month' is sortable 'YYYY-MM', monthLabel the display form.
+                $item['month'] = (string) $row['grp_month'];
+                $item['monthLabel'] = self::monthLabel((string) $row['grp_month']);
+                $item['beatId'] = (string) $row['grp_beat_id'];
+                $item['beat'] = (string) $row['grp_beat'];
+            }
+
             foreach (array_keys($totals) as $field) {
                 // Orders is deliberately skipped — see below.
                 if ($field !== 'orders') {
@@ -446,7 +729,7 @@ final class ReportController
              * across all pages.
              */
             $totalGroups = (int) Database::scalar(
-                'SELECT COUNT(DISTINCT ' . sprintf("COALESCE(%s, '__unassigned__')", $d['key']) . ')' . self::JOINS . '
+                'SELECT COUNT(DISTINCT ' . $keyExpr . ')' . self::JOINS . '
                   WHERE ' . implode(' AND ', $where),
                 $params
             );
@@ -500,6 +783,7 @@ final class ReportController
             'dimensionLabel' => $d['label'],
             'from' => $from,
             'to' => $to,
+            'statuses' => $statuses,
             'rows' => $presented,
             'totals' => $totals + [
                 'taxable' => $totals['taxableAmount'],

@@ -85,3 +85,25 @@ not included.
   order: `docs/TALLY_SYNC.md`.
 * Known workflow limitations documented in `HANDOVER/SADMS_Client_Visual_Guide_Hindi/evidence/EVIDENCE_AND_LIMITATIONS.md`
   are **not** fixed in this source.
+
+## Update 2026-12-18 — backend copied from the live server
+
+Branch `live-backup-2026-12-18` = `production-mirror-2026-11-23` plus the backend files that were changed **only on the
+server** after 2026-11-23. Every live application file (`src/`, `bin/`, `scripts/`, `public_html/index.php`,
+`composer.json`, `composer.lock`; 124 files) was read read-only on 2026-12-18 and compared byte-for-byte with this tree:
+112 were identical and these 11 were copied in exactly as they are live:
+
+* new: `src/Domain/PriceListDocument.php`, `src/Domain/PriceListService.php`,
+  `src/Http/Controllers/ProductPriceListController.php` (P47 customer price list PDF)
+* changed: `src/routes.php` (price list routes, `/reports/sales/export.xlsx`), `src/Domain/OrderFilter.php`,
+  `src/Http/Controllers/ReportController.php` (Order Summary Excel), `src/Http/Controllers/RetailerController.php`,
+  `src/Http/Controllers/UploadController.php`, `src/Http/Controllers/OrderExportController.php`,
+  `src/Domain/CaSalesExportProfile.php`, `src/Domain/CaSalesExportService.php`
+
+None of them needs a database change. `scripts/POD_BACKUP_RECOVERY.md` on the server is the same file as
+`docs/POD_BACKUP_RECOVERY.md` here.
+
+**Frontend is NOT fully in this tree.** The live frontend (`index.html` → `assets/index-CrPiPbe7.js`) is a newer build
+than `apps/web` here (for example the Products page has the price list button). Its source maps were not uploaded, so
+the source of those screen changes could not be recovered from the server. Do not rebuild and upload `apps/web` until
+that source is found, or those screens go back to their 2026-11-23 state.

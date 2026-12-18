@@ -22,13 +22,18 @@ namespace App\Domain;
  * name, fonts, borders, "General" numbers, identifiers numeric unless a digit would be lost, and the invoice date as
  * the text "21-Nov-25" (the CSV's visible dd-mmm-yy). Total Invoice Value and Rounded off stay on the first item row.
  *
+ * v6 (2026-12-05, client: "fill the existing PCode column with the mobile number of the retailer named in Party Name"):
+ * only column C changes. pcode = the registered mobile (retailers.phone, the "Mobile" field of the retailer form) of the
+ * retailer the invoice belongs to (invoices.retailer_id), never matched by name. Text cell, value as stored (leading
+ * zero / +91 kept). Empty when the retailer has no mobile. Every other column, header, order and format is unchanged.
+ *
  * VERSION every change to this file: the version string is stored with each generated batch, and old batches
  * keep their own version and original bytes — they are never regenerated in a newer layout.
  */
 final class CaSalesExportProfile
 {
     /** At most 60 characters: ca_export_batches.profile_version is VARCHAR(60). */
-    public const VERSION = 'ca-sales-v5;cols=44;layout=ca-import;hdr=row1;inv=first_row';
+    public const VERSION = 'ca-sales-v6;cols=44;layout=ca-import;hdr=row1;inv=first_row';
 
     /** As in the CA's CSV: headers in row 1, invoice rows from row 2. */
     public const HEADER_ROW = 1;
@@ -69,7 +74,7 @@ final class CaSalesExportProfile
     private const COLUMNS = [
         [1,  'GSTIN/UIN of Recipient',  'gstin',           'text'],
         [2,  'Party Name',              'party_name',      'text'],
-        [3,  'pcode',                   'pcode',           'blank'],
+        [3,  'pcode',                   'pcode',           'text'],
         [4,  'Add1',                    'add1',            'text'],
         [5,  'Add2',                    'add2',            'blank'],
         [6,  'Add3',                    'add3',            'blank'],
@@ -119,7 +124,7 @@ final class CaSalesExportProfile
     private const SOURCES = [
         'gstin' => 'Buyer GSTIN frozen at issue (invoice_issue_snapshots); legacy invoices: current retailers.gstin. Empty = unregistered',
         'party_name' => 'Shop name frozen at issue; legacy invoices: current retailers.shop_name',
-        'pcode' => 'Left empty — the CA\'s Tally party code is not recorded in SADMS; the SADMS retailer code is a different code and is not used',
+        'pcode' => 'Registered mobile of the invoice\'s retailer (retailers.phone, linked by invoices.retailer_id — never by name), as text exactly as stored. Empty when the retailer has no mobile',
         'add1' => 'Address line 1 only of the invoice\'s delivery address, frozen at issue; legacy: current address line 1. Line 2 is never appended',
         'add2' => 'Left empty — address line 2 is not frozen at issue and is not printed on the invoice',
         'add3' => 'Left empty — SADMS has no third address line',

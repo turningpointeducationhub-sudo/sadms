@@ -346,6 +346,7 @@ final class RetailerController
         $data = Validator::validate($request->all(), self::RULES);
         $this->assertTermsUnchangedByExecutive($data, null);
         $this->assertValid($data);
+        $this->assertExecutiveNewShopComplete($request, $data);
         $this->assertRouteAllowedForCaller($data);
 
         /*
@@ -695,6 +696,63 @@ final class RetailerController
 
         if ($executiveId === null || !BeatSchedule::ownsRoute($executiveId, Auth::tenantId(), (string) $data['routeId'])) {
             throw HttpException::businessRule('routeId', 'You may only assign a beat that is already allotted to you.');
+        }
+    }
+
+    /**
+     * P48 — a Sales Executive may register a new shop only with all three of: a beat from their own pool, the shop's
+     * location confirmed on the map (latitude + longitude on the address), and a shop photo they uploaded themselves.
+     *
+     * Create only, and only for the SALES_EXECUTIVE role taken from the signed-in session — never from the request.
+     * Admin creation, imports, edits (update()/addAddress()) and every existing shop with missing details are
+     * untouched, and nothing changes in the database schema: the columns were already there and stay nullable.
+     *
+     * Every missing item is reported in one answer, each under its own key (routeId, location, imageUrl), so the
+     * form can mark each field. Runs before anything is written, so a refused request leaves no retailer behind.
+     *
+     * @param array<string,mixed> $data validated payload
+     */
+    private function assertExecutiveNewShopComplete(Request $request, array $data): void
+    {
+        if (Auth::role() !== 'SALES_EXECUTIVE') {
+            return;
+        }
+
+        $errors = [];
+        $executiveId = Auth::salesExecutiveId();
+
+        if (empty($data['routeId'])) {
+            $pool = $executiveId === null ? [] : BeatSchedule::pool($executiveId, Auth::tenantId());
+            $errors['routeId'] = [$pool === []
+                ? 'No beat is available. Please contact your admin to assign a beat.'
+                : 'Select a beat for this shop.'];
+        } elseif ($executiveId === null || !BeatSchedule::ownsRoute($executiveId, Auth::tenantId(), (string) $data['routeId'])) {
+            $errors['routeId'] = ['You may only assign a beat that is already allotted to you.'];
+        }
+
+        $address = $request->input('address');
+        $lat = is_array($address) ? ($address['latitude'] ?? null) : null;
+        $lng = is_array($address) ? ($address['longitude'] ?? null) : null;
+
+        if ($lat === null || $lng === null || $lat === '' || $lng === '') {
+            $errors['location'] = ['Confirm the shop location on the map.'];
+        } elseif (!is_numeric($lat) || !is_numeric($lng)
+            || !is_finite((float) $lat) || !is_finite((float) $lng)
+            || (float) $lat < -90 || (float) $lat > 90 || (float) $lng < -180 || (float) $lng > 180
+            || ((float) $lat === 0.0 && (float) $lng === 0.0)) {
+            $errors['location'] = ['The shop location is not valid. Place the pin on the shop and confirm it again.'];
+        }
+
+        $imageUrl = $data['imageUrl'] ?? null;
+
+        if (!is_string($imageUrl) || trim($imageUrl) === '') {
+            $errors['imageUrl'] = ['Add a photo of the shop.'];
+        } elseif (!UploadController::isOwnUpload($imageUrl, Auth::tenantId(), Auth::id())) {
+            $errors['imageUrl'] = ['The shop photo could not be verified. Please upload the photo again.'];
+        }
+
+        if ($errors !== []) {
+            throw HttpException::validation($errors);
         }
     }
 

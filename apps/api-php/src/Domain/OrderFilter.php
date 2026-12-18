@@ -29,6 +29,9 @@ final class OrderFilter
      * "unknown column" error the moment someone passes a filter param the
      * query has no join for.
      */
+    /** URL token for "every status" (distinct from no param = the sales-statuses default). */
+    public const ALL_STATUSES = 'ALL';
+
     public const DEFAULT_ENTITY_COLUMNS = [
         'retailerId' => 'o.retailer_id',
         'salesExecutiveId' => 'o.sales_executive_id',
@@ -41,7 +44,7 @@ final class OrderFilter
 
     /**
      * @param array<string,string> $entityColumns query-param => column, restricted to whatever the caller's own JOINs actually support
-     * @return array{where: list<string>, params: array<string,string>, from: string, to: string}
+     * @return array{where: list<string>, params: array<string,string>, from: string, to: string, statuses: list<string>}
      */
     public static function build(Request $request, array $entityColumns = self::DEFAULT_ENTITY_COLUMNS): array
     {
@@ -64,13 +67,24 @@ final class OrderFilter
         $statuses = OrderStatus::FULFILLED;
         $statusParam = $request->query('status');
         if (is_string($statusParam) && $statusParam !== '') {
-            $requested = array_values(array_unique(array_map('trim', explode(',', $statusParam))));
+            // Empty tokens (a trailing comma, "A,,B") are ignored rather than rejected.
+            $requested = array_values(array_unique(array_filter(array_map('trim', explode(',', $statusParam)), static fn (string $s): bool => $s !== '')));
             $valid = array_keys(OrderStatus::TRANSITIONS);
+            // `status=ALL` is the explicit "All statuses" selection: every supported status, incl. Pending,
+            // Rejected and Cancelled. It is a real URL value, so a shared/refreshed link cannot fall back to
+            // the default (which is "no status param").
+            if (in_array(self::ALL_STATUSES, $requested, true)) {
+                $requested = $valid;
+            }
             $invalid = array_diff($requested, $valid);
 
             if ($invalid !== []) {
                 throw HttpException::validation(['status' =>
                     ['Unknown status: ' . implode(', ', $invalid) . '. Choose from: ' . implode(', ', $valid) . '.']]);
+            }
+
+            if ($requested === []) {
+                throw HttpException::validation(['status' => ['Choose at least one status.']]);
             }
 
             $statuses = $requested;
@@ -117,6 +131,6 @@ final class OrderFilter
             }
         }
 
-        return ['where' => $where, 'params' => $params, 'from' => $from, 'to' => $to];
+        return ['where' => $where, 'params' => $params, 'from' => $from, 'to' => $to, 'statuses' => $statuses];
     }
 }

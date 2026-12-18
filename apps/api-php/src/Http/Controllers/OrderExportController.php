@@ -115,10 +115,12 @@ final class OrderExportController
         }
 
         $orders = Database::select(
-            'SELECT o.id, o.order_number, o.order_date, o.total_amount,
+            "SELECT o.id, o.order_number, o.order_date, o.total_amount,
+                    DATE_FORMAT(o.order_date, '%Y-%m') AS order_month,
+                    COALESCE(rt.name, 'Unassigned') AS beat_name,
                     r.shop_name, r.code AS retailer_code,
                     se.employee_code, su.name AS executive_name,
-                    i.invoice_number' . self::JOINS . "
+                    i.invoice_number" . self::JOINS . "
               WHERE $where
               ORDER BY o.order_date ASC, o.order_number ASC",
             $params
@@ -359,17 +361,21 @@ final class OrderExportController
         $sheet = $spreadsheet->getActiveSheet();
         $sheet->setTitle('Orders');
 
-        $fixedHeaders = ['Date', 'Order No', 'Invoice No', 'Salesperson', 'Retailer / Shop Name', 'Total Amount'];
+        // Month and Beat sit with the identifying columns, ahead of the numbers. Total Amount is therefore
+        // column H now (it was F); every formula/format below is derived from $amountCol, not hard-coded.
+        $fixedHeaders = ['Date', 'Order No', 'Invoice No', 'Salesperson', 'Retailer / Shop Name', 'Month', 'Beat', 'Total Amount'];
+        $amountCol = count($fixedHeaders); // 1-indexed
+        $amountLetter = Coordinate::stringFromColumnIndex($amountCol);
         $firstProductCol = count($fixedHeaders) + 1; // 1-indexed column number where products start
         $lastCol = count($fixedHeaders) + count($productColumns);
 
         // Title + date range, above the header row.
         $sheet->setCellValue('A1', 'Order Summary — Detailed Export');
-        $sheet->mergeCells([1, 1, max(6, $lastCol), 1]);
+        $sheet->mergeCells([1, 1, max($amountCol, $lastCol), 1]);
         $sheet->getStyle('A1')->getFont()->setBold(true)->setSize(14);
 
         $sheet->setCellValue('A2', 'Date range: ' . $from . ' to ' . $to . '   |   Orders: ' . count($orders));
-        $sheet->mergeCells([1, 2, max(6, $lastCol), 2]);
+        $sheet->mergeCells([1, 2, max($amountCol, $lastCol), 2]);
         $sheet->getStyle('A2')->getFont()->setItalic(true);
 
         $headerRow = 4;
@@ -398,7 +404,15 @@ final class OrderExportController
             $sheet->setCellValue([3, $rowIndex], $order['invoice_number'] !== null ? (string) $order['invoice_number'] : '');
             $sheet->setCellValue([4, $rowIndex], $order['executive_name'] !== null ? (string) $order['executive_name'] : '');
             $sheet->setCellValue([5, $rowIndex], (string) $order['shop_name']);
-            $sheet->setCellValue([6, $rowIndex], (float) $order['total_amount']);
+            // Month: a real date (1st of the month) shown as "Nov 2026", so it filters/sorts chronologically.
+            $monthDate = \DateTimeImmutable::createFromFormat('!Y-m', (string) $order['order_month']);
+            if ($monthDate !== false) {
+                $sheet->setCellValue([6, $rowIndex], \PhpOffice\PhpSpreadsheet\Shared\Date::PHPToExcel($monthDate));
+                $sheet->getStyle([6, $rowIndex, 6, $rowIndex])->getNumberFormat()->setFormatCode('mmm yyyy');
+                $sheet->getStyle([6, $rowIndex, 6, $rowIndex])->getAlignment()->setHorizontal(Alignment::HORIZONTAL_LEFT);
+            }
+            $sheet->setCellValueExplicit([7, $rowIndex], (string) $order['beat_name'], \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+            $sheet->setCellValue([$amountCol, $rowIndex], (float) $order['total_amount']);
 
             $col = $firstProductCol;
             foreach ($productColumns as $product) {
@@ -420,7 +434,7 @@ final class OrderExportController
         $sheet->setCellValue([1, $totalsRow], 'TOTAL');
         $sheet->setCellValue([2, $totalsRow], count($orders) . ' orders');
         if ($lastDataRow >= $headerRow + 1) {
-            $sheet->setCellValue([6, $totalsRow], sprintf('=SUM(%s%d:%s%d)', Coordinate::stringFromColumnIndex(6), $headerRow + 1, Coordinate::stringFromColumnIndex(6), $lastDataRow));
+            $sheet->setCellValue([$amountCol, $totalsRow], sprintf('=SUM(%s%d:%s%d)', $amountLetter, $headerRow + 1, $amountLetter, $lastDataRow));
             $col = $firstProductCol;
             foreach ($productColumns as $product) {
                 $letter = Coordinate::stringFromColumnIndex($col);
@@ -436,7 +450,7 @@ final class OrderExportController
 
         // Currency / numeric formatting.
         if ($lastDataRow >= $headerRow + 1) {
-            $sheet->getStyle('F' . ($headerRow + 1) . ':F' . $totalsRow)
+            $sheet->getStyle($amountLetter . ($headerRow + 1) . ':' . $amountLetter . $totalsRow)
                 ->getNumberFormat()->setFormatCode('#,##0.00');
             $col = $firstProductCol;
             foreach ($productColumns as $_product) {
@@ -453,7 +467,9 @@ final class OrderExportController
         $sheet->getColumnDimension('C')->setWidth(18);
         $sheet->getColumnDimension('D')->setWidth(18);
         $sheet->getColumnDimension('E')->setWidth(24);
-        $sheet->getColumnDimension('F')->setWidth(14);
+        $sheet->getColumnDimension('F')->setWidth(12);
+        $sheet->getColumnDimension('G')->setWidth(20);
+        $sheet->getColumnDimension($amountLetter)->setWidth(14);
         for ($col = $firstProductCol; $col <= $lastCol; $col++) {
             $sheet->getColumnDimensionByColumn($col)->setWidth(11);
         }
